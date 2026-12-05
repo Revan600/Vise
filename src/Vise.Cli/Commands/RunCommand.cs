@@ -72,7 +72,7 @@ internal static class RunCommand
             runner.Warn("the project configures no tests (.vise/vise.json): done is accepted without a full run");
         }
 
-        var result = await runner.RunAsync(zone, "implement", PromptLibrary.Implement, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
+        var result = await runner.RunAsync(zone, "implement", ProjectPrompts.System(PromptLibrary.Implement, project), ProjectPrompts.Brief(brief),
             tools, ToolAccess.Write, cancellationToken, gates);
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.

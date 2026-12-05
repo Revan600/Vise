@@ -33,7 +33,7 @@ internal static class ResearchCommand
 
         var project = new ProjectPaths(workspace.FullName);
         using var runner = new AgentRunner(provider, project.SessionDir(zone));
-        var result = await runner.RunAsync(zone, "research", PromptLibrary.Research, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
+        var result = await runner.RunAsync(zone, "research", ProjectPrompts.System(PromptLibrary.Research, project), ProjectPrompts.Brief(brief),
             ToolSets.Read(new DirectoryFiles(project.Root, WorkSessions.Paths)), ToolAccess.Read, cancellationToken);
         var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
         await runner.FinishAsync(status, result, [], cancellationToken);

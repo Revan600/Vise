@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vise.Prompts/Vise.Prompts.csproj" />
+    <ProjectReference Include="../Vise.TestSupport/Vise.TestSupport.csproj" />
+  </ItemGroup>
+</Project>
