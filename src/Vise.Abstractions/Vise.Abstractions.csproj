@@ -1,2 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Vise.Contracts\Vise.Contracts.csproj" />
+  </ItemGroup>
 </Project>
