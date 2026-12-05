@@ -18,9 +18,11 @@ public sealed class ScriptEnvironmentTests : IDisposable
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static string Script => Path.Combine(AppContext.BaseDirectory, "copy_area.py");
+    private static string Script => Fixture("copy_area.py");
 
-    private ScriptEnvironment Environment(string commandLine) => new("script", commandLine, project.Root, Path.Combine(state.Root, "runs"));
+    private static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, name);
+
+    private ScriptEnvironment Environment(string commandLine) => new("docker", commandLine, project.Root, "zone-7", Path.Combine(state.Root, "runs"));
 
     private static CommandSpec Command(string command) => new(command, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 
@@ -54,4 +56,21 @@ public sealed class ScriptEnvironmentTests : IDisposable
         Assert.False(result.Succeeded);
         Assert.Contains("broken", result.Tail);
     }
+
+    [Fact]
+    public async Task The_command_line_gets_this_run_s_values_and_the_request_names_the_session()
+    {
+        var results = Path.Combine(state.Root, "results");
+
+        var ran = await Environment($"python \"{Fixture("echo_args.py")}\" {{session}} {{environment}} \"{{results}}\"")
+            .RunAsync(new Dictionary<string, byte[]?>(), [Command("anything")], results, Token);
+
+        Assert.Equal($"zone-7 docker {results} | zone-7 docker", Assert.Single(ran).Tail);
+    }
+
+    [Theory]
+    [InlineData("run.sh {session} {sesion}", "{sesion}")]
+    [InlineData("run.sh ${HOME} {run} {changes} {project}", null)]
+    public void Unknown_placeholders_are_named(string commandLine, string? unknown) =>
+        Assert.Equal(unknown is null ? [] : [unknown], ScriptEnvironment.UnknownPlaceholders(commandLine));
 }

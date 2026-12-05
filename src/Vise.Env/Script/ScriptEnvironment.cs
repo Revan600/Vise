@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Vise.Abstractions.Env;
 using Vise.Contracts.Extensions;
 using Vise.Env.Commands;
@@ -11,10 +12,20 @@ namespace Vise.Env.Script;
 /// A build area the project's own script manages - a container, WSL, a CI runner, a remote farm. Vise hands it the
 /// work and the commands as JSON on standard input and reads the results as JSON from standard output.
 /// </summary>
-/// <param name="commandLine">How to start the script, run from the project root; for example <c>python .vise/envs/docker.py</c>.</param>
-public sealed class ScriptEnvironment(string name, string commandLine, string projectRoot, string workDirectory) : IEnvironment
+/// <param name="commandLine">
+/// How to start the script, run from the project root, with any of <see cref="Placeholders"/>; for example
+/// <c>pwsh -File .vise/envs/docker.ps1 -Session {session} -Changes "{changes}"</c>.
+/// </param>
+public sealed partial class ScriptEnvironment(string name, string commandLine, string projectRoot, string session, string workDirectory) : IEnvironment
 {
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
+
+    /// <summary>What the script's command line may name: the session, this environment, the project root, this run's folder, its changes and results folders.</summary>
+    public static readonly IReadOnlyList<string> Placeholders = ["{session}", "{environment}", "{project}", "{run}", "{changes}", "{results}"];
+
+    /// <summary>Lowercase <c>{word}</c> names in the command line that are not placeholders; shell <c>${var}</c> is left alone.</summary>
+    public static IReadOnlyList<string> UnknownPlaceholders(string commandLine) =>
+        [.. PlaceholderPattern().Matches(commandLine).Select(m => m.Value).Where(p => !Placeholders.Contains(p)).Distinct()];
 
     public string Name => name;
 
@@ -33,13 +44,22 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
         Directory.CreateDirectory(changesDirectory);
         var request = new ScriptRunRequest(
             ScriptRunRequest.Version,
+            session,
+            name,
             changesDirectory,
             [.. changes.Where(c => c.Value is null).Select(c => c.Key)],
             [.. commands.Select(c => new ScriptCommand(c.Command, (int)c.Timeout.TotalSeconds, (int)c.SilenceLimit.TotalSeconds))],
             resultsDirectory);
         var limit = commands.Aggregate(Margin, (total, c) => total + c.Timeout);
         var started = Stopwatch.StartNew();
-        var (exit, output, error) = await InvokeAsync(JsonSerializer.Serialize(request, ScriptProtocolJsonContext.Default.ScriptRunRequest), limit, cancellationToken);
+        var line = commandLine
+            .Replace("{session}", session, StringComparison.Ordinal)
+            .Replace("{environment}", name, StringComparison.Ordinal)
+            .Replace("{project}", projectRoot, StringComparison.Ordinal)
+            .Replace("{run}", run, StringComparison.Ordinal)
+            .Replace("{changes}", changesDirectory, StringComparison.Ordinal)
+            .Replace(CommandPlaceholders.Results, resultsDirectory, StringComparison.Ordinal);
+        var (exit, output, error) = await InvokeAsync(line, JsonSerializer.Serialize(request, ScriptProtocolJsonContext.Default.ScriptRunRequest), limit, cancellationToken);
         var response = Parse(output);
         if (exit != 0 || response is null)
         {
@@ -61,11 +81,11 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
         return results;
     }
 
-    private async Task<(int Exit, string Output, string Error)> InvokeAsync(string request, TimeSpan limit, CancellationToken cancellationToken)
+    private async Task<(int Exit, string Output, string Error)> InvokeAsync(string line, string request, TimeSpan limit, CancellationToken cancellationToken)
     {
         var start = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("cmd.exe") { Arguments = $"/d /s /c \"{commandLine}\"" }
-            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", commandLine } };
+            ? new ProcessStartInfo("cmd.exe") { Arguments = $"/d /s /c \"{line}\"" }
+            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", line } };
         start.WorkingDirectory = projectRoot;
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
@@ -73,7 +93,7 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
         start.UseShellExecute = false;
         start.StandardOutputEncoding = Encoding.UTF8;
         start.StandardErrorEncoding = Encoding.UTF8;
-        using var process = Process.Start(start) ?? throw new InvalidOperationException($"could not start {commandLine}");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"could not start {line}");
         var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var error = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.StandardInput.WriteAsync(request);
@@ -115,4 +135,7 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
 
         return null;
     }
+
+    [GeneratedRegex(@"(?<!\$)\{[a-z]+\}")]
+    private static partial Regex PlaceholderPattern();
 }

@@ -23,7 +23,10 @@ public sealed record EnvironmentConfig
     /// <summary>Folder where the work is applied to build and test, relative to the project root; default the project itself.</summary>
     public string BuildArea { get; set; } = ".";
 
-    /// <summary>For <c>script</c>: how to start the environment script, run from the project root.</summary>
+    /// <summary>
+    /// For <c>script</c>: how to start the environment script, run from the project root; <c>{session}</c>,
+    /// <c>{environment}</c>, <c>{project}</c>, <c>{run}</c>, <c>{changes}</c> and <c>{results}</c> become this run's values.
+    /// </summary>
     public string? Script { get; init; }
 
     /// <summary>For <c>ssh</c>: the machine; <see cref="BuildArea"/> is then a folder there.</summary>

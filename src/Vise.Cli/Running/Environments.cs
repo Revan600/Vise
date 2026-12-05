@@ -46,13 +46,22 @@ internal static class Environments
                     Journal(project, config), WorkSessions.Objects(project));
                 return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify);
             case ScriptKind:
-                return new ScriptEnvironment(config.Environment, Required(config, settings.Script, "script"), project.Root, commands);
+                return new ScriptEnvironment(config.Environment, Script(config, settings), project.Root, Path.GetFileName(sessionDir), commands);
             case SshKind:
                 return new SshEnvironment(config.Environment, Ssh(config, settings), Journal(project, config), WorkSessions.Objects(project),
                     new CommandRunner(TimeProvider.System), commands, notify, TimeProvider.System);
             default:
                 throw new ConfigException($"unknown environment kind '{settings.Kind}'; known: {LocalKind}, {ScriptKind}, {SshKind}");
         }
+    }
+
+    private static string Script(ProjectConfig config, EnvironmentConfig settings)
+    {
+        var script = Required(config, settings.Script, "script");
+        var unknown = ScriptEnvironment.UnknownPlaceholders(script);
+        return unknown.Count == 0
+            ? script
+            : throw new ConfigException($"environment '{config.Environment}': unknown {string.Join(", ", unknown)} in script; known: {string.Join(", ", ScriptEnvironment.Placeholders)}");
     }
 
     private static SshSettings Ssh(ProjectConfig config, EnvironmentConfig settings)
