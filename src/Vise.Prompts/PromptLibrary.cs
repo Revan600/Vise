@@ -5,6 +5,8 @@ public static class PromptLibrary
 {
     public static string Research => Load("research");
 
+    public static string Implement => Load("implement");
+
     private static string Load(string name)
     {
         using var stream = typeof(PromptLibrary).Assembly.GetManifestResourceStream($"Vise.Prompts.{name}.md")
