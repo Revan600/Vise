@@ -1,4 +1,4 @@
-using Vise.Abstractions.Work;
+using System.Text;
 using Vise.Snapshots.Diff;
 using Vise.Snapshots.Store;
 using Vise.Workspace;
@@ -9,36 +9,40 @@ public sealed class WorkSessionTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("vise-session-").FullName;
 
-    private string Work => Path.Combine(root, "work");
+    private string LiveRoot => Path.Combine(root, "live");
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
     private WorkSession Create()
     {
-        Directory.CreateDirectory(Work);
-        var tracker = new WorkingCopyTracker(Work, [".git"], Path.Combine(root, "state", "tracker.json"));
-        return new WorkSession(tracker, new ObjectStore(Path.Combine(root, "objects")), new SnapshotStore(Path.Combine(root, "snapshots"), TimeProvider.System),
+        Directory.CreateDirectory(LiveRoot);
+        var objects = new ObjectStore(Path.Combine(root, "objects"));
+        var overlay = new OverlayFiles(LiveRoot, new WorkspacePaths(WorkspacePaths.DefaultHidden), Path.Combine(root, "overlay"), objects);
+        var session = new WorkSession(overlay, objects, new SnapshotStore(Path.Combine(root, "snapshots"), TimeProvider.System),
             [new TextDiffHandler(), new BinaryDiffHandler()]);
+        session.EnsureBase();
+        return session;
     }
 
-    private void Write(string path, string content)
+    private void Live(string path, string content)
     {
-        var full = Path.Combine(Work, path);
+        var full = Path.Combine(LiveRoot, path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, content);
     }
 
+    private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
+
     [Fact]
     public void Diff_shows_edits_new_and_deleted_files_against_the_base()
     {
+        Live("a.txt", "one\n");
+        Live("gone.txt", "bye\n");
         var session = Create();
-        Write("a.txt", "one\n");
-        Write("gone.txt", "bye\n");
-        session.CreateBase("base");
 
-        Write("a.txt", "two\n");
-        Write("dir/new.txt", "hello\n");
-        File.Delete(Path.Combine(Work, "gone.txt"));
+        session.Files.Write("a.txt", Bytes("two\n"));
+        session.Files.Write("dir/new.txt", Bytes("hello\n"));
+        session.Files.Delete("gone.txt");
         var diff = session.Diff();
 
         Assert.Contains("-one\n+two\n", diff);
@@ -49,14 +53,13 @@ public sealed class WorkSessionTests : IDisposable
     [Fact]
     public void A_snapshot_lists_what_changed_since_the_previous_one()
     {
+        Live("a.txt", "one\n");
+        Live("b.txt", "b\n");
         var session = Create();
-        Write("a.txt", "one\n");
-        Write("b.txt", "b\n");
-        session.CreateBase("base");
 
-        Write("a.txt", "two\n");
+        session.Files.Write("a.txt", Bytes("two\n"));
         var first = session.Snapshot("first");
-        Write("b.txt", "B\n");
+        session.Files.Write("b.txt", Bytes("B\n"));
         var second = session.Snapshot("second");
 
         Assert.Equal(1, first.Id);
@@ -68,22 +71,35 @@ public sealed class WorkSessionTests : IDisposable
     [Fact]
     public void A_snapshot_of_nothing_new_is_refused()
     {
+        Live("a.txt", "one\n");
         var session = Create();
-        Write("a.txt", "one\n");
-        session.CreateBase("base");
 
         Assert.Throws<InvalidOperationException>(() => session.Snapshot("empty"));
         Assert.Null(session.SnapshotIfChanged("empty"));
     }
 
     [Fact]
+    public void A_file_written_back_to_its_base_shows_up_in_the_next_snapshot()
+    {
+        Live("a.txt", "one\n");
+        var session = Create();
+        session.Files.Write("a.txt", Bytes("two\n"));
+        session.Snapshot("change");
+
+        session.Files.Write("a.txt", Bytes("one\n"));
+
+        Assert.Equal(["a.txt"], session.Snapshot("revert").ChangedFiles);
+        Assert.Equal("", session.Diff());
+    }
+
+    [Fact]
     public void A_binary_file_is_reported_without_its_bytes()
     {
+        Directory.CreateDirectory(LiveRoot);
+        File.WriteAllBytes(Path.Combine(LiveRoot, "x.bin"), [1, 0, 2]);
         var session = Create();
-        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Work).FullName, "x.bin"), [1, 0, 2]);
-        session.CreateBase("base");
 
-        File.WriteAllBytes(Path.Combine(Work, "x.bin"), [1, 0, 2, 3]);
+        session.Files.Write("x.bin", [1, 0, 2, 3]);
 
         Assert.Contains("Binary files a/x.bin and b/x.bin differ (3 -> 4 bytes)", session.Diff());
     }

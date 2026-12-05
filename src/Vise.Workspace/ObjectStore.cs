@@ -1,7 +1,6 @@
 using System.IO.Compression;
-using Vise.Workspace;
 
-namespace Vise.Snapshots.Store;
+namespace Vise.Workspace;
 
 /// <summary>File contents by SHA-256, compressed. Shared by every session of a project; writes are atomic.</summary>
 public sealed class ObjectStore(string directory)

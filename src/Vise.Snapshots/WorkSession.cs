@@ -5,43 +5,35 @@ using Vise.Workspace;
 
 namespace Vise.Snapshots;
 
-/// <summary>One agent's work: its working copy against the base snapshot, and the snapshots it takes.</summary>
-/// <param name="handlers">Tried in order; the first that handles a file shows its diff.</param>
-public sealed class WorkSession(WorkingCopyTracker tracker, ObjectStore objects, SnapshotStore snapshots, IReadOnlyList<IDiffHandler> handlers)
+/// <summary>One agent's work: its layer of changes over the live workspace, and the snapshots it takes.</summary>
+/// <param name="handlers">Tried in order; the first that can diff a file shows its diff.</param>
+public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, SnapshotStore snapshots, IReadOnlyList<IDiffHandler> handlers)
     : IWorkChanges
 {
-    public string Root => tracker.Root;
+    public const string BaseMessage = "base";
 
-    public Snapshot Base => snapshots.Base ?? throw new InvalidOperationException("the session has no base snapshot");
+    public OverlayFiles Files => overlay;
 
-    /// <summary>Records the freshly materialized working copy as snapshot 0.</summary>
-    public Snapshot CreateBase(string message)
+    /// <summary>Opens the session at its base the first time.</summary>
+    public void EnsureBase()
     {
-        if (snapshots.Latest is not null)
+        if (snapshots.Latest is null)
         {
-            throw new InvalidOperationException("the session already has a base");
+            snapshots.Add(BaseMessage, new SortedDictionary<string, string?>(StringComparer.Ordinal));
         }
-
-        return snapshots.Add(message, Manifest(hashAll: true));
     }
 
     public string Diff(string? path = null)
     {
-        var baseFiles = Base.Files;
-        var current = Scan(hashAll: false);
-        var paths = baseFiles.Keys.Union(current.Keys, StringComparer.Ordinal)
-            .Where(p => path is null || p == path)
-            .Order(StringComparer.Ordinal);
         var text = new StringBuilder();
-        foreach (var p in paths)
+        foreach (var (p, after) in overlay.Changes())
         {
-            var before = baseFiles.GetValueOrDefault(p);
-            var after = current.GetValueOrDefault(p)?.Hash;
-            if (before == after)
+            if (path is not null && p != path)
             {
                 continue;
             }
 
+            var before = overlay.BaseHashes[p];
             var beforeBytes = before is null ? null : objects.Get(before);
             var afterBytes = after is null ? null : objects.Get(after);
             text.Append(handlers.First(h => h.CanDiff(p, beforeBytes, afterBytes)).Diff(p, beforeBytes, afterBytes));
@@ -53,13 +45,13 @@ public sealed class WorkSession(WorkingCopyTracker tracker, ObjectStore objects,
     public SnapshotSummary Snapshot(string message) =>
         SnapshotIfChanged(message) ?? throw new InvalidOperationException("nothing changed since the last snapshot");
 
-    /// <summary>Records the working copy when it changed since the last snapshot; null when it did not.</summary>
+    /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
     public SnapshotSummary? SnapshotIfChanged(string message)
     {
-        var previous = snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot");
-        var files = Manifest(hashAll: false);
-        var changed = previous.Files.Keys.Union(files.Keys, StringComparer.Ordinal)
-            .Where(p => previous.Files.GetValueOrDefault(p) != files.GetValueOrDefault(p))
+        var previous = (snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot")).Changes;
+        var current = overlay.Changes();
+        var changed = previous.Keys.Union(current.Keys, StringComparer.Ordinal)
+            .Where(p => previous.GetValueOrDefault(p) != current.GetValueOrDefault(p) || previous.ContainsKey(p) != current.ContainsKey(p))
             .Order(StringComparer.Ordinal)
             .ToList();
         if (changed.Count == 0)
@@ -67,23 +59,6 @@ public sealed class WorkSession(WorkingCopyTracker tracker, ObjectStore objects,
             return null;
         }
 
-        var snapshot = snapshots.Add(message, files);
-        return new SnapshotSummary(snapshot.Id, message, changed);
+        return new SnapshotSummary(snapshots.Add(message, current).Id, message, changed);
     }
-
-    private SortedDictionary<string, string> Manifest(bool hashAll)
-    {
-        var state = Scan(hashAll);
-        var manifest = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (path, file) in state)
-        {
-            manifest[path] = file.Hash;
-        }
-
-        return manifest;
-    }
-
-    // Every scan stores what it read, so a hash the tracker remembers always has its content in the store.
-    private IReadOnlyDictionary<string, TrackedFile> Scan(bool hashAll) =>
-        tracker.Scan(hashAll: hashAll, onRead: (_, content) => objects.Put(content));
 }

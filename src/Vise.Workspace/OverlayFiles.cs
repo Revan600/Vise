@@ -1,0 +1,147 @@
+using System.Text.Json;
+using Vise.Abstractions.Work;
+
+namespace Vise.Workspace;
+
+/// <summary>
+/// An agent's private layer over a live folder that is never copied: reads fall through to the folder, writes and
+/// deletions stay in the layer. The first time a path is changed, its content in the folder is kept as the base, so
+/// the work can be diffed and published even if the folder moves on meanwhile.
+/// </summary>
+public sealed class OverlayFiles : IWorkspaceFiles
+{
+    private readonly DirectoryFiles baseFiles;
+    private readonly WorkspacePaths paths;
+    private readonly ObjectStore objects;
+    private readonly string layerRoot;
+    private readonly string statePath;
+    private readonly OverlayState state;
+
+    public OverlayFiles(string baseRoot, WorkspacePaths paths, string overlayDirectory, ObjectStore objects)
+    {
+        this.paths = paths;
+        this.objects = objects;
+        baseFiles = new DirectoryFiles(baseRoot, paths);
+        layerRoot = Path.Combine(overlayDirectory, "files");
+        statePath = Path.Combine(overlayDirectory, "state.json");
+        state = File.Exists(statePath)
+            ? JsonSerializer.Deserialize(File.ReadAllText(statePath), OverlayJsonContext.Default.OverlayState) ?? new()
+            : new();
+    }
+
+    public string DisplayRoot => baseFiles.Root;
+
+    public string Normalize(string? path) => paths.Normalize(path);
+
+    public bool FileExists(string path)
+    {
+        var p = paths.Normalize(path);
+        return !state.Deleted.Contains(p) && (File.Exists(Layer(p)) || baseFiles.FileExists(p));
+    }
+
+    public bool DirectoryExists(string path)
+    {
+        var p = paths.Normalize(path);
+        return baseFiles.DirectoryExists(p) || Directory.Exists(Layer(p));
+    }
+
+    public byte[] Read(string path)
+    {
+        var p = paths.Normalize(path);
+        if (state.Deleted.Contains(p))
+        {
+            throw new FileNotFoundException($"no file {p}");
+        }
+
+        return File.Exists(Layer(p)) ? File.ReadAllBytes(Layer(p)) : baseFiles.Read(p);
+    }
+
+    public IEnumerable<string> Files(string directory)
+    {
+        var p = paths.Normalize(directory);
+        var layerDirectory = Layer(p);
+        var layered = Directory.Exists(layerDirectory)
+            ? DirectoryWalker.Files(layerDirectory, paths.Hidden).Select(f => Path.GetRelativePath(layerRoot, f).Replace('\\', '/'))
+            : [];
+        return baseFiles.Files(p).Concat(layered).Distinct(StringComparer.Ordinal).Where(f => !state.Deleted.Contains(f));
+    }
+
+    public void Write(string path, byte[] content)
+    {
+        var p = paths.Normalize(path);
+        KeepBase(p);
+        var layer = Layer(p);
+        Directory.CreateDirectory(Path.GetDirectoryName(layer)!);
+        File.WriteAllBytes(layer, content);
+        state.Deleted.Remove(p);
+        Save();
+    }
+
+    public void Delete(string path)
+    {
+        var p = paths.Normalize(path);
+        KeepBase(p);
+        if (File.Exists(Layer(p)))
+        {
+            File.Delete(Layer(p));
+        }
+
+        if (baseFiles.FileExists(p))
+        {
+            state.Deleted.Add(p);
+        }
+
+        Save();
+    }
+
+    /// <summary>Hash of each changed path's base content, or null when the folder had no such file.</summary>
+    public IReadOnlyDictionary<string, string?> BaseHashes => state.Base;
+
+    /// <summary>The work: every path whose content differs from its kept base, with its content hash or null when deleted.</summary>
+    public SortedDictionary<string, string?> Changes()
+    {
+        var changes = new SortedDictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (path, baseHash) in state.Base)
+        {
+            string? current = null;
+            if (!state.Deleted.Contains(path))
+            {
+                current = File.Exists(Layer(path)) ? objects.Put(File.ReadAllBytes(Layer(path))) : baseHash;
+            }
+
+            if (current != baseHash)
+            {
+                changes[path] = current;
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>Changed paths whose file in the live folder no longer matches the kept base.</summary>
+    public IReadOnlyList<string> BaseDrift() =>
+        [.. state.Base.Where(b => (baseFiles.FileExists(b.Key) ? ContentHash.Of(baseFiles.Read(b.Key)) : null) != b.Value).Select(b => b.Key).Order(StringComparer.Ordinal)];
+
+    private void KeepBase(string path)
+    {
+        if (!state.Base.ContainsKey(path))
+        {
+            state.Base[path] = baseFiles.FileExists(path) ? objects.Put(baseFiles.Read(path)) : null;
+        }
+    }
+
+    private string Layer(string path) => Path.Combine(layerRoot, path);
+
+    private void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+        File.WriteAllText(statePath, JsonSerializer.Serialize(state, OverlayJsonContext.Default.OverlayState));
+    }
+}
+
+public sealed class OverlayState
+{
+    public SortedDictionary<string, string?> Base { get; set; } = new(StringComparer.Ordinal);
+
+    public SortedSet<string> Deleted { get; set; } = new(StringComparer.Ordinal);
+}
