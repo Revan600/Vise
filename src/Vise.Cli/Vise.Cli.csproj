@@ -10,5 +10,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vise.Abstractions\Vise.Abstractions.csproj" />
+    <ProjectReference Include="..\Vise.Config\Vise.Config.csproj" />
+    <ProjectReference Include="..\Vise.Core\Vise.Core.csproj" />
+    <ProjectReference Include="..\Vise.Events\Vise.Events.csproj" />
+    <ProjectReference Include="..\Vise.Prompts\Vise.Prompts.csproj" />
+    <ProjectReference Include="..\Vise.Providers\Vise.Providers.csproj" />
+    <ProjectReference Include="..\Vise.Tools\Vise.Tools.csproj" />
   </ItemGroup>
 </Project>

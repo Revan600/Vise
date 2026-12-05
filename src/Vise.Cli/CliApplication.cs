@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Vise.Cli.Commands;
 
 namespace Vise.Cli;
 
@@ -8,6 +9,7 @@ public static class CliApplication
     public static RootCommand Create()
     {
         var root = new RootCommand("Vise: a harness for coding agents that work through tools, not a shell.");
+        root.Subcommands.Add(ResearchCommand.Create());
         return root;
     }
 }

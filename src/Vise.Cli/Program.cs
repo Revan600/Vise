@@ -1,3 +1,3 @@
 using Vise.Cli;
 
-return CliApplication.Create().Parse(args).Invoke();
+return await CliApplication.Create().Parse(args).InvokeAsync();
