@@ -1,4 +1,5 @@
 using Vise.Abstractions.Tools;
+using Vise.Workspace;
 
 namespace Vise.Tools.Sandbox;
 
@@ -27,27 +28,7 @@ public sealed class WorkspaceSandbox(string root, IReadOnlyCollection<string> hi
 
     public string Relative(string fullPath) => Path.GetRelativePath(Root, fullPath).Replace('\\', '/');
 
-    public IEnumerable<string> Files(string directory)
-    {
-        var pending = new Stack<string>();
-        pending.Push(directory);
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            foreach (var file in Directory.EnumerateFiles(current))
-            {
-                yield return file;
-            }
-
-            foreach (var sub in Directory.EnumerateDirectories(current))
-            {
-                if (!hiddenDirectories.Contains(Path.GetFileName(sub), StringComparer.OrdinalIgnoreCase))
-                {
-                    pending.Push(sub);
-                }
-            }
-        }
-    }
+    public IEnumerable<string> Files(string directory) => DirectoryWalker.Files(directory, hiddenDirectories);
 
     private bool IsInside(string path) =>
         path.Equals(Root, StringComparison.OrdinalIgnoreCase)
