@@ -38,10 +38,10 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
             commands.Add(Spec(buildCommand.Command, buildCommand.TimeoutMinutes, buildCommand.SilenceMinutes));
         }
 
-        var testCommand = tests.Command.Replace("{results}", results, StringComparison.Ordinal).Replace("{selection}", Selection(tests, selection), StringComparison.Ordinal);
+        var testCommand = tests.Command.Replace("{selection}", Selection(tests, selection), StringComparison.Ordinal);
         commands.Add(Spec(testCommand, tests.TimeoutMinutes, tests.SilenceMinutes));
 
-        var ran = await environment.RunAsync(changes, commands, cancellationToken);
+        var ran = await environment.RunAsync(changes, commands, results, cancellationToken);
         var last = ran[^1];
         if (build && config.Build is not null && ran.Count == 1 && !last.Succeeded)
         {

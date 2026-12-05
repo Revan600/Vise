@@ -26,5 +26,15 @@ public interface IEnvironment
     /// fails, and puts the area back as it was.
     /// </summary>
     /// <param name="changes">Path to content, or null to delete; empty to run on the base.</param>
-    Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, CancellationToken cancellationToken);
+    /// <param name="resultsDirectory">
+    /// A local folder: <c>{results}</c> in a command stands for the environment's own folder for result files, whose
+    /// content ends up here when the commands are done.
+    /// </param>
+    Task<IReadOnlyList<CommandResult>> RunAsync(
+        IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken);
+}
+
+public static class CommandPlaceholders
+{
+    public const string Results = "{results}";
 }

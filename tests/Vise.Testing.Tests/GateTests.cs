@@ -25,7 +25,7 @@ public sealed class GateTests : IDisposable
 
         public string Name => "scripted";
 
-        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
         {
             var output = outputs[Runs++];
             var log = Path.Combine(temp.Root, $"{Runs}.log");
