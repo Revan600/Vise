@@ -1,0 +1,30 @@
+using System.Text.Json;
+using Vise.Abstractions.Events;
+using Vise.Contracts.Events;
+
+namespace Vise.Events;
+
+/// <summary>Appends one JSON line per event and flushes it, so readers see a run as it goes.</summary>
+public sealed class JsonlEventSink : IEventSink, IDisposable
+{
+    private readonly StreamWriter writer;
+    private readonly Lock gate = new();
+
+    public JsonlEventSink(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read));
+    }
+
+    public void Write(RunEvent runEvent)
+    {
+        var line = JsonSerializer.Serialize(runEvent, RunEventJsonContext.Default.RunEvent);
+        lock (gate)
+        {
+            writer.WriteLine(line);
+            writer.Flush();
+        }
+    }
+
+    public void Dispose() => writer.Dispose();
+}
