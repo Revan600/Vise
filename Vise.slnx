@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Vise.Abstractions/Vise.Abstractions.csproj" />
+    <Project Path="src/Vise.Cli/Vise.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Vise.Architecture.Tests/Vise.Architecture.Tests.csproj" />
+  </Folder>
+</Solution>
