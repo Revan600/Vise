@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../../src/Vise.Config/Vise.Config.csproj" />
+    <ProjectReference Include="../Vise.TestSupport/Vise.TestSupport.csproj" />
   </ItemGroup>
 </Project>

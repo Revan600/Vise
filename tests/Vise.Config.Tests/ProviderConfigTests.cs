@@ -38,6 +38,18 @@ public sealed class ProviderConfigTests : IDisposable
     }
 
     [Fact]
+    public void Missing_settings_keep_their_defaults()
+    {
+        var path = WriteProviders("""{"providers": [{"name": "a", "api": "anthropic", "url": "u", "model": "m"}]}""");
+
+        var provider = ProviderCatalog.Load(path).Get("a");
+
+        Assert.Equal(32_000, provider.MaxTokens);
+        Assert.Equal("high", provider.Effort);
+        Assert.True(provider.Enabled);
+    }
+
+    [Fact]
     public void An_unknown_provider_names_the_known_ones()
     {
         var path = WriteProviders("""{"providers": [{"name": "a", "api": "anthropic", "url": "u", "model": "m"}]}""");

@@ -31,11 +31,11 @@ public sealed record ProviderSettings
 
     public required string Model { get; init; }
 
-    public ThinkingStyle Thinking { get; init; } = ThinkingStyle.None;
+    public ThinkingStyle Thinking { get; set; } = ThinkingStyle.None;
 
-    public string Effort { get; init; } = "high";
+    public string Effort { get; set; } = "high";
 
-    public int MaxTokens { get; init; } = 32_000;
+    public int MaxTokens { get; set; } = 32_000;
 
     public bool Bearer { get; init; }
 
@@ -50,7 +50,7 @@ public sealed record ProviderSettings
 
     public TokenPrice? Price { get; init; }
 
-    public bool Enabled { get; init; } = true;
+    public bool Enabled { get; set; } = true;
 }
 
 public sealed record ProvidersFile(List<ProviderSettings> Providers);
