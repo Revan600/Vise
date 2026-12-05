@@ -1,0 +1,120 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Vise.Abstractions.Env;
+using Vise.Contracts.Extensions;
+using Vise.Env.Local;
+
+namespace Vise.Env.Script;
+
+/// <summary>
+/// A build area the project's own script manages - a container, WSL, a CI runner, a remote farm. Vise hands it the
+/// work and the commands as JSON on standard input and reads the results as JSON from standard output.
+/// </summary>
+/// <param name="commandLine">How to start the script, run from the project root; for example <c>python .vise/envs/docker.py</c>.</param>
+public sealed class ScriptEnvironment(string name, string commandLine, string projectRoot, string workDirectory) : IEnvironment
+{
+    private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
+
+    public string Name => name;
+
+    public async Task<IReadOnlyList<CommandResult>> RunAsync(
+        IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+    {
+        var run = Path.Combine(workDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+        var changesDirectory = Path.Combine(run, "changes");
+        foreach (var (path, content) in changes.Where(c => c.Value is not null))
+        {
+            var full = Path.Combine(changesDirectory, path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllBytesAsync(full, content!, cancellationToken);
+        }
+
+        Directory.CreateDirectory(changesDirectory);
+        var request = new ScriptRunRequest(
+            ScriptRunRequest.Version,
+            changesDirectory,
+            [.. changes.Where(c => c.Value is null).Select(c => c.Key)],
+            [.. commands.Select(c => new ScriptCommand(c.Command, (int)c.Timeout.TotalSeconds, (int)c.SilenceLimit.TotalSeconds))],
+            resultsDirectory);
+        var limit = commands.Aggregate(Margin, (total, c) => total + c.Timeout);
+        var started = Stopwatch.StartNew();
+        var (exit, output, error) = await InvokeAsync(JsonSerializer.Serialize(request, ScriptProtocolJsonContext.Default.ScriptRunRequest), limit, cancellationToken);
+        var response = Parse(output);
+        if (exit != 0 || response is null)
+        {
+            var log = Path.Combine(run, "script.log");
+            await File.WriteAllTextAsync(log, output + "\n" + error, cancellationToken);
+            return [new CommandResult(commandLine, exit == 0 ? -1 : exit, CommandEnd.Exited,
+                $"the environment script failed: {Tail(error.Length > 0 ? error : output)}", log, started.Elapsed)];
+        }
+
+        var results = new List<CommandResult>();
+        foreach (var command in response.Commands)
+        {
+            var log = Path.Combine(run, $"{results.Count}.log");
+            await File.WriteAllTextAsync(log, command.Output, cancellationToken);
+            var end = command.End switch { "timedOut" => CommandEnd.TimedOut, "stalled" => CommandEnd.Stalled, _ => CommandEnd.Exited };
+            results.Add(new CommandResult(command.Command, command.ExitCode, end, Tail(command.Output), log, started.Elapsed));
+        }
+
+        return results;
+    }
+
+    private async Task<(int Exit, string Output, string Error)> InvokeAsync(string request, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe") { Arguments = $"/d /s /c \"{commandLine}\"" }
+            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", commandLine } };
+        start.WorkingDirectory = projectRoot;
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.UseShellExecute = false;
+        start.StandardOutputEncoding = Encoding.UTF8;
+        start.StandardErrorEncoding = Encoding.UTF8;
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"could not start {commandLine}");
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.StandardInput.WriteAsync(request);
+        process.StandardInput.Close();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(limit);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        return (process.ExitCode, await output, await error);
+    }
+
+    // The response is the last line of standard output that holds a JSON object, so a script may log before it.
+    private static ScriptRunResponse? Parse(string output)
+    {
+        foreach (var line in output.Split('\n').Select(l => l.Trim()).Reverse())
+        {
+            if (!line.StartsWith('{'))
+            {
+                continue;
+            }
+
+            try
+            {
+                return JsonSerializer.Deserialize(line, ScriptProtocolJsonContext.Default.ScriptRunResponse);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static string Tail(string text) => text.Length <= CommandRunner.TailChars ? text : text[^CommandRunner.TailChars..];
+}

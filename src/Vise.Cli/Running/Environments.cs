@@ -3,6 +3,7 @@ using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Env.Local;
+using Vise.Env.Script;
 using Vise.Workspace;
 
 namespace Vise.Cli.Running;
@@ -21,21 +22,31 @@ internal static class Environments
     /// another agent's changes applied; otherwise nothing applies changes to the folder agents read.
     /// </summary>
     public static AppliedChanges? ReaderJournal(ProjectPaths project, ProjectConfig config) =>
-        string.Equals(BuildAreaRoot(project, config).TrimEnd(Path.DirectorySeparatorChar), project.Root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+        Config(config).Kind == LocalKind
+        && string.Equals(BuildAreaRoot(project, config).TrimEnd(Path.DirectorySeparatorChar), project.Root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
             ? Journal(project, config)
             : null;
 
     public static IEnvironment Create(ProjectPaths project, ProjectConfig config, string sessionDir, Action<string> notify)
     {
         var settings = Config(config);
-        if (settings.Kind != "local")
+        var commands = Path.Combine(sessionDir, "commands");
+        switch (settings.Kind)
         {
-            throw new ConfigException($"environment kind '{settings.Kind}' is not supported yet; known: local");
+            case LocalKind:
+                var area = new BuildArea(BuildAreaRoot(project, config), Path.Combine(StateDirectory(project, config), "lock"), Journal(project, config), WorkSessions.Objects(project));
+                return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify);
+            case ScriptKind:
+                return new ScriptEnvironment(config.Environment,
+                    settings.Script ?? throw new ConfigException($"environment '{config.Environment}' is a script but names no script"),
+                    project.Root, commands);
+            default:
+                throw new ConfigException($"unknown environment kind '{settings.Kind}'; known: {LocalKind}, {ScriptKind}");
         }
-
-        var area = new BuildArea(BuildAreaRoot(project, config), Path.Combine(StateDirectory(project, config), "lock"), Journal(project, config), WorkSessions.Objects(project));
-        return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), Path.Combine(sessionDir, "commands"), notify);
     }
+
+    private const string LocalKind = "local";
+    private const string ScriptKind = "script";
 
     private static EnvironmentConfig Config(ProjectConfig config) =>
         config.Environments.TryGetValue(config.Environment, out var settings)

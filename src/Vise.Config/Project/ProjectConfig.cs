@@ -22,6 +22,9 @@ public sealed record EnvironmentConfig
 
     /// <summary>Folder where the work is applied to build and test, relative to the project root; default the project itself.</summary>
     public string BuildArea { get; set; } = ".";
+
+    /// <summary>For <c>script</c>: how to start the environment script, run from the project root.</summary>
+    public string? Script { get; init; }
 }
 
 public sealed record CommandConfig
