@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Vise.Abstractions.Agent;
 using Vise.Abstractions.Conversation;
 using Vise.Abstractions.Events;
 using Vise.Abstractions.Models;
@@ -98,5 +99,40 @@ public class AgentLoopTests
 
         Assert.Equal(AgentStatus.Failed, result.Status);
         Assert.Equal(AgentLoop.EmptyReplyNudges + 1, model.Requests.Count);
+    }
+
+    private sealed class Gate(params bool[] verdicts) : IDoneGate
+    {
+        public int Checks { get; private set; }
+
+        public string Name => "test-gate";
+
+        public Task<GateVerdict> CheckAsync(string report, CancellationToken cancellationToken) =>
+            Task.FromResult(verdicts[Checks++] ? GateVerdict.Pass("ok") : GateVerdict.Refuse("tests fail"));
+    }
+
+    [Fact]
+    public async Task A_refused_done_goes_back_to_the_model_until_a_gate_accepts_it()
+    {
+        var model = new ScriptedModel(Says("STATUS: done"), Says("fixed\nSTATUS: done"));
+        var gate = new Gate(false, true);
+
+        var result = await new AgentLoop(model, new Tools(), new Journal(), TimeProvider.System, [gate]).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal("fixed\nSTATUS: done", result.Text);
+        Assert.Equal(2, gate.Checks);
+        Assert.Contains("tests fail", ((TextBlock)model.Requests[1].Messages[^1].Content[0]).Text);
+    }
+
+    [Fact]
+    public async Task A_blocked_report_is_not_gated()
+    {
+        var gate = new Gate();
+
+        var result = await new AgentLoop(new ScriptedModel(Says("STATUS: blocked")), new Tools(), new Journal(), TimeProvider.System, [gate])
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal("STATUS: blocked", result.Text);
+        Assert.Equal(0, gate.Checks);
     }
 }

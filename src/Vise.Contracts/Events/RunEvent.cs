@@ -10,6 +10,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(ToolReturned), "tool_result")]
 [JsonDerivedType(typeof(RunWarning), "warning")]
 [JsonDerivedType(typeof(FinalAnswer), "final")]
+[JsonDerivedType(typeof(GateChecked), "gate")]
 [JsonDerivedType(typeof(RunnerEnd), "runner_end")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
@@ -39,5 +40,7 @@ public sealed record ToolReturned(DateTimeOffset Ts, int Step, string Tool, bool
 public sealed record RunWarning(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 
 public sealed record FinalAnswer(DateTimeOffset Ts, string Text) : RunEvent(Ts);
+
+public sealed record GateChecked(DateTimeOffset Ts, string Gate, bool Passed, string Feedback) : RunEvent(Ts);
 
 public sealed record RunnerEnd(DateTimeOffset Ts, string Status, long WallMs, double CostUsd) : RunEvent(Ts);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Vise.Abstractions.Agent;
 using Vise.Abstractions.Conversation;
 using Vise.Abstractions.Events;
 using Vise.Abstractions.Models;
@@ -7,8 +8,11 @@ using Vise.Contracts.Events;
 
 namespace Vise.Core.Agent;
 
-/// <summary>Asks the model, runs the tools it calls, and stops at the first reply that calls none.</summary>
-public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink events, TimeProvider time)
+/// <summary>
+/// Asks the model, runs the tools it calls, and stops at the first reply that calls none - unless that reply reports
+/// done and a gate refuses it: then the refusal goes back to the model and the work goes on.
+/// </summary>
+public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null)
 {
     public const int EmptyReplyNudges = 2;
 
@@ -43,6 +47,12 @@ public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink eve
             if (text.Length > 0)
             {
                 events.Write(new FinalAnswer(time.GetUtcNow(), text));
+                if (FinalReport.Status(text) == ReportStatus.Done && await RefusalAsync(text, cancellationToken) is { } refusal)
+                {
+                    messages.Add(ChatMessage.UserText(refusal));
+                    continue;
+                }
+
                 return new AgentResult(AgentStatus.Ok, text, step, usage, cost);
             }
 
@@ -54,6 +64,22 @@ public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink eve
             events.Write(new RunWarning(time.GetUtcNow(), "empty reply, nudged"));
             messages.Add(ChatMessage.UserText(EmptyReplyNudge));
         }
+    }
+
+    // The first gate that refuses the report decides; its feedback is what the agent reads next.
+    private async Task<string?> RefusalAsync(string report, CancellationToken cancellationToken)
+    {
+        foreach (var gate in gates ?? [])
+        {
+            var verdict = await gate.CheckAsync(report, cancellationToken);
+            events.Write(new GateChecked(time.GetUtcNow(), gate.Name, verdict.Passed, verdict.Feedback));
+            if (!verdict.Passed)
+            {
+                return $"Your report of done is not accepted yet ({gate.Name}).\n{verdict.Feedback}";
+            }
+        }
+
+        return null;
     }
 
     private async Task<List<ContentBlock>> RunToolsAsync(int step, List<ToolUseBlock> calls, CancellationToken cancellationToken)
