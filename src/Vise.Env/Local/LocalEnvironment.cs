@@ -1,4 +1,6 @@
 using Vise.Abstractions.Env;
+using Vise.Env.Areas;
+using Vise.Env.Commands;
 
 namespace Vise.Env.Local;
 
@@ -10,28 +12,15 @@ public sealed class LocalEnvironment(string name, BuildArea area, CommandRunner 
     public async Task<IReadOnlyList<CommandResult>> RunAsync(
         IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
     {
-        var results = new List<CommandResult>();
         using var held = await area.AcquireAsync(notify, cancellationToken);
         try
         {
             area.Apply(changes);
-            foreach (var command in commands)
-            {
-                var log = Path.Combine(logDirectory, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}-{results.Count}.log");
-                var spec = command with { Command = command.Command.Replace(CommandPlaceholders.Results, resultsDirectory, StringComparison.Ordinal) };
-                var result = await runner.RunAsync(spec, area.Root, log, cancellationToken);
-                results.Add(result);
-                if (!result.Succeeded)
-                {
-                    break;
-                }
-            }
+            return await CommandSequence.RunAsync(runner, new LocalShell(area.Root), commands, resultsDirectory, logDirectory, cancellationToken);
         }
         finally
         {
             area.Revert();
         }
-
-        return results;
     }
 }

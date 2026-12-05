@@ -1,4 +1,5 @@
 using System.Text;
+using Vise.Env.Areas;
 using Vise.Env.Local;
 using Vise.TestSupport;
 using Vise.Workspace;
@@ -25,7 +26,7 @@ public sealed class BuildAreaTests : IDisposable
 
     private AppliedChanges Journal => new(Path.Combine(state, "journal.json"), Objects);
 
-    private BuildArea Area() => new(area.Root, Path.Combine(state, "lock"), Journal, Objects);
+    private BuildArea Area() => new(new LocalAreaFiles(area.Root), new FileLock(Path.Combine(state, "lock")), Journal, Objects);
 
     private string Read(string path) => File.ReadAllText(Path.Combine(area.Root, path));
 

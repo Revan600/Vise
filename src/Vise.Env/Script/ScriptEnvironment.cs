@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Vise.Abstractions.Env;
 using Vise.Contracts.Extensions;
-using Vise.Env.Local;
+using Vise.Env.Commands;
 
 namespace Vise.Env.Script;
 
@@ -46,7 +46,7 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
             var log = Path.Combine(run, "script.log");
             await File.WriteAllTextAsync(log, output + "\n" + error, cancellationToken);
             return [new CommandResult(commandLine, exit == 0 ? -1 : exit, CommandEnd.Exited,
-                $"the environment script failed: {Tail(error.Length > 0 ? error : output)}", log, started.Elapsed)];
+                $"the environment script failed: {CommandRunner.Tail(error.Length > 0 ? error : output)}", log, started.Elapsed)];
         }
 
         var results = new List<CommandResult>();
@@ -55,7 +55,7 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
             var log = Path.Combine(run, $"{results.Count}.log");
             await File.WriteAllTextAsync(log, command.Output, cancellationToken);
             var end = command.End switch { "timedOut" => CommandEnd.TimedOut, "stalled" => CommandEnd.Stalled, _ => CommandEnd.Exited };
-            results.Add(new CommandResult(command.Command, command.ExitCode, end, Tail(command.Output), log, started.Elapsed));
+            results.Add(new CommandResult(command.Command, command.ExitCode, end, CommandRunner.Tail(command.Output), log, started.Elapsed));
         }
 
         return results;
@@ -115,6 +115,4 @@ public sealed class ScriptEnvironment(string name, string commandLine, string pr
 
         return null;
     }
-
-    private static string Tail(string text) => text.Length <= CommandRunner.TailChars ? text : text[^CommandRunner.TailChars..];
 }

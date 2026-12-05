@@ -1,4 +1,5 @@
 using Vise.Abstractions.Env;
+using Vise.Env.Commands;
 using Vise.Env.Local;
 
 namespace Vise.Env.Tests;
@@ -15,7 +16,7 @@ public sealed class CommandRunnerTests : IDisposable
 
     private Task<CommandResult> Run(string command, double timeoutSeconds = 30, double silenceSeconds = 30) =>
         new CommandRunner(TimeProvider.System).RunAsync(
-            new CommandSpec(command, TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(silenceSeconds)), dir, Path.Combine(dir, "run.log"), Token);
+            new CommandSpec(command, TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(silenceSeconds)), new LocalShell(dir), Path.Combine(dir, "run.log"), Token);
 
     [Fact]
     public async Task The_exit_code_and_output_come_back()

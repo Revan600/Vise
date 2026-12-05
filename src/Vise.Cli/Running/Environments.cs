@@ -2,8 +2,11 @@ using Vise.Abstractions.Env;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
+using Vise.Env.Areas;
+using Vise.Env.Commands;
 using Vise.Env.Local;
 using Vise.Env.Script;
+using Vise.Env.Ssh;
 using Vise.Workspace;
 
 namespace Vise.Cli.Running;
@@ -11,6 +14,11 @@ namespace Vise.Cli.Running;
 /// <summary>Builds the environment a project's configuration names.</summary>
 internal static class Environments
 {
+    private const string LocalKind = "local";
+    private const string ScriptKind = "script";
+    private const string SshKind = "ssh";
+    private static readonly string[] DefaultKeys = ["id_ed25519", "id_ecdsa", "id_rsa"];
+
     public static string BuildAreaRoot(ProjectPaths project, ProjectConfig config) =>
         Path.GetFullPath(Path.Combine(project.Root, Config(config).BuildArea));
 
@@ -34,19 +42,37 @@ internal static class Environments
         switch (settings.Kind)
         {
             case LocalKind:
-                var area = new BuildArea(BuildAreaRoot(project, config), Path.Combine(StateDirectory(project, config), "lock"), Journal(project, config), WorkSessions.Objects(project));
+                var area = new BuildArea(new LocalAreaFiles(BuildAreaRoot(project, config)), new FileLock(Path.Combine(StateDirectory(project, config), "lock")),
+                    Journal(project, config), WorkSessions.Objects(project));
                 return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify);
             case ScriptKind:
-                return new ScriptEnvironment(config.Environment,
-                    settings.Script ?? throw new ConfigException($"environment '{config.Environment}' is a script but names no script"),
-                    project.Root, commands);
+                return new ScriptEnvironment(config.Environment, Required(config, settings.Script, "script"), project.Root, commands);
+            case SshKind:
+                return new SshEnvironment(config.Environment, Ssh(config, settings), Journal(project, config), WorkSessions.Objects(project),
+                    new CommandRunner(TimeProvider.System), commands, notify, TimeProvider.System);
             default:
-                throw new ConfigException($"unknown environment kind '{settings.Kind}'; known: {LocalKind}, {ScriptKind}");
+                throw new ConfigException($"unknown environment kind '{settings.Kind}'; known: {LocalKind}, {ScriptKind}, {SshKind}");
         }
     }
 
-    private const string LocalKind = "local";
-    private const string ScriptKind = "script";
+    private static SshSettings Ssh(ProjectConfig config, EnvironmentConfig settings)
+    {
+        if (settings.BuildArea == ".")
+        {
+            throw new ConfigException($"environment '{config.Environment}' is ssh; set buildArea to the folder on {settings.Host}");
+        }
+
+        var user = UserPaths.FromEnvironment();
+        var key = settings.KeyFile is { Length: > 0 } configured
+            ? user.Expand(configured)
+            : DefaultKeys.Select(k => user.Expand($"~/.ssh/{k}")).FirstOrDefault(File.Exists)
+              ?? throw new ConfigException($"environment '{config.Environment}' names no keyFile and ~/.ssh has no {string.Join(", ", DefaultKeys)}");
+        return new SshSettings(Required(config, settings.Host, "host"), settings.Port, Required(config, settings.User, "user"), key,
+            settings.HostKey ?? "", settings.BuildArea);
+    }
+
+    private static string Required(ProjectConfig config, string? value, string setting) =>
+        value is { Length: > 0 } ? value : throw new ConfigException($"environment '{config.Environment}' needs '{setting}'");
 
     private static EnvironmentConfig Config(ProjectConfig config) =>
         config.Environments.TryGetValue(config.Environment, out var settings)

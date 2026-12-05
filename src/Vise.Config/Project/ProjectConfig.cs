@@ -25,6 +25,19 @@ public sealed record EnvironmentConfig
 
     /// <summary>For <c>script</c>: how to start the environment script, run from the project root.</summary>
     public string? Script { get; init; }
+
+    /// <summary>For <c>ssh</c>: the machine; <see cref="BuildArea"/> is then a folder there.</summary>
+    public string? Host { get; init; }
+
+    public int Port { get; set; } = 22;
+
+    public string? User { get; init; }
+
+    /// <summary>For <c>ssh</c>: the private key; default the first of <c>~/.ssh/id_ed25519</c>, <c>id_ecdsa</c>, <c>id_rsa</c>.</summary>
+    public string? KeyFile { get; init; }
+
+    /// <summary>For <c>ssh</c>: the pinned host key, <c>SHA256:...</c>; a run without it fails and names the key the host presents.</summary>
+    public string? HostKey { get; init; }
 }
 
 public sealed record CommandConfig
