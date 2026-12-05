@@ -50,7 +50,11 @@ public sealed class WorkSession(WorkingCopyTracker tracker, ObjectStore objects,
         return text.ToString();
     }
 
-    public SnapshotSummary Snapshot(string message)
+    public SnapshotSummary Snapshot(string message) =>
+        SnapshotIfChanged(message) ?? throw new InvalidOperationException("nothing changed since the last snapshot");
+
+    /// <summary>Records the working copy when it changed since the last snapshot; null when it did not.</summary>
+    public SnapshotSummary? SnapshotIfChanged(string message)
     {
         var previous = snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot");
         var files = Manifest(hashAll: false);
@@ -60,7 +64,7 @@ public sealed class WorkSession(WorkingCopyTracker tracker, ObjectStore objects,
             .ToList();
         if (changed.Count == 0)
         {
-            throw new InvalidOperationException("nothing changed since the last snapshot");
+            return null;
         }
 
         var snapshot = snapshots.Add(message, files);

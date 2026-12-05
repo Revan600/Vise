@@ -73,6 +73,7 @@ public sealed class WorkSessionTests : IDisposable
         session.CreateBase("base");
 
         Assert.Throws<InvalidOperationException>(() => session.Snapshot("empty"));
+        Assert.Null(session.SnapshotIfChanged("empty"));
     }
 
     [Fact]

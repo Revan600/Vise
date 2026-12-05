@@ -61,10 +61,8 @@ internal static class RunCommand
         var result = await runner.RunAsync(zone, "implement", PromptLibrary.Implement, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
             ToolSets.Implement(sandbox, session), ToolAccess.Write, cancellationToken);
 
-        if (session.Diff().Length > 0)
-        {
-            TrySnapshot(session, runner);
-        }
+        // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
+        session.SnapshotIfChanged(FinalSnapshotMessage);
 
         var status = result.Status != AgentStatus.Ok
             ? "fail"
@@ -72,18 +70,5 @@ internal static class RunCommand
         var snapshots = WorkSessions.Snapshots(sessionDir).All().Count - 1;
         await runner.FinishAsync(status, result, [$"SNAPSHOTS: {snapshots}", $"WORKING COPY: {slot}"], cancellationToken);
         return status == "ok" ? 0 : 1;
-    }
-
-    // Changes made after the agent's last snapshot are kept as a snapshot of their own, so nothing is lost on publish.
-    private static void TrySnapshot(Snapshots.WorkSession session, AgentRunner runner)
-    {
-        try
-        {
-            session.Snapshot(FinalSnapshotMessage);
-        }
-        catch (InvalidOperationException)
-        {
-            runner.Warn("no changes after the last snapshot");
-        }
     }
 }
