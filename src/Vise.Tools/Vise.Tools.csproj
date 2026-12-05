@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Vise.Abstractions\Vise.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
