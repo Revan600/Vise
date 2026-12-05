@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            exe: vise.exe
+          - os: ubuntu-latest
+            rid: linux-x64
+            exe: vise
+          - os: macos-latest
+            rid: osx-arm64
+            exe: vise
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build Vise.slnx -c Release
+      - name: Test
+        run: dotnet test --solution Vise.slnx -c Release --no-build
+      - name: Publish (Native AOT)
+        run: dotnet publish src/Vise.Cli -c Release -r ${{ matrix.rid }} -o artifacts/vise
+      - name: Smoke
+        run: ./artifacts/vise/${{ matrix.exe }} --version
