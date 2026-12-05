@@ -11,6 +11,9 @@ public interface IVcs
     /// <summary>The revision a reference (branch, tag, commit) stands for now.</summary>
     Task<string> ResolveAsync(string reference, CancellationToken cancellationToken);
 
+    /// <summary>Tracked files of the working tree that differ from its revision.</summary>
+    Task<IReadOnlyList<string>> LocalChangesAsync(CancellationToken cancellationToken);
+
     /// <summary>Writes the files of a revision into an empty folder.</summary>
     Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken);
 

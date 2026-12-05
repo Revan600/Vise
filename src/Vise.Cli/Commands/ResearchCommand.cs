@@ -5,7 +5,7 @@ using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Core.Agent;
 using Vise.Prompts;
-using Vise.Tools.Sandbox;
+using Vise.Workspace;
 
 namespace Vise.Cli.Commands;
 
@@ -32,10 +32,9 @@ internal static class ResearchCommand
         }
 
         var project = new ProjectPaths(workspace.FullName);
-        var sandbox = new WorkspaceSandbox(project.Root, WorkspaceSandbox.DefaultHidden);
         using var runner = new AgentRunner(provider, project.SessionDir(zone));
         var result = await runner.RunAsync(zone, "research", PromptLibrary.Research, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
-            ToolSets.Read(sandbox), ToolAccess.Read, cancellationToken);
+            ToolSets.Read(new DirectoryFiles(project.Root, WorkSessions.Paths)), ToolAccess.Read, cancellationToken);
         var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
         await runner.FinishAsync(status, result, [], cancellationToken);
         return status == "ok" ? 0 : 1;

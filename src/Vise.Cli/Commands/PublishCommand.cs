@@ -26,10 +26,17 @@ internal static class PublishCommand
         var project = new ProjectPaths(workspace.FullName);
         var sessionDir = project.SessionDir(zone);
         var info = SessionFile.Load(sessionDir);
-        var commits = new SnapshotPublisher(WorkSessions.Snapshots(sessionDir), WorkSessions.Objects(project)).Commits();
+        var overlay = WorkSessions.Overlay(project, sessionDir);
+        var commits = new SnapshotPublisher(WorkSessions.Snapshots(sessionDir), WorkSessions.Objects(project), overlay.BaseHashes).Commits();
         if (commits.Count == 0)
         {
             throw new ConfigException($"session '{zone}' has no snapshots to publish");
+        }
+
+        var drift = overlay.BaseDrift();
+        if (drift.Count > 0)
+        {
+            await Console.Error.WriteLineAsync($"vise: changed in the workspace since the agent took them: {string.Join(", ", drift)}");
         }
 
         var head = await ProjectSetup.DetectVcs(project).PublishBranchAsync(info.BaseRevision, branch, commits, cancellationToken);

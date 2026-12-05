@@ -15,6 +15,12 @@ public sealed class GitVcs(string repository) : IVcs
     public async Task<string> ResolveAsync(string reference, CancellationToken cancellationToken) =>
         (await git.RunAsync(["rev-parse", "--verify", "--quiet", reference + "^{commit}"], cancellationToken)).Trim();
 
+    public async Task<IReadOnlyList<string>> LocalChangesAsync(CancellationToken cancellationToken)
+    {
+        var status = await git.RunAsync(["status", "--porcelain=v1", "--untracked-files=no"], cancellationToken);
+        return [.. status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line[3..].Trim())];
+    }
+
     public async Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(directory);

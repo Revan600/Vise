@@ -6,11 +6,13 @@ using Vise.Config.Paths;
 using Vise.Config.Sessions;
 using Vise.Core.Agent;
 using Vise.Prompts;
-using Vise.Tools.Sandbox;
 
 namespace Vise.Cli.Commands;
 
-/// <summary><c>vise run</c>: an implementer works on the task in its own working copy of the base revision.</summary>
+/// <summary>
+/// <c>vise run</c>: an implementer works on the task in its own layer of changes over the live workspace; nothing is
+/// copied and the workspace itself is not touched.
+/// </summary>
 internal static class RunCommand
 {
     private const string FinalSnapshotMessage = "Work left unsnapshotted at the end of the run";
@@ -21,8 +23,8 @@ internal static class RunCommand
         var brief = CommonOptions.Brief();
         var provider = CommonOptions.Provider();
         var workspace = CommonOptions.Workspace();
-        var baseReference = new Option<string>("--base") { Description = "Revision to start from.", DefaultValueFactory = _ => "HEAD" };
-        var command = new Command("run", "Carry out a task in a working copy; publish the result with vise publish.") { zone, brief, provider, workspace, baseReference };
+        var baseReference = new Option<string>("--base") { Description = "Revision the workspace stands on.", DefaultValueFactory = _ => "HEAD" };
+        var command = new Command("run", "Carry out a task; publish the result with vise publish.") { zone, brief, provider, workspace, baseReference };
         command.SetAction((result, cancellationToken) => CommandErrors.GuardAsync(() => RunAsync(
             result.GetValue(zone)!, result.GetValue(brief)!, result.GetValue(provider)!, result.WorkspaceOrCurrent(workspace),
             result.GetValue(baseReference)!, cancellationToken)));
@@ -45,30 +47,34 @@ internal static class RunCommand
 
         var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
         var revision = await vcs.ResolveAsync(baseReference, cancellationToken);
-        var slot = UserPaths.FromEnvironment().Slot(project.Root, zone);
-        if (Directory.Exists(slot) && Directory.EnumerateFileSystemEntries(slot).Any())
-        {
-            throw new ConfigException($"working copy {slot} is not empty");
-        }
+        var localChanges = await vcs.LocalChangesAsync(cancellationToken);
 
         using var runner = new AgentRunner(provider, sessionDir);
-        await vcs.MaterializeAsync(revision, slot, cancellationToken);
-        var session = WorkSessions.Open(project, sessionDir, slot);
-        session.CreateBase($"base {revision}");
-        SessionFile.Save(sessionDir, new SessionInfo(zone, "implement", vcs.Name, baseReference, revision, slot, DateTimeOffset.UtcNow));
+        if (localChanges.Count > 0)
+        {
+            runner.Warn($"the workspace has {localChanges.Count} uncommitted change(s); a file the agent changes carries them into its commit");
+        }
 
-        var sandbox = new WorkspaceSandbox(slot, WorkspaceSandbox.DefaultHidden);
+        var session = WorkSessions.Open(project, sessionDir);
+        session.EnsureBase();
+        SessionFile.Save(sessionDir, new SessionInfo(zone, "implement", vcs.Name, project.Root, baseReference, revision, DateTimeOffset.UtcNow));
+
         var result = await runner.RunAsync(zone, "implement", PromptLibrary.Implement, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
-            ToolSets.Implement(sandbox, session), ToolAccess.Write, cancellationToken);
+            ToolSets.Implement(session.Files, session), ToolAccess.Write, cancellationToken);
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
         session.SnapshotIfChanged(FinalSnapshotMessage);
+        var drift = session.Files.BaseDrift();
+        if (drift.Count > 0)
+        {
+            runner.Warn($"changed in the workspace while the agent worked on them: {string.Join(", ", drift)}");
+        }
 
         var status = result.Status != AgentStatus.Ok
             ? "fail"
             : FinalReport.Status(result.Text) switch { ReportStatus.Done => "ok", ReportStatus.Blocked => "blocked", _ => "unreported" };
         var snapshots = WorkSessions.Snapshots(sessionDir).All().Count - 1;
-        await runner.FinishAsync(status, result, [$"SNAPSHOTS: {snapshots}", $"WORKING COPY: {slot}"], cancellationToken);
+        await runner.FinishAsync(status, result, [$"SNAPSHOTS: {snapshots}", $"CHANGED FILES: {session.Files.Changes().Count}"], cancellationToken);
         return status == "ok" ? 0 : 1;
     }
 }
