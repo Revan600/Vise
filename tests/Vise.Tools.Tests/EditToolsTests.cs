@@ -94,6 +94,8 @@ public class EditToolsTests
 
         public SnapshotSummary Snapshot(string message) =>
             diff.Length == 0 ? throw new InvalidOperationException("nothing changed since the last snapshot") : new(1, message, ["a.cs"]);
+
+        public IReadOnlyDictionary<string, byte[]?> PendingChanges() => new Dictionary<string, byte[]?>();
     }
 
     [Fact]

@@ -45,6 +45,9 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
     public SnapshotSummary Snapshot(string message) =>
         SnapshotIfChanged(message) ?? throw new InvalidOperationException("nothing changed since the last snapshot");
 
+    public IReadOnlyDictionary<string, byte[]?> PendingChanges() =>
+        overlay.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : objects.Get(c.Value), StringComparer.Ordinal);
+
     /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
     public SnapshotSummary? SnapshotIfChanged(string message)
     {

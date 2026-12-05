@@ -10,4 +10,7 @@ public interface IWorkChanges
 
     /// <summary>Records the working copy as it is now; throws when nothing changed since the last snapshot.</summary>
     SnapshotSummary Snapshot(string message);
+
+    /// <summary>The work as files to apply to a build area: path to content, or null for a deleted file.</summary>
+    IReadOnlyDictionary<string, byte[]?> PendingChanges();
 }
