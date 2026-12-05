@@ -1,13 +1,15 @@
 <Project>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
-  <PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'Vise.TestSupport'">
     <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsAotCompatible>false</IsAotCompatible>
     <!-- Test names read as sentences. -->
     <NoWarn>$(NoWarn);CA1707</NoWarn>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Vise.TestSupport'">
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

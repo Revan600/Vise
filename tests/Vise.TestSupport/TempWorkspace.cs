@@ -1,6 +1,6 @@
-namespace Vise.Tools.Tests;
+namespace Vise.TestSupport;
 
-internal sealed class TempWorkspace : IDisposable
+public sealed class TempWorkspace : IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("vise-tools-").FullName;
 

@@ -1,4 +1,5 @@
 using Vise.Snapshots.Diff;
+using Vise.TestSupport;
 
 namespace Vise.Snapshots.Tests;
 

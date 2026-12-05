@@ -1,9 +1,9 @@
 using System.Diagnostics;
 
-namespace Vise.Snapshots.Tests;
+namespace Vise.TestSupport;
 
 /// <summary>A throwaway git repository for checking our output against git itself.</summary>
-internal sealed class GitRepo : IDisposable
+public sealed class GitRepo : IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("vise-git-").FullName;
 
