@@ -1,0 +1,100 @@
+using System.Diagnostics;
+using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Events;
+using Vise.Abstractions.Models;
+using Vise.Abstractions.Tools;
+using Vise.Contracts.Events;
+
+namespace Vise.Core.Agent;
+
+/// <summary>Asks the model, runs the tools it calls, and stops at the first reply that calls none.</summary>
+public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink events, TimeProvider time)
+{
+    public const int EmptyReplyNudges = 2;
+
+    private const string EmptyReplyNudge =
+        "Your reply had neither text nor tool calls. Continue the work with your tools, or give the final document.";
+
+    public async Task<AgentResult> RunAsync(string system, string task, CancellationToken cancellationToken)
+    {
+        var messages = new List<ChatMessage> { ChatMessage.UserText(task) };
+        var usage = new TokenUsage(0, 0, 0, 0, 0);
+        var cost = 0d;
+        var nudges = 0;
+        for (var step = 1; ; step++)
+        {
+            var watch = Stopwatch.StartNew();
+            var reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
+            usage = Add(usage, reply.Usage);
+            cost += reply.CostUsd ?? 0;
+            var u = reply.Usage;
+            events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
+                reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
+            messages.Add(new ChatMessage(ChatRole.Assistant, reply.Content));
+
+            var calls = reply.Content.OfType<ToolUseBlock>().ToList();
+            if (calls.Count > 0)
+            {
+                messages.Add(new ChatMessage(ChatRole.User, await RunToolsAsync(step, calls, cancellationToken)));
+                continue;
+            }
+
+            var text = string.Concat(reply.Content.OfType<TextBlock>().Select(t => t.Text)).Trim();
+            if (text.Length > 0)
+            {
+                events.Write(new FinalAnswer(time.GetUtcNow(), text));
+                return new AgentResult(AgentStatus.Ok, text, step, usage, cost);
+            }
+
+            if (++nudges > EmptyReplyNudges)
+            {
+                return new AgentResult(AgentStatus.Failed, "the model gave empty replies", step, usage, cost);
+            }
+
+            events.Write(new RunWarning(time.GetUtcNow(), "empty reply, nudged"));
+            messages.Add(ChatMessage.UserText(EmptyReplyNudge));
+        }
+    }
+
+    private async Task<List<ContentBlock>> RunToolsAsync(int step, List<ToolUseBlock> calls, CancellationToken cancellationToken)
+    {
+        var results = new List<ContentBlock>(calls.Count);
+        foreach (var call in calls)
+        {
+            events.Write(new ToolCalled(time.GetUtcNow(), step, call.Name, call.Input.ToJsonString()));
+            var outcome = await InvokeAsync(call, cancellationToken);
+            events.Write(new ToolReturned(time.GetUtcNow(), step, call.Name, outcome.IsError, outcome.Content.Length));
+            results.Add(new ToolResultBlock(call.Id, outcome.Content, outcome.IsError));
+        }
+
+        return results;
+    }
+
+    private async Task<ToolOutcome> InvokeAsync(ToolUseBlock call, CancellationToken cancellationToken)
+    {
+        if (tools.Find(call.Name) is not { } tool)
+        {
+            return ToolOutcome.Error($"no tool '{call.Name}'; available: {string.Join(", ", tools.Schemas.Select(s => s.Name))}");
+        }
+
+        try
+        {
+            return await tool.InvokeAsync(call.Input, cancellationToken);
+        }
+        catch (ToolInputException e)
+        {
+            return ToolOutcome.Error(e.Message);
+        }
+        catch (IOException e)
+        {
+            return ToolOutcome.Error(e.Message);
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            return ToolOutcome.Error(e.Message);
+        }
+    }
+
+    private static TokenUsage Add(TokenUsage a, TokenUsage b) =>
+        new(a.Input + b.Input, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Output + b.Output, a.Reasoning + b.Reasoning);
+}

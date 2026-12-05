@@ -1,0 +1,102 @@
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Events;
+using Vise.Abstractions.Models;
+using Vise.Abstractions.Tools;
+using Vise.Contracts.Events;
+using Vise.Core.Agent;
+
+namespace Vise.Core.Tests;
+
+public class AgentLoopTests
+{
+    private sealed class ScriptedModel(params ModelResponse[] replies) : IModelClient
+    {
+        public List<ModelRequest> Requests { get; } = [];
+
+        public string Provider => "scripted";
+
+        public string Model => "m";
+
+        public Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request with { Messages = [.. request.Messages] });
+            return Task.FromResult(replies[Math.Min(Requests.Count - 1, replies.Length - 1)]);
+        }
+    }
+
+    private sealed class EchoTool : ITool
+    {
+        public ToolSchema Schema { get; } = new("echo", "Echo.", []);
+
+        public ToolAccess Access => ToolAccess.Read;
+
+        public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken) =>
+            input["fail"] is not null ? throw new ToolInputException("bad input") : Task.FromResult(ToolOutcome.Ok("echoed"));
+    }
+
+    private sealed class Tools(params ITool[] tools) : IToolSet
+    {
+        public IReadOnlyList<ToolSchema> Schemas => [.. tools.Select(t => t.Schema)];
+
+        public ITool? Find(string name) => tools.FirstOrDefault(t => t.Schema.Name == name);
+    }
+
+    private sealed class Journal : IEventSink
+    {
+        public List<RunEvent> Events { get; } = [];
+
+        public void Write(RunEvent runEvent) => Events.Add(runEvent);
+    }
+
+    private static readonly TokenUsage OneToken = new(1, 0, 0, 1, 0);
+
+    private static ModelResponse Calls(params ToolUseBlock[] calls) => new(calls, StopReason.ToolUse, OneToken, 0.01, null, null);
+
+    private static ModelResponse Says(string text) => new([new TextBlock(text)], StopReason.EndTurn, OneToken, 0.02, null, null);
+
+    private static ModelResponse Empty() => new([], StopReason.EndTurn, OneToken, 0, null, null);
+
+    [Fact]
+    public async Task Runs_the_called_tool_and_returns_the_final_text()
+    {
+        var model = new ScriptedModel(Calls(new ToolUseBlock("c1", "echo", [])), Says("answer"));
+        var journal = new Journal();
+
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), journal, TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentStatus.Ok, result.Status);
+        Assert.Equal("answer", result.Text);
+        Assert.Equal(2, result.Steps);
+        Assert.Equal(0.03, result.CostUsd, 9);
+        var toolResult = Assert.IsType<ToolResultBlock>(model.Requests[1].Messages[^1].Content.Single());
+        Assert.Equal(("c1", "echoed", false), (toolResult.ToolUseId, toolResult.Content, toolResult.IsError));
+        Assert.Contains(journal.Events, e => e is FinalAnswer { Text: "answer" });
+    }
+
+    [Fact]
+    public async Task An_unknown_tool_and_bad_input_come_back_as_tool_errors()
+    {
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("c1", "nope", []), new ToolUseBlock("c2", "echo", new JsonObject { ["fail"] = true })),
+            Says("done"));
+
+        await new AgentLoop(model, new Tools(new EchoTool()), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var results = model.Requests[1].Messages[^1].Content.Cast<ToolResultBlock>().ToList();
+        Assert.All(results, r => Assert.True(r.IsError));
+        Assert.Contains("no tool 'nope'", results[0].Content);
+        Assert.Equal("bad input", results[1].Content);
+    }
+
+    [Fact]
+    public async Task Empty_replies_are_nudged_then_the_run_fails()
+    {
+        var model = new ScriptedModel(Empty());
+
+        var result = await new AgentLoop(model, new Tools(), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentStatus.Failed, result.Status);
+        Assert.Equal(AgentLoop.EmptyReplyNudges + 1, model.Requests.Count);
+    }
+}
