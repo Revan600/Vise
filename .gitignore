@@ -1,0 +1,9 @@
+plans/
+CLAUDE.md
+bin/
+obj/
+artifacts/
+*.user
+.vs/
+.idea/
+node_modules/
