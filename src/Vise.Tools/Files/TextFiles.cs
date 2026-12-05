@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Vise.Tools.Files;
 
-internal static class TextFiles
+public static class TextFiles
 {
     public static string Decode(byte[] content) => new UTF8Encoding(false).GetString(content);
 

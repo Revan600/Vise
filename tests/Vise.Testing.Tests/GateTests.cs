@@ -1,0 +1,122 @@
+using Vise.Abstractions.Env;
+using Vise.Config.Project;
+using Vise.TestSupport;
+using Vise.Testing.Gates;
+
+namespace Vise.Testing.Tests;
+
+public sealed class GateTests : IDisposable
+{
+    private readonly TempWorkspace temp = new();
+
+    public void Dispose() => temp.Dispose();
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static readonly ProjectConfig Config = new()
+    {
+        Tests = new TestConfig { Command = "test", Results = new ResultsConfig { Format = "lines" } },
+    };
+
+    /// <summary>Answers the test command with the next scripted output; the first answer is for the work, the second for the base.</summary>
+    private sealed class ScriptedTests(TempWorkspace temp, params string[] outputs) : IEnvironment
+    {
+        public int Runs { get; private set; }
+
+        public string Name => "scripted";
+
+        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, CancellationToken cancellationToken)
+        {
+            var output = outputs[Runs++];
+            var log = Path.Combine(temp.Root, $"{Runs}.log");
+            File.WriteAllText(log, output);
+            var exit = output.Contains("FAIL", StringComparison.Ordinal) ? 1 : 0;
+            return Task.FromResult<IReadOnlyList<CommandResult>>([new CommandResult(commands[^1].Command, exit, CommandEnd.Exited, output, log, TimeSpan.Zero)]);
+        }
+    }
+
+    private FullRunGate FullRun(ScriptedTests environment, FakeWorkChanges work)
+    {
+        var runner = new TestRunner(Config, environment, Path.Combine(temp.Root, "results"));
+        var baseFailures = new BaseFailures(Path.Combine(temp.Root, "base"), "base-1", ct => runner.RunAsync(new Dictionary<string, byte[]?>(), [], true, ct));
+        return new FullRunGate(runner, work, baseFailures);
+    }
+
+    [Fact]
+    public async Task A_green_full_run_passes()
+    {
+        var verdict = await FullRun(new ScriptedTests(temp, "PASS A\n"), new FakeWorkChanges()).CheckAsync("STATUS: done", Token);
+
+        Assert.True(verdict.Passed);
+    }
+
+    [Fact]
+    public async Task A_new_failure_is_refused_and_an_old_one_is_not_the_agents()
+    {
+        var environment = new ScriptedTests(temp, "FAIL Old: broken on base\nFAIL New: mine\n", "FAIL Old: broken on base\nPASS New\n");
+
+        var verdict = await FullRun(environment, new FakeWorkChanges()).CheckAsync("STATUS: done", Token);
+
+        Assert.False(verdict.Passed);
+        Assert.Contains("[FAIL] New: mine", verdict.Feedback);
+        Assert.DoesNotContain("[FAIL] Old", verdict.Feedback);
+    }
+
+    [Fact]
+    public async Task Only_failures_the_base_has_too_pass_and_the_base_is_measured_once()
+    {
+        var environment = new ScriptedTests(temp, "FAIL Old: x\n", "FAIL Old: x\n", "FAIL Old: x\n");
+        var gate = FullRun(environment, new FakeWorkChanges());
+
+        Assert.True((await gate.CheckAsync("STATUS: done", Token)).Passed);
+        Assert.True((await gate.CheckAsync("STATUS: done", Token)).Passed);
+        Assert.Equal(3, environment.Runs);
+    }
+
+    [Fact]
+    public async Task A_conflict_with_the_moved_workspace_is_refused_before_any_run()
+    {
+        var work = new FakeWorkChanges();
+        work.Conflicts.Add("src/a.cs");
+        var environment = new ScriptedTests(temp);
+
+        var verdict = await FullRun(environment, work).CheckAsync("STATUS: done", Token);
+
+        Assert.False(verdict.Passed);
+        Assert.Contains("src/a.cs", verdict.Feedback);
+        Assert.Equal(0, environment.Runs);
+    }
+
+    private static TestChangesGate TestChanges(FakeWorkChanges work) => new(work, ["tests/**"], new TestConfig { Command = "x" }.AssertionPattern);
+
+    [Fact]
+    public async Task A_removed_assertion_needs_an_explanation()
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", "Assert.Equal(2, Calc.Avg());\nvar x = 1;\n", "var x = 1;\n");
+
+        var verdict = await TestChanges(work).CheckAsync("STATUS: done", Token);
+
+        Assert.False(verdict.Passed);
+        Assert.Contains("tests/CalcTests.cs: Assert.Equal(2, Calc.Avg());", verdict.Feedback);
+    }
+
+    [Fact]
+    public async Task An_assertion_change_explained_under_tests_changed_passes()
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", "Assert.Equal(2, Calc.Avg());\n", "Assert.Equal(0, Calc.Avg());\n");
+
+        var verdict = await TestChanges(work).CheckAsync("STATUS: done\nTESTS CHANGED: tests/CalcTests.cs - 2 -> 0, the old value assumed a non-empty list", Token);
+
+        Assert.True(verdict.Passed);
+    }
+
+    [Fact]
+    public async Task Added_assertions_and_non_test_files_need_nothing()
+    {
+        var work = new FakeWorkChanges()
+            .Change("tests/CalcTests.cs", "Assert.True(a);\n", "Assert.True(a);\nAssert.True(b);\n")
+            .Change("src/Calc.cs", "Assert.Fail();\n", "");
+
+        Assert.True((await TestChanges(work).CheckAsync("STATUS: done", Token)).Passed);
+    }
+}

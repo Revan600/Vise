@@ -13,7 +13,7 @@ public sealed record ProjectConfig
     public TestConfig? Tests { get; init; }
 
     /// <summary>Order of the checks a "done" report must pass; names of built-in or configured gates.</summary>
-    public List<string> Gates { get; init; } = ["build", "full-run", "test-changes"];
+    public List<string> Gates { get; init; } = ["full-run", "test-changes"];
 }
 
 public sealed record EnvironmentConfig
@@ -49,6 +49,9 @@ public sealed record TestConfig
 
     /// <summary>Globs of test files: changes to their assertions are checked against the base.</summary>
     public List<string> Files { get; init; } = [];
+
+    /// <summary>What an assertion line looks like in the project's tests.</summary>
+    public string AssertionPattern { get; init; } = @"\b(Assert|assert|expect|Expect|require|Require|Should|should|EXPECT|ASSERT)\w*\b";
 }
 
 /// <summary>How a set of test names becomes a command-line selection.</summary>

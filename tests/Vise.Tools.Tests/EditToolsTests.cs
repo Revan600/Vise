@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
-using Vise.Abstractions.Work;
 using Vise.TestSupport;
 using Vise.Tools.Edit;
 using Vise.Workspace;
@@ -88,21 +87,11 @@ public class EditToolsTests
             new WriteTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = ".vise/x", ["content"] = "x" }, Token));
     }
 
-    private sealed class FakeWork(string diff) : IWorkChanges
-    {
-        public string Diff(string? path = null) => diff;
-
-        public SnapshotSummary Snapshot(string message) =>
-            diff.Length == 0 ? throw new InvalidOperationException("nothing changed since the last snapshot") : new(1, message, ["a.cs"]);
-
-        public IReadOnlyDictionary<string, byte[]?> PendingChanges() => new Dictionary<string, byte[]?>();
-    }
-
     [Fact]
     public async Task Changes_says_when_there_is_nothing_and_snapshot_reports_a_refusal_as_an_error()
     {
-        var changes = await new ChangesTool(new FakeWork("")).InvokeAsync([], Token);
-        var snapshot = await new SnapshotTool(new FakeWork("")).InvokeAsync(new JsonObject { ["message"] = "m" }, Token);
+        var changes = await new ChangesTool(new FakeWorkChanges()).InvokeAsync([], Token);
+        var snapshot = await new SnapshotTool(new FakeWorkChanges()).InvokeAsync(new JsonObject { ["message"] = "m" }, Token);
 
         Assert.Equal("no changes against the base", changes.Content);
         Assert.True(snapshot.IsError);
