@@ -1,0 +1,106 @@
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Models;
+using Vise.Abstractions.Tools;
+using Vise.Config.Providers;
+using Vise.Providers.Wire;
+
+namespace Vise.Providers.Tests;
+
+public class OpenAiWireFormatTests
+{
+    private readonly OpenAiWireFormat wire = new();
+
+    private static readonly ToolSchema ReadSchema = new("read", "Read a file.", new JsonObject { ["type"] = "object" });
+
+    [Fact]
+    public void Request_puts_the_system_prompt_first_and_tool_results_as_tool_messages()
+    {
+        var request = new ModelRequest("sys", [ReadSchema],
+        [
+            ChatMessage.UserText("question"),
+            new ChatMessage(ChatRole.Assistant, [new ToolUseBlock("c1", "read", new JsonObject { ["path"] = "a.cs" })]),
+            new ChatMessage(ChatRole.User, [new ToolResultBlock("c1", "text of a.cs", false)]),
+        ]);
+
+        var messages = wire.BuildRequest(request, Settings.OpenAi())["messages"]!.AsArray();
+
+        Assert.Equal(["system", "user", "assistant", "tool"], messages.Select(m => m!["role"]!.GetValue<string>()));
+        Assert.Equal("c1", messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>());
+        Assert.Equal("""{"path":"a.cs"}""", messages[2]!["tool_calls"]![0]!["function"]!["arguments"]!.GetValue<string>());
+        Assert.Equal("c1", messages[3]!["tool_call_id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void OpenRouter_reasoning_details_go_back_as_they_came()
+    {
+        var details = JsonNode.Parse("""[{"type":"reasoning.encrypted","data":"xyz"}]""")!;
+        var thinking = new ThinkingBlock("plain text", new JsonObject { [OpenAiWireFormat.ReasoningDetailsKey] = details });
+        var request = new ModelRequest("sys", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [thinking, new TextBlock("a")])]);
+
+        var assistant = wire.BuildRequest(request, Settings.OpenAi())["messages"]![2]!;
+
+        Assert.True(JsonNode.DeepEquals(details, assistant[OpenAiWireFormat.ReasoningDetailsKey]));
+        Assert.Null(assistant["reasoning_content"]);
+    }
+
+    [Fact]
+    public void Reasoning_text_without_details_goes_back_as_reasoning_content()
+    {
+        var request = new ModelRequest("sys", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("why"), new TextBlock("a")])]);
+
+        var assistant = wire.BuildRequest(request, Settings.OpenAi())["messages"]![2]!;
+
+        Assert.Equal("why", assistant["reasoning_content"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("high", "high")]
+    [InlineData("max", "xhigh")]
+    [InlineData("off", "none")]
+    public void OpenRouter_effort_maps_to_its_reasoning_effort(string effort, string expected)
+    {
+        var settings = Settings.OpenAi(ThinkingStyle.OpenRouter, effort) with { Routing = new JsonObject { ["order"] = new JsonArray("a") } };
+
+        var body = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), settings);
+
+        Assert.Equal(expected, body["reasoning"]!["effort"]!.GetValue<string>());
+        Assert.Equal("a", body["provider"]!["order"]![0]!.GetValue<string>());
+        Assert.True(body["usage"]!["include"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Response_subtracts_cached_tokens_and_keeps_cost_and_upstream()
+    {
+        var body = JsonNode.Parse("""
+            {"id":"gen-1","provider":"Upstream",
+             "choices":[{"finish_reason":"tool_calls","message":{"content":null,"reasoning":"think",
+               "tool_calls":[{"id":"t1","function":{"name":"grep","arguments":"{\"pattern\":\"x\"}"}}]}}],
+             "usage":{"prompt_tokens":1000,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":800},
+               "completion_tokens_details":{"reasoning_tokens":20},"cost":0.0123}}
+            """)!.AsObject();
+
+        var response = wire.ParseResponse(body);
+
+        Assert.Equal(new TokenUsage(200, 800, 0, 50, 20), response.Usage);
+        Assert.Equal(0.0123, response.CostUsd);
+        Assert.Equal("Upstream", response.ServedBy);
+        Assert.Equal("gen-1", response.GenerationId);
+        Assert.Equal(StopReason.ToolUse, response.StopReason);
+        var call = Assert.Single(response.Content.OfType<ToolUseBlock>());
+        Assert.Equal("x", call.Input["pattern"]!.GetValue<string>());
+        Assert.Equal("think", Assert.Single(response.Content.OfType<ThinkingBlock>()).Text);
+    }
+
+    [Fact]
+    public void Response_keeps_unparseable_arguments_instead_of_failing()
+    {
+        var body = JsonNode.Parse("""
+            {"choices":[{"message":{"tool_calls":[{"id":"t1","function":{"name":"read","arguments":"{broken"}}]}}]}
+            """)!.AsObject();
+
+        var call = Assert.Single(wire.ParseResponse(body).Content.OfType<ToolUseBlock>());
+
+        Assert.Equal("{broken", call.Input["unparsed_arguments"]!.GetValue<string>());
+    }
+}

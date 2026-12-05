@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Vise.Abstractions\Vise.Abstractions.csproj" />
+    <ProjectReference Include="..\Vise.Config\Vise.Config.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Vise.Providers.Tests" />
+  </ItemGroup>
+</Project>

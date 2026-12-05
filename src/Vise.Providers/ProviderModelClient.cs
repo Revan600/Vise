@@ -1,0 +1,33 @@
+using Vise.Abstractions.Models;
+using Vise.Config.Providers;
+using Vise.Providers.Http;
+using Vise.Providers.Pricing;
+using Vise.Providers.Wire;
+
+namespace Vise.Providers;
+
+internal sealed class ProviderModelClient(ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost)
+    : IModelClient
+{
+    public string Provider => settings.Name;
+
+    public string Model => settings.Model;
+
+    public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
+    {
+        var body = wire.BuildRequest(request, settings);
+        var reply = await http.PostAsync(settings.Name, () =>
+        {
+            var message = new HttpRequestMessage(HttpMethod.Post, settings.Url) { Content = ProviderHttp.JsonContent(body) };
+            wire.Authenticate(message, apiKey, settings);
+            foreach (var (name, value) in settings.Headers ?? [])
+            {
+                message.Headers.TryAddWithoutValidation(name, value);
+            }
+
+            return message;
+        }, cancellationToken);
+        var response = wire.ParseResponse(reply);
+        return response with { CostUsd = cost.Cost(response) };
+    }
+}

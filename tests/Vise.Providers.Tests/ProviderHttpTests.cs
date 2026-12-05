@@ -1,0 +1,90 @@
+using System.Net;
+using Vise.Abstractions.Models;
+using Vise.Providers.Http;
+
+namespace Vise.Providers.Tests;
+
+public class ProviderHttpTests
+{
+    private sealed class ScriptedHandler(params Func<HttpResponseMessage>[] replies) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(replies[Math.Min(Calls++, replies.Length - 1)]());
+    }
+
+    private static HttpResponseMessage Reply(HttpStatusCode status, string body, TimeSpan? retryAfter = null)
+    {
+        var message = new HttpResponseMessage(status) { Content = new StringContent(body) };
+        if (retryAfter is { } delay)
+        {
+            message.Headers.RetryAfter = new(delay);
+        }
+
+        return message;
+    }
+
+    private static (ProviderHttp Http, ScriptedHandler Handler, List<TimeSpan> Waits) Create(params Func<HttpResponseMessage>[] replies)
+    {
+        var handler = new ScriptedHandler(replies);
+        var waits = new List<TimeSpan>();
+        var http = new ProviderHttp(new HttpClient(handler), new RetryPolicy(), (d, _) => { waits.Add(d); return Task.CompletedTask; }, _ => { });
+        return (http, handler, waits);
+    }
+
+    private static HttpRequestMessage Request() => new(HttpMethod.Post, "https://example.test/");
+
+    [Fact]
+    public async Task A_rate_limit_waits_as_long_as_the_server_asks_then_succeeds()
+    {
+        var (http, handler, waits) = Create(
+            () => Reply(HttpStatusCode.TooManyRequests, "slow down", TimeSpan.FromSeconds(7)),
+            () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
+
+        var body = await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
+
+        Assert.True(body["ok"]!.GetValue<bool>());
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal([TimeSpan.FromSeconds(7)], waits);
+    }
+
+    [Fact]
+    public async Task An_account_limit_fails_at_once()
+    {
+        var (http, handler, _) = Create(() => Reply(HttpStatusCode.TooManyRequests, "insufficient balance"));
+
+        await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_per_minute_quota_is_waited_out_even_when_it_says_quota()
+    {
+        var (http, handler, _) = Create(
+            () => Reply(HttpStatusCode.TooManyRequests, "quota exceeded: GenerateRequestsPerMinute"),
+            () => Reply(HttpStatusCode.OK, "{}"));
+
+        await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Server_errors_are_retried_up_to_the_limit()
+    {
+        var (http, handler, _) = Create(() => Reply(HttpStatusCode.BadGateway, "bad gateway"));
+
+        await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+        Assert.Equal(new RetryPolicy().ServerErrorRetries + 1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_client_error_is_not_retried()
+    {
+        var (http, handler, _) = Create(() => Reply(HttpStatusCode.BadRequest, "bad request"));
+
+        await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+    }
+}

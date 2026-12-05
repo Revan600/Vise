@@ -1,0 +1,256 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Models;
+using Vise.Config.Providers;
+
+namespace Vise.Providers.Wire;
+
+/// <summary>OpenAI chat completions, as served by OpenRouter, OpenCode, Gemini and local servers.</summary>
+internal sealed class OpenAiWireFormat : IWireFormat
+{
+    // Keys of a thinking block's provider data: what the provider needs back on the assistant message.
+    internal const string ReasoningDetailsKey = "reasoning_details";
+    internal const string ExtraContentKey = "extra_content";
+
+    public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
+    {
+        var messages = new JsonArray((JsonNode)new JsonObject { ["role"] = "system", ["content"] = request.System });
+        foreach (var message in request.Messages)
+        {
+            foreach (var wire in Messages(message))
+            {
+                messages.Add((JsonNode)wire);
+            }
+        }
+
+        var body = new JsonObject
+        {
+            ["model"] = settings.Model,
+            ["max_tokens"] = settings.MaxTokens,
+            ["messages"] = messages,
+            ["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode)new JsonObject
+            {
+                ["type"] = "function",
+                ["function"] = new JsonObject
+                {
+                    ["name"] = t.Name,
+                    ["description"] = t.Description,
+                    ["parameters"] = t.InputSchema.DeepClone(),
+                },
+            }).ToArray()),
+            ["stream"] = false,
+        };
+        ApplyReasoning(body, settings);
+        return body;
+    }
+
+    public void Authenticate(HttpRequestMessage message, string apiKey, ProviderSettings settings) =>
+        message.Headers.Authorization = new("Bearer", apiKey);
+
+    public ModelResponse ParseResponse(JsonObject body)
+    {
+        var choice = (body["choices"] as JsonArray)?.FirstOrDefault() as JsonObject ?? [];
+        var message = choice["message"] as JsonObject ?? [];
+        var content = new List<ContentBlock>();
+
+        var reasoning = message["reasoning_content"]?.ToString() ?? message["reasoning"]?.ToString() ?? "";
+        var carried = new JsonObject();
+        if (message[ReasoningDetailsKey] is JsonArray { Count: > 0 } details)
+        {
+            carried[ReasoningDetailsKey] = details.DeepClone();
+        }
+
+        if (message[ExtraContentKey] is { } extra)
+        {
+            carried[ExtraContentKey] = extra.DeepClone();
+        }
+
+        if (reasoning.Length > 0 || carried.Count > 0)
+        {
+            content.Add(new ThinkingBlock(reasoning, carried.Count > 0 ? carried : null));
+        }
+
+        if (message["content"]?.ToString() is { Length: > 0 } text)
+        {
+            content.Add(new TextBlock(text));
+        }
+
+        foreach (var call in message["tool_calls"] as JsonArray ?? [])
+        {
+            var function = call?["function"];
+            content.Add(new ToolUseBlock(
+                call?["id"]?.ToString() ?? "call_" + Guid.NewGuid().ToString("N")[..12],
+                function?["name"]?.ToString() ?? "",
+                Arguments(function?["arguments"]?.ToString()),
+                call?[ExtraContentKey]?.DeepClone()));
+        }
+
+        var usage = body["usage"] as JsonObject;
+        var prompt = Json.Long(usage, "prompt_tokens");
+        var cached = CachedTokens(usage);
+        var stop = choice["finish_reason"]?.ToString() switch
+        {
+            "tool_calls" => StopReason.ToolUse,
+            "length" => StopReason.MaxTokens,
+            _ => content.Any(b => b is ToolUseBlock) ? StopReason.ToolUse : StopReason.EndTurn,
+        };
+        return new ModelResponse(
+            content,
+            stop,
+            new TokenUsage(
+                Math.Max(0, prompt - cached),
+                cached,
+                0,
+                Json.Long(usage, "completion_tokens"),
+                Json.Long(usage?["completion_tokens_details"], "reasoning_tokens")),
+            Json.Double(usage, "cost"),
+            body["provider"]?.ToString(),
+            body["id"]?.ToString());
+    }
+
+    private static IEnumerable<JsonObject> Messages(ChatMessage message)
+    {
+        if (message.Role == ChatRole.Assistant)
+        {
+            yield return AssistantMessage(message);
+            yield break;
+        }
+
+        var text = "";
+        foreach (var block in message.Content)
+        {
+            switch (block)
+            {
+                case ToolResultBlock result:
+                    yield return new JsonObject { ["role"] = "tool", ["tool_call_id"] = result.ToolUseId, ["content"] = result.Content };
+                    break;
+                case TextBlock t:
+                    text += t.Text;
+                    break;
+            }
+        }
+
+        if (text.Length > 0)
+        {
+            yield return new JsonObject { ["role"] = "user", ["content"] = text };
+        }
+    }
+
+    private static JsonObject AssistantMessage(ChatMessage message)
+    {
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(t => t.Text));
+        var wire = new JsonObject { ["role"] = "assistant", ["content"] = text.Length > 0 ? text : null };
+        if (message.Content.OfType<ThinkingBlock>().FirstOrDefault() is { } thinking)
+        {
+            // OpenRouter wants its reasoning details back as they came; other APIs take the text.
+            if (thinking.ProviderData?[ReasoningDetailsKey] is { } details)
+            {
+                wire[ReasoningDetailsKey] = details.DeepClone();
+            }
+            else if (thinking.Text.Length > 0)
+            {
+                wire["reasoning_content"] = thinking.Text;
+            }
+
+            if (thinking.ProviderData?[ExtraContentKey] is { } extra)
+            {
+                wire[ExtraContentKey] = extra.DeepClone();
+            }
+        }
+
+        var calls = message.Content.OfType<ToolUseBlock>().Select(u =>
+        {
+            var call = new JsonObject
+            {
+                ["id"] = u.Id,
+                ["type"] = "function",
+                ["function"] = new JsonObject { ["name"] = u.Name, ["arguments"] = u.Input.ToJsonString() },
+            };
+            if (u.ProviderData is { } data)
+            {
+                call[ExtraContentKey] = data.DeepClone();
+            }
+
+            return (JsonNode)call;
+        }).ToArray();
+        if (calls.Length > 0)
+        {
+            wire["tool_calls"] = new JsonArray(calls);
+        }
+
+        return wire;
+    }
+
+    private static JsonObject Arguments(string? raw)
+    {
+        try
+        {
+            return JsonNode.Parse(raw is { Length: > 0 } ? raw : "{}") as JsonObject ?? [];
+        }
+        catch (JsonException)
+        {
+            return new JsonObject { ["unparsed_arguments"] = raw };
+        }
+    }
+
+    // Providers name cached prompt tokens differently.
+    private static long CachedTokens(JsonObject? usage)
+    {
+        if (usage is null)
+        {
+            return 0;
+        }
+
+        if (Json.Long(usage["prompt_tokens_details"], "cached_tokens") is > 0 and var detailed)
+        {
+            return detailed;
+        }
+
+        if (Json.Long(usage, "prompt_cache_hit_tokens") is > 0 and var hit)
+        {
+            return hit;
+        }
+
+        foreach (var (name, value) in usage)
+        {
+            if (value is JsonValue && name.Contains("cache", StringComparison.OrdinalIgnoreCase)
+                && !name.Contains("creation", StringComparison.OrdinalIgnoreCase) && !name.Contains("write", StringComparison.OrdinalIgnoreCase)
+                && Json.Long(usage, name) is > 0 and var any)
+            {
+                return any;
+            }
+        }
+
+        return 0;
+    }
+
+    private static void ApplyReasoning(JsonObject body, ProviderSettings settings)
+    {
+        switch (settings.Thinking)
+        {
+            case ThinkingStyle.OpenRouter:
+                body["reasoning"] = new JsonObject
+                {
+                    ["effort"] = settings.Effort switch { "off" => "none", "low" => "low", "medium" => "medium", "max" => "xhigh", _ => "high" },
+                };
+                if (settings.Routing is not null)
+                {
+                    body["provider"] = settings.Routing.DeepClone();
+                }
+
+                body["usage"] = new JsonObject { ["include"] = true };
+                break;
+            case ThinkingStyle.ReasoningEffort:
+                body["reasoning_effort"] = settings.Effort switch { "max" => "xhigh", "high" => "high", "off" or "low" => "low", _ => "medium" };
+                break;
+            default:
+                if (settings.Effort is "high" or "max")
+                {
+                    body["reasoning_effort"] = "high";
+                }
+
+                break;
+        }
+    }
+}

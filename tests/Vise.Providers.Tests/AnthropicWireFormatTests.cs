@@ -1,0 +1,75 @@
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Models;
+using Vise.Config.Providers;
+using Vise.Providers.Wire;
+
+namespace Vise.Providers.Tests;
+
+public class AnthropicWireFormatTests
+{
+    private readonly AnthropicWireFormat wire = new();
+
+    private static ModelRequest WithForeignToolTurn() => new("sys", [],
+    [
+        ChatMessage.UserText("q"),
+        new ChatMessage(ChatRole.Assistant, [new ToolUseBlock("c1", "read", [])]),
+        new ChatMessage(ChatRole.User, [new ToolResultBlock("c1", "x", false)]),
+    ]);
+
+    [Fact]
+    public void A_tool_turn_without_thinking_gets_a_stand_in_when_thinking_is_on()
+    {
+        var assistant = wire.BuildRequest(WithForeignToolTurn(), Settings.Anthropic(ThinkingStyle.Effort))["messages"]![1]!["content"]!.AsArray();
+
+        Assert.Equal("thinking", assistant[0]!["type"]!.GetValue<string>());
+        Assert.Equal(AnthropicWireFormat.StandInThinking, assistant[0]!["thinking"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void No_stand_in_when_thinking_is_off()
+    {
+        var assistant = wire.BuildRequest(WithForeignToolTurn(), Settings.Anthropic(ThinkingStyle.Effort, "off"))["messages"]![1]!["content"]!.AsArray();
+
+        Assert.Equal("tool_use", Assert.Single(assistant)!["type"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("low", 4_000)]
+    [InlineData("high", 16_000)]
+    [InlineData("max", 32_000)]
+    public void Budget_thinking_takes_its_budget_from_the_effort(string effort, int budget)
+    {
+        var body = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.Budget, effort));
+
+        Assert.Equal(budget, body["thinking"]!["budget_tokens"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void A_thinking_block_with_its_signature_goes_back_unchanged()
+    {
+        var original = JsonNode.Parse("""{"type":"thinking","thinking":"t","signature":"sig"}""")!;
+        var request = new ModelRequest("s", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("t", original), new TextBlock("a")])]);
+
+        var block = wire.BuildRequest(request, Settings.Anthropic())["messages"]![1]!["content"]![0]!;
+
+        Assert.Equal("sig", block["signature"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Response_reads_usage_tool_calls_and_stop_reason()
+    {
+        var body = JsonNode.Parse("""
+            {"id":"msg_1","stop_reason":"tool_use",
+             "content":[{"type":"thinking","thinking":"hm"},{"type":"tool_use","id":"t1","name":"files","input":{"glob":"*.cs"}}],
+             "usage":{"input_tokens":10,"cache_read_input_tokens":90,"cache_creation_input_tokens":5,"output_tokens":7}}
+            """)!.AsObject();
+
+        var response = wire.ParseResponse(body);
+
+        Assert.Equal(new TokenUsage(10, 90, 5, 7, 0), response.Usage);
+        Assert.Equal(StopReason.ToolUse, response.StopReason);
+        Assert.Equal("*.cs", Assert.Single(response.Content.OfType<ToolUseBlock>()).Input["glob"]!.GetValue<string>());
+        Assert.Null(response.CostUsd);
+    }
+}
