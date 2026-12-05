@@ -1,0 +1,87 @@
+using Vise.Abstractions.Env;
+using Vise.Abstractions.Testing;
+using Vise.Config.Project;
+using Vise.Testing.Parsers;
+
+namespace Vise.Testing;
+
+public enum TestRunState
+{
+    Passed,
+    Failed,
+    BuildFailed,
+
+    /// <summary>The run itself went wrong: timed out, stalled, crashed, or the tests are not configured.</summary>
+    Error,
+}
+
+/// <param name="Command">The command the verdict rests on: the failing build, or the test command.</param>
+public sealed record TestRun(TestRunState State, TestOutcomes Outcomes, CommandResult? Command, string Reason);
+
+/// <summary>Builds and tests the work in an environment, with the project's commands and result format.</summary>
+public sealed class TestRunner(ProjectConfig config, IEnvironment environment, string resultsRoot)
+{
+    /// <param name="selection">Tests or classes to run; empty for the whole suite.</param>
+    /// <param name="build">Run the project's build command first.</param>
+    public async Task<TestRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<string> selection, bool build, CancellationToken cancellationToken)
+    {
+        if (config.Tests is not { } tests)
+        {
+            return new TestRun(TestRunState.Error, TestOutcomes.None, null, "the project configures no test command (.vise/vise.json, tests)");
+        }
+
+        var results = Path.Combine(resultsRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(results);
+        var commands = new List<CommandSpec>();
+        if (build && config.Build is { } buildCommand)
+        {
+            commands.Add(Spec(buildCommand.Command, buildCommand.TimeoutMinutes, buildCommand.SilenceMinutes));
+        }
+
+        var testCommand = tests.Command.Replace("{results}", results, StringComparison.Ordinal).Replace("{selection}", Selection(tests, selection), StringComparison.Ordinal);
+        commands.Add(Spec(testCommand, tests.TimeoutMinutes, tests.SilenceMinutes));
+
+        var ran = await environment.RunAsync(changes, commands, cancellationToken);
+        var last = ran[^1];
+        if (build && config.Build is not null && ran.Count == 1 && !last.Succeeded)
+        {
+            return new TestRun(TestRunState.BuildFailed, TestOutcomes.None, last, Ended(last, "the build failed"));
+        }
+
+        if (last.End != CommandEnd.Exited)
+        {
+            return new TestRun(TestRunState.Error, TestOutcomes.None, last, Ended(last, "the test command failed"));
+        }
+
+        var outcomes = ParserRegistry.Create(tests.Results)?.Parse(results, await File.ReadAllTextAsync(last.LogPath, cancellationToken)) ?? TestOutcomes.None;
+        if (outcomes.Failed.Count > 0)
+        {
+            return new TestRun(TestRunState.Failed, outcomes, last, $"{outcomes.Failed.Count} test(s) failed");
+        }
+
+        return last.ExitCode == 0
+            ? new TestRun(TestRunState.Passed, outcomes, last, $"{outcomes.Passed.Count} test(s) passed")
+            : new TestRun(TestRunState.Error, outcomes, last, $"the test command exited with {last.ExitCode} and its results name no failing test");
+    }
+
+    private static CommandSpec Spec(string command, double timeoutMinutes, double silenceMinutes) =>
+        new(command, TimeSpan.FromMinutes(timeoutMinutes), TimeSpan.FromMinutes(silenceMinutes));
+
+    private static string Selection(TestConfig tests, IReadOnlyList<string> names)
+    {
+        if (names.Count == 0 || tests.Selection is not { } selection)
+        {
+            return "";
+        }
+
+        var items = string.Join(selection.Separator, names.Select(n => selection.Item.Replace("{name}", n, StringComparison.Ordinal)));
+        return selection.Format.Replace("{items}", items, StringComparison.Ordinal);
+    }
+
+    private static string Ended(CommandResult command, string what) => command.End switch
+    {
+        CommandEnd.TimedOut => $"{what}: it ran past its time limit",
+        CommandEnd.Stalled => $"{what}: it printed nothing for too long",
+        _ => $"{what} with exit code {command.ExitCode}",
+    };
+}
