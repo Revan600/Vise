@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vise.Snapshots/Vise.Snapshots.csproj" />
+  </ItemGroup>
+</Project>
