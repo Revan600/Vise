@@ -10,6 +10,7 @@
     <Project Path="src/Vise.Providers/Vise.Providers.csproj" />
     <Project Path="src/Vise.Snapshots/Vise.Snapshots.csproj" />
     <Project Path="src/Vise.Tools/Vise.Tools.csproj" />
+    <Project Path="src/Vise.Vcs/Vise.Vcs.csproj" />
     <Project Path="src/Vise.Workspace/Vise.Workspace.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -18,6 +19,8 @@
     <Project Path="tests/Vise.Core.Tests/Vise.Core.Tests.csproj" />
     <Project Path="tests/Vise.Providers.Tests/Vise.Providers.Tests.csproj" />
     <Project Path="tests/Vise.Snapshots.Tests/Vise.Snapshots.Tests.csproj" />
+    <Project Path="tests/Vise.TestSupport/Vise.TestSupport.csproj" />
     <Project Path="tests/Vise.Tools.Tests/Vise.Tools.Tests.csproj" />
+    <Project Path="tests/Vise.Vcs.Tests/Vise.Vcs.Tests.csproj" />
   </Folder>
 </Solution>

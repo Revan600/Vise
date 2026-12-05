@@ -1,0 +1,82 @@
+using System.Formats.Tar;
+using Vise.Abstractions.Vcs;
+
+namespace Vise.Vcs.Git;
+
+public sealed class GitVcs(string repository) : IVcs
+{
+    private const string DefaultMode = "100644";
+    private const string NoRevision = "0000000000000000000000000000000000000000";
+
+    private readonly GitProcess git = new(repository);
+
+    public string Name => "git";
+
+    public async Task<string> ResolveAsync(string reference, CancellationToken cancellationToken) =>
+        (await git.RunAsync(["rev-parse", "--verify", "--quiet", reference + "^{commit}"], cancellationToken)).Trim();
+
+    public async Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(directory);
+        using var archive = new MemoryStream();
+        await git.RunAsync(["archive", "--format=tar", revision], archive, cancellationToken);
+        archive.Position = 0;
+        await TarFile.ExtractToDirectoryAsync(archive, directory, overwriteFiles: false, cancellationToken);
+    }
+
+    // Builds the commits in a private index, so the user's working tree and index stay untouched.
+    public async Task<string> PublishBranchAsync(string baseRevision, string branch, IReadOnlyList<PublishedCommit> commits, CancellationToken cancellationToken)
+    {
+        var index = Path.Combine(Path.GetTempPath(), $"vise-index-{Guid.NewGuid():N}");
+        var environment = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = index };
+        try
+        {
+            await git.RunAsync(["read-tree", baseRevision], cancellationToken, environment: environment);
+            var head = baseRevision;
+            foreach (var commit in commits)
+            {
+                foreach (var (path, content) in commit.Changes)
+                {
+                    await StageAsync(path, content, environment, cancellationToken);
+                }
+
+                var tree = (await git.RunAsync(["write-tree"], cancellationToken, environment: environment)).Trim();
+                head = (await git.RunAsync(["commit-tree", tree, "-p", head, "-m", commit.Message], cancellationToken)).Trim();
+            }
+
+            await git.RunAsync(["update-ref", "refs/heads/" + branch, head, NoRevision], cancellationToken);
+            return head;
+        }
+        finally
+        {
+            File.Delete(index);
+        }
+    }
+
+    public async Task IgnoreAsync(string directory, IReadOnlyList<string> patterns, CancellationToken cancellationToken)
+    {
+        var file = Path.Combine(directory, ".gitignore");
+        var present = File.Exists(file) ? await File.ReadAllLinesAsync(file, cancellationToken) : [];
+        var missing = patterns.Where(p => !present.Contains(p, StringComparer.Ordinal)).ToList();
+        if (missing.Count > 0)
+        {
+            Directory.CreateDirectory(directory);
+            await File.AppendAllLinesAsync(file, missing, cancellationToken);
+        }
+    }
+
+    private async Task StageAsync(string path, byte[]? content, Dictionary<string, string> environment, CancellationToken cancellationToken)
+    {
+        if (content is null)
+        {
+            await git.RunAsync(["update-index", "--force-remove", "--", path], cancellationToken, environment: environment);
+            return;
+        }
+
+        // --path applies the repository's attributes, so line endings are normalized as a normal commit would.
+        var blob = (await git.RunAsync(["hash-object", "-w", "--stdin", "--path=" + path], cancellationToken, content)).Trim();
+        var staged = (await git.RunAsync(["ls-files", "--stage", "--", path], cancellationToken, environment: environment)).Trim();
+        var mode = staged.Length > 0 ? staged.Split(' ')[0] : DefaultMode;
+        await git.RunAsync(["update-index", "--add", "--cacheinfo", $"{mode},{blob},{path}"], cancellationToken, environment: environment);
+    }
+}
