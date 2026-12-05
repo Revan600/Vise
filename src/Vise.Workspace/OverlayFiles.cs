@@ -17,11 +17,11 @@ public sealed class OverlayFiles : IWorkspaceFiles
     private readonly string statePath;
     private readonly OverlayState state;
 
-    public OverlayFiles(string baseRoot, WorkspacePaths paths, string overlayDirectory, ObjectStore objects)
+    public OverlayFiles(string baseRoot, WorkspacePaths paths, string overlayDirectory, ObjectStore objects, AppliedChanges? applied = null)
     {
         this.paths = paths;
         this.objects = objects;
-        baseFiles = new DirectoryFiles(baseRoot, paths);
+        baseFiles = new DirectoryFiles(baseRoot, paths, applied);
         layerRoot = Path.Combine(overlayDirectory, "files");
         statePath = Path.Combine(overlayDirectory, "state.json");
         state = File.Exists(statePath)
