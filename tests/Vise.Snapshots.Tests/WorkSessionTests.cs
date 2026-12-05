@@ -93,6 +93,23 @@ public sealed class WorkSessionTests : IDisposable
     }
 
     [Fact]
+    public void Work_merges_onto_a_workspace_that_moved_meanwhile_or_names_the_conflict()
+    {
+        Live("merges.txt", "a\nb\nc\nd\ne\n");
+        Live("clashes.txt", "x\n");
+        var session = Create();
+        session.Files.Write("merges.txt", Bytes("A\nb\nc\nd\ne\n"));
+        session.Files.Write("clashes.txt", Bytes("ours\n"));
+
+        Live("merges.txt", "a\nb\nc\nd\nE\n");
+        Live("clashes.txt", "theirs\n");
+        var merged = session.MergeOntoLatestBase();
+
+        Assert.Equal(["clashes.txt"], merged.Conflicts);
+        Assert.Equal("A\nb\nc\nd\nE\n", Encoding.UTF8.GetString(merged.Changes["merges.txt"]!));
+    }
+
+    [Fact]
     public void A_binary_file_is_reported_without_its_bytes()
     {
         Directory.CreateDirectory(LiveRoot);

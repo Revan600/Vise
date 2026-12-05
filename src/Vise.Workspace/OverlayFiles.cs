@@ -122,6 +122,9 @@ public sealed class OverlayFiles : IWorkspaceFiles
     public IReadOnlyList<string> BaseDrift() =>
         [.. state.Base.Where(b => (baseFiles.FileExists(b.Key) ? ContentHash.Of(baseFiles.Read(b.Key)) : null) != b.Value).Select(b => b.Key).Order(StringComparer.Ordinal)];
 
+    /// <summary>What the live folder holds for a path now, past the layer; null when it has no such file.</summary>
+    public byte[]? LiveContent(string path) => baseFiles.FileExists(path) ? baseFiles.Read(path) : null;
+
     private void KeepBase(string path)
     {
         if (!state.Base.ContainsKey(path))

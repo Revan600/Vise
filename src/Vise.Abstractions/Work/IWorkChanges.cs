@@ -2,6 +2,10 @@ namespace Vise.Abstractions.Work;
 
 public sealed record SnapshotSummary(int Id, string Message, IReadOnlyList<string> ChangedFiles);
 
+/// <param name="Changes">Path to content, or null for a deleted file.</param>
+/// <param name="Conflicts">Paths where the work and the latest base changed the same lines differently.</param>
+public sealed record MergedWork(IReadOnlyDictionary<string, byte[]?> Changes, IReadOnlyList<string> Conflicts);
+
 /// <summary>The agent's work in its working copy, against the base it started from.</summary>
 public interface IWorkChanges
 {
@@ -13,4 +17,10 @@ public interface IWorkChanges
 
     /// <summary>The work as files to apply to a build area: path to content, or null for a deleted file.</summary>
     IReadOnlyDictionary<string, byte[]?> PendingChanges();
+
+    /// <summary>The content a changed path had in the base the work started from; null when it did not exist.</summary>
+    byte[]? BaseContent(string path);
+
+    /// <summary>The work merged onto the workspace as it is now, for files the workspace changed meanwhile.</summary>
+    MergedWork MergeOntoLatestBase();
 }

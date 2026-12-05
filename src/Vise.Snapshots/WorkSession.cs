@@ -1,5 +1,6 @@
 using System.Text;
 using Vise.Abstractions.Work;
+using Vise.Snapshots.Merge;
 using Vise.Snapshots.Store;
 using Vise.Workspace;
 
@@ -47,6 +48,28 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
 
     public IReadOnlyDictionary<string, byte[]?> PendingChanges() =>
         overlay.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : objects.Get(c.Value), StringComparer.Ordinal);
+
+    public byte[]? BaseContent(string path) =>
+        overlay.BaseHashes.TryGetValue(path, out var hash) && hash is not null ? objects.Get(hash) : null;
+
+    public MergedWork MergeOntoLatestBase()
+    {
+        var changes = new Dictionary<string, byte[]?>(PendingChanges(), StringComparer.Ordinal);
+        var conflicts = new List<string>();
+        foreach (var path in overlay.BaseDrift().Where(changes.ContainsKey))
+        {
+            var merged = FileMerge.Merge(BaseContent(path), changes[path], overlay.LiveContent(path));
+            if (merged.Conflict)
+            {
+                conflicts.Add(path);
+                continue;
+            }
+
+            changes[path] = merged.Content;
+        }
+
+        return new MergedWork(changes, conflicts);
+    }
 
     /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
     public SnapshotSummary? SnapshotIfChanged(string message)
