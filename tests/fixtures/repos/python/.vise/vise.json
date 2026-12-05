@@ -1,0 +1,9 @@
+{
+  "tests": {
+    "command": "python run_tests.py {selection}",
+    "selection": { "format": "{items}", "item": "{name}", "separator": " " },
+    "results": { "format": "lines" },
+    "files": ["tests/**"],
+    "timeoutMinutes": 5
+  }
+}

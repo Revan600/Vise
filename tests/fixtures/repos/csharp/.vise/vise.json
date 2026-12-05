@@ -1,0 +1,10 @@
+{
+  "build": { "command": "dotnet build tests/Calc.Tests -nologo -v q", "timeoutMinutes": 10 },
+  "tests": {
+    "command": "dotnet test tests/Calc.Tests --no-build --logger trx --results-directory \"{results}\" {selection}",
+    "selection": { "format": "--filter \"{items}\"", "item": "FullyQualifiedName~{name}", "separator": "|" },
+    "results": { "format": "trx" },
+    "files": ["tests/**"],
+    "timeoutMinutes": 10
+  }
+}

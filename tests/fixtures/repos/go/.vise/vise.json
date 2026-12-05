@@ -1,0 +1,13 @@
+{
+  "tests": {
+    "command": "go test -v ./... {selection}",
+    "selection": { "format": "-run \"^({items})$\"", "item": "{name}", "separator": "|" },
+    "results": {
+      "format": "lines",
+      "passPattern": "^--- PASS: (?<name>\\S+)",
+      "failPattern": "^--- FAIL: (?<name>\\S+)"
+    },
+    "files": ["**/*_test.go"],
+    "timeoutMinutes": 5
+  }
+}
