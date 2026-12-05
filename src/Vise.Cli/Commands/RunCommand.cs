@@ -3,9 +3,11 @@ using Vise.Abstractions.Tools;
 using Vise.Cli.Running;
 using Vise.Config;
 using Vise.Config.Paths;
+using Vise.Config.Project;
 using Vise.Config.Sessions;
 using Vise.Core.Agent;
 using Vise.Prompts;
+using Vise.Testing;
 
 namespace Vise.Cli.Commands;
 
@@ -55,12 +57,23 @@ internal static class RunCommand
             runner.Warn($"the workspace has {localChanges.Count} uncommitted change(s); a file the agent changes carries them into its commit");
         }
 
-        var session = WorkSessions.Open(project, sessionDir);
+        var config = ProjectConfigLoader.Load(project.ViseDir);
+        var session = WorkSessions.Open(project, sessionDir, Environments.ReaderJournal(project, config));
         session.EnsureBase();
         SessionFile.Save(sessionDir, new SessionInfo(zone, "implement", vcs.Name, project.Root, baseReference, revision, DateTimeOffset.UtcNow));
 
+        var environment = Environments.Create(project, config, sessionDir, runner.Warn);
+        var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
+        ITool[] tools = [.. ToolSets.Implement(session.Files, session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
+        var baseKey = $"{revision}|{string.Join(',', localChanges)}";
+        var gates = Gates.Create(project, config, tests, session, baseKey);
+        if (tests is null)
+        {
+            runner.Warn("the project configures no tests (.vise/vise.json): done is accepted without a full run");
+        }
+
         var result = await runner.RunAsync(zone, "implement", PromptLibrary.Implement, await File.ReadAllTextAsync(brief.FullName, cancellationToken),
-            ToolSets.Implement(session.Files, session), ToolAccess.Write, cancellationToken);
+            tools, ToolAccess.Write, cancellationToken, gates);
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
         session.SnapshotIfChanged(FinalSnapshotMessage);

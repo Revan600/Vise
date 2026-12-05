@@ -34,13 +34,15 @@ internal sealed class AgentRunner : IDisposable
         started = time.GetTimestamp();
     }
 
-    public async Task<AgentResult> RunAsync(string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken)
+    public async Task<AgentResult> RunAsync(
+        string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
+        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null)
     {
         var model = new ModelClientFactory(http, new RetryPolicy(), Warn).Create(settings, apiKey);
         events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, settings.Name, settings.Model));
         try
         {
-            return await new AgentLoop(model, new ToolRegistry(tools, access), events, time).RunAsync(system, task, cancellationToken);
+            return await new AgentLoop(model, new ToolRegistry(tools, access), events, time, gates).RunAsync(system, task, cancellationToken);
         }
         catch (Abstractions.Models.ProviderException e)
         {

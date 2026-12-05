@@ -2,6 +2,7 @@ using System.CommandLine;
 using Vise.Cli.Running;
 using Vise.Config;
 using Vise.Config.Paths;
+using Vise.Config.Project;
 using Vise.Config.Sessions;
 using Vise.Snapshots;
 
@@ -26,7 +27,7 @@ internal static class PublishCommand
         var project = new ProjectPaths(workspace.FullName);
         var sessionDir = project.SessionDir(zone);
         var info = SessionFile.Load(sessionDir);
-        var overlay = WorkSessions.Overlay(project, sessionDir);
+        var overlay = WorkSessions.Overlay(project, sessionDir, Environments.ReaderJournal(project, ProjectConfigLoader.Load(project.ViseDir)));
         var commits = new SnapshotPublisher(WorkSessions.Snapshots(sessionDir), WorkSessions.Objects(project), overlay.BaseHashes).Commits();
         if (commits.Count == 0)
         {

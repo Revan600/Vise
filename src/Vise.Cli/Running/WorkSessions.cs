@@ -15,9 +15,10 @@ internal static class WorkSessions
 
     public static ObjectStore Objects(ProjectPaths project) => new(project.ObjectsDir);
 
-    public static OverlayFiles Overlay(ProjectPaths project, string sessionDir) =>
-        new(project.Root, Paths, Path.Combine(sessionDir, "overlay"), Objects(project));
+    /// <param name="journal">The journal of a build area that is the project folder itself, so reads see originals during builds.</param>
+    public static OverlayFiles Overlay(ProjectPaths project, string sessionDir, AppliedChanges? journal = null) =>
+        new(project.Root, Paths, Path.Combine(sessionDir, "overlay"), Objects(project), journal);
 
-    public static WorkSession Open(ProjectPaths project, string sessionDir) =>
-        new(Overlay(project, sessionDir), Objects(project), Snapshots(sessionDir), [new TextDiffHandler(), new BinaryDiffHandler()]);
+    public static WorkSession Open(ProjectPaths project, string sessionDir, AppliedChanges? journal = null) =>
+        new(Overlay(project, sessionDir, journal), Objects(project), Snapshots(sessionDir), [new TextDiffHandler(), new BinaryDiffHandler()]);
 }
