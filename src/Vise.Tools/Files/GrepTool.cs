@@ -2,11 +2,12 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Vise.Abstractions.Tools;
-using Vise.Tools.Sandbox;
+using Vise.Abstractions.Work;
+using Vise.Workspace;
 
 namespace Vise.Tools.Files;
 
-public sealed class GrepTool(WorkspaceSandbox sandbox) : ITool
+public sealed class GrepTool(IWorkspaceFiles files) : ITool
 {
     public const int MaxMatches = 200;
     private const int MaxLineChars = 300;
@@ -26,7 +27,7 @@ public sealed class GrepTool(WorkspaceSandbox sandbox) : ITool
 
     public ToolAccess Access => ToolAccess.Read;
 
-    public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+    public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
         Regex regex;
         try
@@ -36,27 +37,32 @@ public sealed class GrepTool(WorkspaceSandbox sandbox) : ITool
         }
         catch (ArgumentException e)
         {
-            return ToolOutcome.Error($"bad pattern: {e.Message}");
+            return Task.FromResult(ToolOutcome.Error($"bad pattern: {e.Message}"));
         }
 
-        var target = sandbox.Resolve(ToolInput.String(input, "path"));
+        var target = files.Normalize(ToolInput.String(input, "path"));
         var glob = ToolInput.String(input, "glob") is { Length: > 0 } g ? Glob.ToRegex(g) : null;
-        var files = File.Exists(target) ? [target] : sandbox.Files(target);
+        var candidates = files.FileExists(target) ? [target] : files.Files(target);
         var output = new StringBuilder();
         var count = 0;
-        foreach (var file in files)
+        foreach (var path in candidates.Order(StringComparer.Ordinal))
         {
-            var relative = sandbox.Relative(file);
-            if ((glob is not null && !glob.IsMatch(relative)) || TextFiles.IsBinary(file))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (glob is not null && !glob.IsMatch(path))
             {
                 continue;
             }
 
-            var number = 0;
-            foreach (var line in await File.ReadAllLinesAsync(file, cancellationToken))
+            var content = files.Read(path);
+            if (BinaryContent.Is(content))
             {
-                number++;
-                if (!regex.IsMatch(line))
+                continue;
+            }
+
+            var lines = TextFiles.Lines(TextFiles.Decode(content));
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (!regex.IsMatch(lines[i]))
                 {
                     continue;
                 }
@@ -64,14 +70,14 @@ public sealed class GrepTool(WorkspaceSandbox sandbox) : ITool
                 if (++count > MaxMatches)
                 {
                     output.Append($"[more than {MaxMatches} matches; narrow the pattern, path or glob]\n");
-                    return ToolOutcome.Ok(output.ToString());
+                    return Task.FromResult(ToolOutcome.Ok(output.ToString()));
                 }
 
-                var shown = line.Length <= MaxLineChars ? line : line[..MaxLineChars] + "...";
-                output.Append(relative).Append(':').Append(number).Append(": ").Append(shown.Trim()).Append('\n');
+                var shown = lines[i].Length <= MaxLineChars ? lines[i] : lines[i][..MaxLineChars] + "...";
+                output.Append(path).Append(':').Append(i + 1).Append(": ").Append(shown.Trim()).Append('\n');
             }
         }
 
-        return ToolOutcome.Ok(count == 0 ? "no matches" : output.ToString());
+        return Task.FromResult(ToolOutcome.Ok(count == 0 ? "no matches" : output.ToString()));
     }
 }

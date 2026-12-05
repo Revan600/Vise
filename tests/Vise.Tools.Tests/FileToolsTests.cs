@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
 using Vise.Tools.Files;
-using Vise.Tools.Sandbox;
+using Vise.Workspace;
 using Vise.TestSupport;
 
 namespace Vise.Tools.Tests;
 
 public class FileToolsTests
 {
-    private static WorkspaceSandbox Sandbox(TempWorkspace workspace) => new(workspace.Root, WorkspaceSandbox.DefaultHidden);
+    private static DirectoryFiles Sandbox(TempWorkspace workspace) => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
 
     private static string Lines(int count) => string.Join('\n', Enumerable.Range(1, count).Select(n => $"line {n}"));
 

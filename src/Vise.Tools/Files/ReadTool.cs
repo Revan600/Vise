@@ -1,11 +1,12 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
-using Vise.Tools.Sandbox;
+using Vise.Abstractions.Work;
+using Vise.Workspace;
 
 namespace Vise.Tools.Files;
 
-public sealed class ReadTool(WorkspaceSandbox sandbox) : ITool
+public sealed class ReadTool(IWorkspaceFiles files) : ITool
 {
     public const int MaxLines = 400;
 
@@ -22,25 +23,26 @@ public sealed class ReadTool(WorkspaceSandbox sandbox) : ITool
 
     public ToolAccess Access => ToolAccess.Read;
 
-    public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+    public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
-        var path = sandbox.Resolve(ToolInput.RequiredString(input, "path"));
-        if (!File.Exists(path))
+        var path = files.Normalize(ToolInput.RequiredString(input, "path"));
+        if (!files.FileExists(path))
         {
-            return ToolOutcome.Error($"no file {sandbox.Relative(path)}");
+            return Task.FromResult(ToolOutcome.Error($"no file {path}"));
         }
 
-        if (TextFiles.IsBinary(path))
+        var content = files.Read(path);
+        if (BinaryContent.Is(content))
         {
-            return ToolOutcome.Error($"{sandbox.Relative(path)} is binary");
+            return Task.FromResult(ToolOutcome.Error($"{path} is binary"));
         }
 
-        var lines = await File.ReadAllLinesAsync(path, cancellationToken);
+        var lines = TextFiles.Lines(TextFiles.Decode(content));
         var start = Math.Max(1, ToolInput.Int(input, "start_line") ?? 1);
         var end = Math.Min(lines.Length, ToolInput.Int(input, "end_line") ?? lines.Length);
         if (start > lines.Length)
         {
-            return ToolOutcome.Error($"{sandbox.Relative(path)} has {lines.Length} lines");
+            return Task.FromResult(ToolOutcome.Error($"{path} has {lines.Length} lines"));
         }
 
         var last = Math.Min(end, start + MaxLines - 1);
@@ -52,9 +54,9 @@ public sealed class ReadTool(WorkspaceSandbox sandbox) : ITool
 
         if (last < end)
         {
-            text.Append($"[{sandbox.Relative(path)} has {lines.Length} lines; shown {start}-{last}; continue with start_line {last + 1}]\n");
+            text.Append($"[{path} has {lines.Length} lines; shown {start}-{last}; continue with start_line {last + 1}]\n");
         }
 
-        return ToolOutcome.Ok(text.ToString());
+        return Task.FromResult(ToolOutcome.Ok(text.ToString()));
     }
 }

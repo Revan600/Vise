@@ -1,10 +1,10 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
-using Vise.Tools.Sandbox;
+using Vise.Abstractions.Work;
 
 namespace Vise.Tools.Files;
 
-public sealed class FilesTool(WorkspaceSandbox sandbox) : ITool
+public sealed class FilesTool(IWorkspaceFiles files) : ITool
 {
     public const int MaxResults = 500;
 
@@ -22,7 +22,7 @@ public sealed class FilesTool(WorkspaceSandbox sandbox) : ITool
     public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
         var pattern = Glob.ToRegex(ToolInput.RequiredString(input, "glob"));
-        var matches = sandbox.Files(sandbox.Root).Select(sandbox.Relative).Where(p => pattern.IsMatch(p)).Order(StringComparer.Ordinal).ToList();
+        var matches = files.Files("").Where(p => pattern.IsMatch(p)).Order(StringComparer.Ordinal).ToList();
         if (matches.Count == 0)
         {
             return Task.FromResult(ToolOutcome.Ok("no files match"));

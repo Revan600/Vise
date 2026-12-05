@@ -1,11 +1,11 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
+using Vise.Abstractions.Work;
 using Vise.Tools.Files;
-using Vise.Tools.Sandbox;
 
 namespace Vise.Tools.Edit;
 
-public sealed class WriteTool(WorkspaceSandbox sandbox) : ITool
+public sealed class WriteTool(IWorkspaceFiles files) : ITool
 {
     public ToolSchema Schema { get; } = new(
         "write",
@@ -19,12 +19,11 @@ public sealed class WriteTool(WorkspaceSandbox sandbox) : ITool
 
     public ToolAccess Access => ToolAccess.Write;
 
-    public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+    public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
-        var path = sandbox.Resolve(ToolInput.RequiredString(input, "path"));
-        var existed = File.Exists(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, ToolInput.String(input, "content") ?? "", cancellationToken);
-        return ToolOutcome.Ok($"{(existed ? "replaced" : "created")} {sandbox.Relative(path)}");
+        var path = files.Normalize(ToolInput.RequiredString(input, "path"));
+        var existed = files.FileExists(path);
+        files.Write(path, TextFiles.Encode(ToolInput.String(input, "content") ?? ""));
+        return Task.FromResult(ToolOutcome.Ok($"{(existed ? "replaced" : "created")} {path}"));
     }
 }

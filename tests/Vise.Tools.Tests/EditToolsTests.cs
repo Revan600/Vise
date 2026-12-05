@@ -3,14 +3,14 @@ using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 using Vise.TestSupport;
 using Vise.Tools.Edit;
-using Vise.Tools.Sandbox;
+using Vise.Workspace;
 using Vise.Tools.Work;
 
 namespace Vise.Tools.Tests;
 
 public class EditToolsTests
 {
-    private static WorkspaceSandbox Sandbox(TempWorkspace workspace) => new(workspace.Root, WorkspaceSandbox.DefaultHidden);
+    private static DirectoryFiles Sandbox(TempWorkspace workspace) => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 

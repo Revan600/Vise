@@ -1,11 +1,11 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
+using Vise.Abstractions.Work;
 using Vise.Tools.Files;
-using Vise.Tools.Sandbox;
 
 namespace Vise.Tools.Edit;
 
-public sealed class EditTool(WorkspaceSandbox sandbox) : ITool
+public sealed class EditTool(IWorkspaceFiles files) : ITool
 {
     public ToolSchema Schema { get; } = new(
         "edit",
@@ -21,15 +21,15 @@ public sealed class EditTool(WorkspaceSandbox sandbox) : ITool
 
     public ToolAccess Access => ToolAccess.Write;
 
-    public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+    public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
-        var path = sandbox.Resolve(ToolInput.RequiredString(input, "path"));
-        if (!File.Exists(path))
+        var path = files.Normalize(ToolInput.RequiredString(input, "path"));
+        if (!files.FileExists(path))
         {
-            return ToolOutcome.Error($"no file {sandbox.Relative(path)}; create it with write");
+            return Task.FromResult(ToolOutcome.Error($"no file {path}; create it with write"));
         }
 
-        var content = await File.ReadAllTextAsync(path, cancellationToken);
+        var content = TextFiles.Decode(files.Read(path));
         // The model writes \n; a file with \r\n keeps its own line endings.
         var crlf = content.Contains("\r\n", StringComparison.Ordinal);
         var oldText = Eol(ToolInput.RequiredString(input, "old_string"), crlf);
@@ -37,17 +37,17 @@ public sealed class EditTool(WorkspaceSandbox sandbox) : ITool
         var count = Count(content, oldText);
         if (count == 0)
         {
-            return ToolOutcome.Error($"old_string not found in {sandbox.Relative(path)}; read the file and copy the text exactly");
+            return Task.FromResult(ToolOutcome.Error($"old_string not found in {path}; read the file and copy the text exactly"));
         }
 
         var all = input["replace_all"]?.ToString() == "true";
         if (count > 1 && !all)
         {
-            return ToolOutcome.Error($"old_string occurs {count} times in {sandbox.Relative(path)}; add surrounding lines or set replace_all");
+            return Task.FromResult(ToolOutcome.Error($"old_string occurs {count} times in {path}; add surrounding lines or set replace_all"));
         }
 
-        await File.WriteAllTextAsync(path, all ? content.Replace(oldText, newText, StringComparison.Ordinal) : ReplaceOnce(content, oldText, newText), cancellationToken);
-        return ToolOutcome.Ok($"edited {sandbox.Relative(path)} ({count} replacement{(count == 1 ? "" : "s")})");
+        files.Write(path, TextFiles.Encode(all ? content.Replace(oldText, newText, StringComparison.Ordinal) : ReplaceOnce(content, oldText, newText)));
+        return Task.FromResult(ToolOutcome.Ok($"edited {path} ({count} replacement{(count == 1 ? "" : "s")})"));
     }
 
     private static string Eol(string text, bool crlf) =>

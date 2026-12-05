@@ -1,11 +1,11 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
+using Vise.Abstractions.Work;
 using Vise.Tools.Files;
-using Vise.Tools.Sandbox;
 
 namespace Vise.Tools.Edit;
 
-public sealed class DeleteTool(WorkspaceSandbox sandbox) : ITool
+public sealed class DeleteTool(IWorkspaceFiles files) : ITool
 {
     public ToolSchema Schema { get; } = new(
         "delete",
@@ -16,13 +16,13 @@ public sealed class DeleteTool(WorkspaceSandbox sandbox) : ITool
 
     public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
-        var path = sandbox.Resolve(ToolInput.RequiredString(input, "path"));
-        if (!File.Exists(path))
+        var path = files.Normalize(ToolInput.RequiredString(input, "path"));
+        if (!files.FileExists(path))
         {
-            return Task.FromResult(ToolOutcome.Error($"no file {sandbox.Relative(path)}"));
+            return Task.FromResult(ToolOutcome.Error($"no file {path}"));
         }
 
-        File.Delete(path);
-        return Task.FromResult(ToolOutcome.Ok($"deleted {sandbox.Relative(path)}"));
+        files.Delete(path);
+        return Task.FromResult(ToolOutcome.Ok($"deleted {path}"));
     }
 }

@@ -1,14 +1,22 @@
+using System.Text;
+
 namespace Vise.Tools.Files;
 
 internal static class TextFiles
 {
-    private const int SniffBytes = 8192;
+    public static string Decode(byte[] content) => new UTF8Encoding(false).GetString(content);
 
-    public static bool IsBinary(string path)
+    public static byte[] Encode(string text) => new UTF8Encoding(false).GetBytes(text);
+
+    /// <summary>Lines without their terminators.</summary>
+    public static string[] Lines(string text)
     {
-        using var stream = File.OpenRead(path);
-        Span<byte> buffer = stackalloc byte[SniffBytes];
-        var read = stream.Read(buffer);
-        return buffer[..read].Contains((byte)0);
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            lines[i] = lines[i].TrimEnd('\r');
+        }
+
+        return text.EndsWith('\n') ? lines[..^1] : lines;
     }
 }
