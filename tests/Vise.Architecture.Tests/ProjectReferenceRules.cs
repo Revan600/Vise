@@ -4,19 +4,24 @@ namespace Vise.Architecture.Tests;
 
 public class ProjectReferenceRules
 {
-    // Projects at the bottom of the layering: they reference no other Vise project.
-    private static readonly string[] Bottom = ["Vise.Abstractions", "Vise.Contracts"];
+    // What each layer may reference among the Vise projects; a project not listed has no limit here.
+    private static readonly Dictionary<string, string[]> Allowed = new()
+    {
+        ["Vise.Contracts"] = [],
+        ["Vise.Abstractions"] = ["Vise.Contracts"],
+        ["Vise.Core"] = ["Vise.Abstractions"],
+    };
 
     // The command line library belongs to the composition root only.
     private const string CommandLinePackage = "System.CommandLine";
     private const string CompositionRoot = "Vise.Cli";
 
     [Fact]
-    public void BottomProjectsReferenceNoOtherViseProject()
+    public void LayersReferenceOnlyWhatTheyMay()
     {
-        foreach (var project in SourceProjects().Where(p => Bottom.Contains(p.Name)))
+        foreach (var project in SourceProjects().Where(p => Allowed.ContainsKey(p.Name)))
         {
-            Assert.Empty(project.ProjectReferences);
+            Assert.All(project.ProjectReferences, reference => Assert.Contains(reference, Allowed[project.Name]));
         }
     }
 
