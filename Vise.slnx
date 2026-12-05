@@ -5,6 +5,7 @@
     <Project Path="src/Vise.Config/Vise.Config.csproj" />
     <Project Path="src/Vise.Contracts/Vise.Contracts.csproj" />
     <Project Path="src/Vise.Core/Vise.Core.csproj" />
+    <Project Path="src/Vise.Env/Vise.Env.csproj" />
     <Project Path="src/Vise.Events/Vise.Events.csproj" />
     <Project Path="src/Vise.Prompts/Vise.Prompts.csproj" />
     <Project Path="src/Vise.Providers/Vise.Providers.csproj" />
@@ -17,6 +18,7 @@
     <Project Path="tests/Vise.Architecture.Tests/Vise.Architecture.Tests.csproj" />
     <Project Path="tests/Vise.Config.Tests/Vise.Config.Tests.csproj" />
     <Project Path="tests/Vise.Core.Tests/Vise.Core.Tests.csproj" />
+    <Project Path="tests/Vise.Env.Tests/Vise.Env.Tests.csproj" />
     <Project Path="tests/Vise.Integration.Tests/Vise.Integration.Tests.csproj" />
     <Project Path="tests/Vise.Providers.Tests/Vise.Providers.Tests.csproj" />
     <Project Path="tests/Vise.Snapshots.Tests/Vise.Snapshots.Tests.csproj" />
