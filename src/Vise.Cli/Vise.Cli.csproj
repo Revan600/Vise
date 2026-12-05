@@ -15,6 +15,9 @@
     <ProjectReference Include="..\Vise.Events\Vise.Events.csproj" />
     <ProjectReference Include="..\Vise.Prompts\Vise.Prompts.csproj" />
     <ProjectReference Include="..\Vise.Providers\Vise.Providers.csproj" />
+    <ProjectReference Include="..\Vise.Snapshots\Vise.Snapshots.csproj" />
     <ProjectReference Include="..\Vise.Tools\Vise.Tools.csproj" />
+    <ProjectReference Include="..\Vise.Vcs\Vise.Vcs.csproj" />
+    <ProjectReference Include="..\Vise.Workspace\Vise.Workspace.csproj" />
   </ItemGroup>
 </Project>

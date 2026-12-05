@@ -1,0 +1,18 @@
+using System.CommandLine;
+
+namespace Vise.Cli.Commands;
+
+/// <summary>Options several commands share, created fresh per command.</summary>
+internal static class CommonOptions
+{
+    public static Option<string> Zone() => new("--zone") { Description = "Name of the session.", Required = true };
+
+    public static Option<FileInfo> Brief() => new("--brief") { Description = "Markdown file with the task.", Required = true };
+
+    public static Option<string> Provider() => new("--provider") { Description = "Provider name from providers.json.", Required = true };
+
+    public static Option<DirectoryInfo> Workspace() => new("--workspace") { Description = "Project root; default the current folder." };
+
+    public static DirectoryInfo WorkspaceOrCurrent(this ParseResult result, Option<DirectoryInfo> option) =>
+        result.GetValue(option) ?? new DirectoryInfo(Environment.CurrentDirectory);
+}
