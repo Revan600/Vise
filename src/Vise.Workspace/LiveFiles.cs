@@ -45,6 +45,15 @@ public static class LiveFiles
             files.Add(new LiveFile(path, file.Hash, () => read.TryRemove(path, out var content) ? content : File.ReadAllBytes(full)));
         }
 
+        // A file the other run's changes deleted for now is still the folder's.
+        foreach (var (path, original) in originals)
+        {
+            if (original.Hash is { } hash && !scanned.ContainsKey(path) && include(path))
+            {
+                files.Add(new LiveFile(path, hash, () => objects.Get(hash)));
+            }
+        }
+
         return files;
     }
 }
