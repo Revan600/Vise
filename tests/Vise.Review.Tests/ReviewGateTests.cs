@@ -134,9 +134,24 @@ public sealed class ReviewGateTests
 
         var verdict = await gate.CheckAsync("STATUS: done", Token);
 
-        Assert.True(verdict.Passed);
+        Assert.False(verdict.Passed);
+        Assert.True(verdict.Stops);
         Assert.Equal(ReviewState.Unusable, gate.State);
         Assert.Contains(gate.Lines, l => l.Contains("you never opened shop/discount.py", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unusable_round_after_findings_stops_the_run_with_the_findings_still_open()
+    {
+        var gate = Gate(new ScriptedReviewer(OpenedAll, Finding, "I could not finish the review."));
+
+        var first = await gate.CheckAsync("STATUS: done", Token);
+        var second = await gate.CheckAsync("STATUS: done", Token);
+
+        Assert.False(first.Stops);
+        Assert.True(second.Stops);
+        Assert.Equal(ReviewState.Unusable, gate.State);
+        Assert.Contains("OPEN FINDING 1: shop/discount.py:7 - the order total still uses the old rule.", second.Feedback);
     }
 
     [Fact]

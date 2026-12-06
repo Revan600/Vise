@@ -45,9 +45,11 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
     {
         ReviewState.NotRun => ["REVIEW: not run"],
         ReviewState.Green => [$"REVIEW: green (round {round})", .. lines],
-        ReviewState.Unusable => [$"REVIEW: unusable (round {round})", .. lines],
-        _ => [$"REVIEW: findings open after round {round}", .. open.Select(f => $"OPEN FINDING {f.Id}: {f.Where} - {f.What}")],
+        ReviewState.Unusable => [$"REVIEW: unusable (round {round})", .. lines, .. OpenLines],
+        _ => [$"REVIEW: findings open after round {round}", .. OpenLines],
     };
+
+    private IEnumerable<string> OpenLines => open.Select(f => $"OPEN FINDING {f.Id}: {f.Where} - {f.What}");
 
     public async Task<GateVerdict> CheckAsync(string report, CancellationToken cancellationToken)
     {
@@ -71,9 +73,10 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
         var parsed = ReviewAnswer.Parse(reply.Text, mustRule, fileLines, facts.Count);
         if (reply.Unresolved.Count > 0 || parsed.Verdict.Length == 0)
         {
+            // No usable review is no green light: the run ends blocked, findings still open from earlier rounds named.
             State = ReviewState.Unusable;
             lines.AddRange(reply.Unresolved.Take(5).Select(p => "REVIEW PROBLEM: " + p));
-            return GateVerdict.Pass("the reviewer gave no usable review; the work is unreviewed");
+            return GateVerdict.Stop(string.Concat(Lines.Select(l => l + "\n")));
         }
 
         var stillOpen = open.Where(f => parsed.Rulings.Any(r => r.Id == f.Id && r.Decision == "OPEN")).ToList();
