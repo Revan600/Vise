@@ -20,6 +20,7 @@ keywords: [
   print, private, protected, public, readonly, require, return, static, switch, throw, trait, try, unset, use, var, while,
   xor, yield]
 declarations: ['{type} {name}', '{name} = new {type}']
+outline: { cut: ["="], attributes: ["#["] }
 definitions:
   - { kind: namespace, pattern: "namespace {name:qualified}", at: any }
   - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true, exclude: ["new"] }

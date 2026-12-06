@@ -22,6 +22,7 @@ keywords: [
   not, or, redo, rescue, retry, return, self, super, then, true, undef, unless, until, when, while, yield]
 parameters: { variadic: [], variadicFirst: ["*", "**"] }
 declarations: ['{name} = {type} . new']
+outline: { cut: ["="] }
 definitions:
   - { kind: module, pattern: "module {name:qualified}", scope: true }
   - { kind: class, pattern: "class {name:qualified} *", scope: true }

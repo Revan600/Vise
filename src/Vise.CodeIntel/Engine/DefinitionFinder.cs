@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Vise.CodeIntel.Languages;
 
 namespace Vise.CodeIntel.Engine;
@@ -6,17 +8,30 @@ namespace Vise.CodeIntel.Engine;
 /// <param name="EndLine">The last line of the definition's body, or of its statement when it has none.</param>
 /// <param name="MinArguments">The fewest arguments a call passes, or -1 when the definition takes no parameter list.</param>
 /// <param name="MaxArguments">The most arguments a call passes; <see cref="int.MaxValue"/> for a variadic one, -1 when unknown.</param>
-public sealed record Definition(string Kind, string Name, string Qualified, int Line, int EndLine, int MinArguments = -1, int MaxArguments = -1);
+/// <param name="Signature">The header as written, on one line, without attributes, body or value.</param>
+/// <param name="Summary">The first sentence of the doc comment above it (or of its docstring); empty without one.</param>
+public sealed record Definition(
+    string Kind, string Name, string Qualified, int Line, int EndLine, int MinArguments = -1, int MaxArguments = -1, string Signature = "", string Summary = "");
 
 /// <summary>Applies a language's definition rules to the statements of a file, first matching rule per statement.</summary>
-public sealed class DefinitionFinder
+public sealed partial class DefinitionFinder
 {
+    /// <summary>The most of a signature the index keeps; an outline shows less, by its setting.</summary>
+    public const int MaxSignature = 400;
+
+    /// <summary>The most of a summary the index keeps; an outline shows less, by its setting.</summary>
+    public const int MaxSummary = 200;
+
     private const string TopLevel = "file";
     private const string FileNamespace = "namespace";
     private readonly (DefinitionRule Rule, TokenPattern Pattern, TokenPattern? After)[] rules;
     private readonly string separator;
     private readonly IReadOnlyList<string> implicitParameters;
     private readonly ParameterRules parameters;
+    private readonly OutlineRules outline;
+    private readonly IReadOnlyList<string> lineComments;
+    private readonly IReadOnlyList<(string Open, string Close)> blockComments;
+    private readonly bool indented;
 
     public DefinitionFinder(LanguageDefinition language)
     {
@@ -24,6 +39,10 @@ public sealed class DefinitionFinder
         separator = language.Qualifiers.Count > 0 ? language.Qualifiers[0] : ".";
         implicitParameters = language.ImplicitParameters;
         parameters = language.Parameters;
+        outline = language.Outline;
+        lineComments = language.LineComments;
+        blockComments = language.BlockComments;
+        indented = language.Blocks == BlockStyle.Indent;
     }
 
     public List<Definition> Find(FileStructure structure)
@@ -34,6 +53,7 @@ public sealed class DefinitionFinder
         var carried = new Dictionary<int, (string Kind, string Scope)>();
         var found = new List<Definition>();
         var text = structure.Text;
+        var lineStarts = LineStarts(text);
         for (var s = 0; s < statements.Count; s++)
         {
             var statement = statements[s];
@@ -64,19 +84,19 @@ public sealed class DefinitionFinder
 
                     foreach (var (start, end) in lines)
                     {
-                        matched |= Add(found, pattern, rule, tokens[start..end], text, scope, statement);
+                        matched |= Add(found, pattern, rule, tokens[start..end], structure, scope, s, lineStarts);
                     }
                 }
                 else if (rule.Split is { } split)
                 {
                     foreach (var (start, end) in Parts(tokens, text, split))
                     {
-                        matched |= Add(found, pattern, rule, tokens[start..end], text, scope, statement);
+                        matched |= Add(found, pattern, rule, tokens[start..end], structure, scope, s, lineStarts);
                     }
                 }
                 else
                 {
-                    matched = Add(found, pattern, rule, tokens, text, scope, statement);
+                    matched = Add(found, pattern, rule, tokens, structure, scope, s, lineStarts);
                 }
 
                 if (matched)
@@ -95,8 +115,11 @@ public sealed class DefinitionFinder
         return found;
     }
 
-    private bool Add(List<Definition> found, TokenPattern pattern, DefinitionRule rule, ReadOnlySpan<Token> tokens, string text, string scope, Statement statement)
+    private bool Add(
+        List<Definition> found, TokenPattern pattern, DefinitionRule rule, ReadOnlySpan<Token> tokens, FileStructure structure, string scope, int s, List<int> lines)
     {
+        var text = structure.Text;
+        var statement = structure.Statements[s];
         tokens = tokens[..Cut(tokens, text, rule.Cut)];
         if (Find(pattern, rule.Anchor, tokens, text) is not { } name || Excluded(tokens[..name.Start], text, rule.Exclude))
         {
@@ -108,7 +131,8 @@ public sealed class DefinitionFinder
             var written = name.Qualifier.Length > 0 ? name.Qualifier + name.Separator + name.Name : name.Name;
             var qualified = scope.Length > 0 ? scope + separator + written : written;
             var (min, max) = Arguments.OfDefinition(tokens, text, name.End, implicitParameters, parameters);
-            found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine, min, max));
+            found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine, min, max,
+                Signature(tokens, name, text, statement.Opens), Summary(tokens[0], structure, s, lines)));
         }
 
         return true;
@@ -256,6 +280,334 @@ public sealed class DefinitionFinder
         parts.Add((start, tokens.Length));
         return parts;
     }
+
+    private string Signature(ReadOnlySpan<Token> tokens, NameMatch name, string text, bool opens)
+    {
+        var first = Math.Min(SkipAttributes(tokens, text), name.Start);
+        // An indented block's header ends with the ":" that opens it (class Cart:), which is no part of the signature.
+        var end = opens && indented && tokens.Length > name.End && IsSymbol(tokens[^1], text, ":") ? tokens.Length - 1 : tokens.Length;
+        var depth = 0;
+        var angles = 0;
+        for (var k = 0; k < end; k++)
+        {
+            // Only after the name, outside brackets: "x => x * 2" inside a parameter list or Func<int, int> is no body.
+            if (k >= name.End && depth == 0 && angles == 0 && tokens[k].Kind == TokenKind.Symbol && IsAny(tokens[k], text, outline.Cut))
+            {
+                end = k;
+                break;
+            }
+
+            depth += Depth(tokens[k], text);
+            angles = Math.Max(0, angles + Angles(tokens[k], text));
+        }
+
+        var signature = new StringBuilder();
+        var after = -1;
+        for (var k = first; k < end && signature.Length <= MaxSignature; k++)
+        {
+            if (tokens[k].Kind is TokenKind.Newline or TokenKind.Directive or TokenKind.DirectiveEnd)
+            {
+                continue;
+            }
+
+            // Whatever stood between two tokens (spaces, a line break, a comment) is one space.
+            signature.Append(after >= 0 && tokens[k].Start > after ? " " : "").Append(text.AsSpan(tokens[k].Start, tokens[k].Length));
+            after = tokens[k].Start + tokens[k].Length;
+        }
+
+        return Capped(signature.ToString(), MaxSignature);
+    }
+
+    // Leading attributes and annotations: [Fact], #[derive(Debug)], @Override, @app.route("/").
+    private int SkipAttributes(ReadOnlySpan<Token> tokens, string text)
+    {
+        var k = 0;
+        while (k < tokens.Length && Attribute(tokens[k], text) is { } mark)
+        {
+            if (mark[^1] is '[' or '(' or '{')
+            {
+                var depth = 0;
+                var opened = false;
+                do
+                {
+                    depth += Depth(tokens[k], text);
+                    opened |= depth > 0;
+                    k++;
+                }
+                while (k < tokens.Length && (!opened || depth > 0));
+                continue;
+            }
+
+            k += tokens[k].Length == mark.Length && k + 1 < tokens.Length && tokens[k + 1].Kind == TokenKind.Identifier ? 2 : 1;
+            while (k + 1 < tokens.Length && IsSymbol(tokens[k], text, ".") && tokens[k + 1].Kind == TokenKind.Identifier)
+            {
+                k += 2;
+            }
+
+            if (k < tokens.Length && IsSymbol(tokens[k], text, "("))
+            {
+                var depth = 0;
+                do
+                {
+                    depth += Depth(tokens[k], text);
+                    k++;
+                }
+                while (k < tokens.Length && depth > 0);
+            }
+        }
+
+        return k;
+    }
+
+    private string? Attribute(Token token, string text)
+    {
+        foreach (var mark in outline.Attributes)
+        {
+            if (text.AsSpan(token.Start).StartsWith(mark, StringComparison.Ordinal))
+            {
+                return mark;
+            }
+        }
+
+        return null;
+    }
+
+    private string Summary(Token start, FileStructure structure, int s, List<int> lines)
+    {
+        var text = structure.Text;
+        if (outline.Docstring && Docstring(structure, s) is { Length: > 0 } docstring)
+        {
+            return docstring;
+        }
+
+        // Only a definition that starts its line has the lines above it to itself.
+        var lineStart = lines[start.Line - 1];
+        if (!text.AsSpan(lineStart, start.Start - lineStart).IsWhiteSpace())
+        {
+            return "";
+        }
+
+        var above = start.Line - 1;
+        while (above >= 1 && Line(text, lines, above).TrimStart() is var attribute && attribute.Length > 0 && Attribute(attribute))
+        {
+            above--;
+        }
+
+        if (above < 1)
+        {
+            return "";
+        }
+
+        var last = Line(text, lines, above).Trim();
+        foreach (var (open, close) in blockComments)
+        {
+            if (!last.EndsWith(close, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            for (var first = above; first >= 1; first--)
+            {
+                var opening = Line(text, lines, first).TrimStart();
+                if (opening.StartsWith(open, StringComparison.Ordinal))
+                {
+                    return Sentence(BlockLines(text, lines, first, above, open, close));
+                }
+
+                if (first < above && opening.Contains(close, StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+        }
+
+        foreach (var marker in lineComments)
+        {
+            if (!last.StartsWith(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var comment = new List<string>();
+            for (var n = above; n >= 1 && Line(text, lines, n).Trim() is var line && line.StartsWith(marker, StringComparison.Ordinal); n--)
+            {
+                comment.Add(line[marker.Length..].TrimStart(marker.ToCharArray()));
+            }
+
+            comment.Reverse();
+            return Sentence(comment);
+        }
+
+        return "";
+    }
+
+    private bool Attribute(string line)
+    {
+        foreach (var mark in outline.Attributes)
+        {
+            if (line.StartsWith(mark, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // /** first line
+    //  * more */: the text between the marks, without the decoration that repeats the opening's last character.
+    private static List<string> BlockLines(string text, List<int> lines, int first, int last, string open, string close)
+    {
+        var decoration = char.IsLetterOrDigit(open[^1]) ? '\0' : open[^1];
+        var result = new List<string>();
+        for (var n = first; n <= last; n++)
+        {
+            var line = Line(text, lines, n).Trim();
+            if (n == first)
+            {
+                line = line[(line.IndexOf(open, StringComparison.Ordinal) + open.Length)..];
+            }
+
+            if (n == last && line.LastIndexOf(close, StringComparison.Ordinal) is var at and >= 0)
+            {
+                line = line[..at];
+            }
+
+            result.Add(line.Trim().TrimStart(decoration));
+        }
+
+        return result;
+    }
+
+    // A string that starts the body: def f(): """Does this.""".
+    private string Docstring(FileStructure structure, int s)
+    {
+        var statements = structure.Statements;
+        if (!statements[s].Opens || s + 1 >= statements.Count || statements[s + 1].Parent != s)
+        {
+            return "";
+        }
+
+        var tokens = structure.TokensOf(statements[s + 1]);
+        if (tokens.Length == 0 || tokens[0].Kind != TokenKind.StringLiteral)
+        {
+            return "";
+        }
+
+        var literal = structure.Text.AsSpan(tokens[0].Start, tokens[0].Length);
+        while (literal.Length > 0 && char.IsLetter(literal[0]))
+        {
+            literal = literal[1..];
+        }
+
+        return literal.Length == 0 ? "" : Sentence([.. literal.Trim(literal[0]).ToString().Split('\n')]);
+    }
+
+    private string Sentence(List<string> comment)
+    {
+        if (outline.Markup == "xml")
+        {
+            comment = Xml(string.Join('\n', comment));
+        }
+
+        var paragraph = new StringBuilder();
+        foreach (var raw in comment)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+            {
+                if (paragraph.Length > 0)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            paragraph.Append(paragraph.Length > 0 ? " " : "").Append(line);
+        }
+
+        var text = Spaces().Replace(paragraph.ToString(), " ");
+        var end = SentenceEnd().Match(text);
+        return Capped(end.Success ? text[..(end.Index + 1)] : text, MaxSummary);
+    }
+
+    // <summary>Finds <see cref="T:A.B"/> by <paramref name="x"/>.</summary>: Finds A.B by x.
+    private static List<string> Xml(string comment)
+    {
+        var open = comment.IndexOf("<summary>", StringComparison.Ordinal);
+        if (open >= 0)
+        {
+            var close = comment.IndexOf("</summary>", open, StringComparison.Ordinal);
+            comment = close > open ? comment[(open + "<summary>".Length)..close] : comment[(open + "<summary>".Length)..];
+        }
+
+        comment = XmlReference().Replace(comment, m => m.Groups["value"].Value is var value && value.Length > 2 && value[1] == ':' ? value[2..] : value);
+        comment = XmlTag().Replace(comment, "").Replace("&lt;", "<", StringComparison.Ordinal).Replace("&gt;", ">", StringComparison.Ordinal)
+            .Replace("&amp;", "&", StringComparison.Ordinal);
+        return [.. comment.Split('\n')];
+    }
+
+    private static string Capped(string text, int limit) => text.Length <= limit ? text : text[..(limit - 1)] + "\u2026";
+
+    private static List<int> LineStarts(string text)
+    {
+        var starts = new List<int> { 0 };
+        for (var i = text.IndexOf('\n'); i >= 0; i = text.IndexOf('\n', i + 1))
+        {
+            starts.Add(i + 1);
+        }
+
+        return starts;
+    }
+
+    /// <param name="line">One-based, as tokens count lines.</param>
+    private static string Line(string text, List<int> lines, int line)
+    {
+        var start = lines[line - 1];
+        var end = line < lines.Count ? lines[line] : text.Length;
+        return text[start..end].TrimEnd('\r', '\n');
+    }
+
+    private static bool IsAny(Token token, string text, IReadOnlyList<string> words)
+    {
+        foreach (var word in words)
+        {
+            if (text.AsSpan(token.Start, token.Length).SequenceEqual(word))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSymbol(Token token, string text, string symbol) =>
+        token.Kind == TokenKind.Symbol && text.AsSpan(token.Start, token.Length).SequenceEqual(symbol);
+
+    // A < opens a type's arguments, a run of > closes as many (List<List<int>>).
+    private static int Angles(Token token, string text)
+    {
+        if (token.Kind != TokenKind.Symbol)
+        {
+            return 0;
+        }
+
+        var span = text.AsSpan(token.Start, token.Length);
+        return span is "<" ? 1 : span.Length > 0 && !span.ContainsAnyExcept('>') ? -span.Length : 0;
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    [GeneratedRegex(@"[.!?](?=\s|$)")]
+    private static partial Regex SentenceEnd();
+
+    [GeneratedRegex(@"<\w+\s+(?:cref|name|langword|href)\s*=\s*""(?<value>[^""]*)""\s*/>")]
+    private static partial Regex XmlReference();
+
+    [GeneratedRegex(@"</?[A-Za-z][^>]*>")]
+    private static partial Regex XmlTag();
 
     private static int Depth(Token token, string text) =>
         token.Kind != TokenKind.Symbol || token.Length != 1 ? 0 : text[token.Start] switch

@@ -22,6 +22,7 @@ keywords: [
   finally, get, import, init, param, property, receiver, set, setparam, where]
 parameters: { variadic: [vararg], namedArgument: "=" }
 declarations: ['{name} : {type}', '{name} = {type} (']
+outline: { cut: ["="], attributes: ["@"] }
 definitions:
   - { kind: package, pattern: "package {name:qualified}", body: none }
   - { kind: interface, pattern: "interface {name} *", at: any, scope: true, exclude: ["="] }

@@ -81,6 +81,16 @@ public sealed record ParameterRules(IReadOnlyList<string> Variadic, IReadOnlyLis
     public static readonly ParameterRules Default = new(["..."], [], [], null);
 }
 
+/// <summary>How an outline shows a definition: its signature and the first sentence of its doc comment.</summary>
+/// <param name="Cut">The signature ends before the first of these outside brackets after the name: <c>=</c> drops a value, <c>=&gt;</c> a body.</param>
+/// <param name="Attributes">What starts an attribute or annotation (<c>[</c>, <c>#[</c>, <c>@</c>): left out of the signature, and skipped between a doc comment and its definition.</param>
+/// <param name="Markup"><c>xml</c>: the doc comment is XML (its <c>summary</c> element, tags dropped); null for plain text.</param>
+/// <param name="Docstring">A string that starts a definition's body documents it (Python).</param>
+public sealed record OutlineRules(IReadOnlyList<string> Cut, IReadOnlyList<string> Attributes, string? Markup, bool Docstring)
+{
+    public static readonly OutlineRules None = new([], [], null, false);
+}
+
 /// <summary>Preprocessor directives that start, switch and end conditional branches; only the first branch shapes blocks.</summary>
 public sealed record Conditionals(IReadOnlyList<string> Start, IReadOnlyList<string> Alternative, IReadOnlyList<string> End);
 
@@ -158,6 +168,8 @@ public sealed record LanguageDefinition
 
     /// <summary>Patterns of a variable declared with a type: <c>{type} {name}</c>, <c>{name} : {type}</c>, <c>{name} = new {type}</c>.</summary>
     public IReadOnlyList<string> Declarations { get; init; } = [];
+
+    public OutlineRules Outline { get; init; } = OutlineRules.None;
 
     /// <summary>Hash of the definition's source text; part of every cache key built from it.</summary>
     public string Hash { get; init; } = "";

@@ -27,6 +27,7 @@ keywords: [
   short, signed, sizeof, static, static_assert, static_cast, struct, switch, template, this, thread_local, throw, true,
   try, typedef, typeid, typename, union, unsigned, using, virtual, void, volatile, wchar_t, while, xor]
 declarations: ['{type} <...>? \*|&? {name}', '{name} = new {type}', 'auto \*|&? {name} = {type} (']
+outline: { cut: ["="], attributes: ["[["] }
 definitions:
   - { kind: macro, pattern: "define {name:word}", directive: true }
   - { kind: namespace, pattern: "inline? namespace {name:qualified}", body: required, scope: true }

@@ -14,7 +14,10 @@ public static class LanguageLoader
     [
         "name", "extends", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "newlines",
         "valueBracesAfter", "valueBracesInStatementAfter", "labels", "keywords", "qualifiers", "definitions", "implicitParameters", "declarations", "parameters",
+        "outline",
     ];
+
+    private static readonly HashSet<string> OutlineKeys = ["cut", "attributes", "markup", "docstring"];
 
     /// <param name="resolve">Finds the definition an <c>extends</c> names; what the new one leaves out comes from it, and its rules follow the new ones.</param>
     public static LanguageDefinition Parse(string yaml, string source, Func<string, LanguageDefinition?>? resolve = null)
@@ -92,6 +95,7 @@ public static class LanguageLoader
                     reader.List(parameters, "variadicFirst"), reader.List(parameters, "markers"), reader.Optional(parameters, "namedArgument"))
                 : parent?.Parameters ?? ParameterRules.Default,
             Declarations = [.. reader.List(root, "declarations"), .. parent?.Declarations ?? []],
+            Outline = reader.Map(root, "outline") is { } outline ? Outline(reader, outline) : parent?.Outline ?? OutlineRules.None,
             Hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml + parent?.Hash)))[..16],
         };
         try
@@ -108,6 +112,28 @@ public static class LanguageLoader
         }
 
         return definition;
+    }
+
+    private static OutlineRules Outline(Reader reader, YamlMappingNode outline)
+    {
+        foreach (var key in outline.Children.Keys)
+        {
+            if (!OutlineKeys.Contains(reader.Scalar(key)))
+            {
+                throw reader.Error(key, $"unknown outline key '{reader.Scalar(key)}'; known: {string.Join(", ", OutlineKeys)}");
+            }
+        }
+
+        return new OutlineRules(
+            reader.List(outline, "cut"),
+            reader.List(outline, "attributes"),
+            reader.Optional(outline, "markup") switch
+            {
+                null => null,
+                "xml" => "xml",
+                _ => throw reader.Error(outline, "markup is xml"),
+            },
+            reader.Bool(outline, "docstring"));
     }
 
     private static (BlockStyle Style, IReadOnlyList<string> Openers, IReadOnlyList<string> Anywhere, IReadOnlyList<string> Closers) Blocks(

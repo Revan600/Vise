@@ -18,6 +18,7 @@ keywords: [
   protected, public, return, short, static, strictfp, super, switch, synchronized, this, throw, throws, transient, try, void,
   volatile, while, var, record, yield, sealed, permits]
 declarations: ['{type} <...>? {name}', '{name} = new {type}']
+outline: { cut: ["="], attributes: ["@"] }
 definitions:
   - { kind: package, pattern: "package {name:qualified}", body: none }
   - { kind: annotation, pattern: "@interface {name}", at: any, body: required, scope: true }

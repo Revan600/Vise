@@ -41,12 +41,30 @@ public sealed class LexerAndLoaderTests
     [InlineData("name: x\nfiles: ['*.x']\nblocks: curly\n", "blocks is braces, indent")]
     [InlineData("files: ['*.x']\n", "'name' is required")]
     [InlineData("name: x\nfiles: ['*.x']\ndefinitions:\n  - { kind: f, pattern: 'def {nmae}' }\n", "unknown capture")]
+    [InlineData("name: x\nfiles: ['*.x']\noutline: { cuts: ['='] }\n", "unknown outline key 'cuts'")]
+    [InlineData("name: x\nfiles: ['*.x']\noutline: { markup: html }\n", "markup is xml")]
     public void A_broken_definition_is_refused_with_its_place(string yaml, string reason)
     {
         var error = Assert.Throws<LanguageDefinitionException>(() => new CodeParser(LanguageLoader.Parse(yaml, "x.yaml")).Definitions(""));
 
         Assert.Contains(reason, error.Message);
         Assert.StartsWith("x.yaml", error.Message);
+    }
+
+    [Fact]
+    public void An_extending_definition_keeps_the_outline_rules_it_does_not_set()
+    {
+        var parent = LanguageLoader.Parse("name: a\nfiles: ['*.a']\noutline: { cut: ['='], attributes: ['@'], docstring: true }\n", "a.yaml");
+
+        var kept = LanguageLoader.Parse("name: b\nextends: a\nfiles: ['*.b']\n", "b.yaml", _ => parent);
+        var replaced = LanguageLoader.Parse("name: c\nextends: a\nfiles: ['*.c']\noutline: { markup: xml }\n", "c.yaml", _ => parent);
+
+        Assert.Same(parent.Outline, kept.Outline);
+        Assert.Equal(["="], parent.Outline.Cut);
+        Assert.Empty(replaced.Outline.Cut);
+        Assert.Empty(replaced.Outline.Attributes);
+        Assert.Equal("xml", replaced.Outline.Markup);
+        Assert.False(replaced.Outline.Docstring);
     }
 
     [Fact]

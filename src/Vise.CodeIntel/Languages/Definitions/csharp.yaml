@@ -33,6 +33,7 @@ keywords: [
   remove, value, var, await, async, nameof, when, where, yield, record, required, file, scoped]
 parameters: { variadic: [params] }
 declarations: ['{type} <...>? \?? {name}', '{name} = new {type}']
+outline: { cut: ["=>", "="], attributes: ["["], markup: xml }
 definitions:
   - { kind: namespace, pattern: "namespace {name:qualified}", scope: true }
   - { kind: class, pattern: "class {name} *", at: any, body: any, scope: true, exclude: ["=", "new", "where"] }

@@ -21,6 +21,7 @@ keywords: [
   mod, move, mut, pub, ref, return, self, Self, static, struct, super, trait, true, type, unsafe, use, where, while]
 implicitParameters: [self]
 declarations: ['{name} : &? mut? {type}', '{name} = {type} ::|{']
+outline: { cut: ["="], attributes: ["#["] }
 definitions:
   - { kind: module, pattern: "mod {name}", at: any, scope: true }
   - { kind: struct, pattern: "struct {name} *", at: any, scope: true, exclude: ["="] }

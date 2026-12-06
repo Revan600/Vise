@@ -82,6 +82,21 @@ public sealed class IndexTests : IDisposable
             index.Files.SelectMany(f => f.Definitions.Select(d => $"{f.Path} {f.Hash} {d}")).Order(),
             back.Files.SelectMany(f => f.Definitions.Select(d => $"{f.Path} {f.Hash} {d}")).Order());
         Assert.Null(IndexFormat.Read(new MemoryStream("not an index"u8.ToArray())));
+        Assert.Contains(back.Files.SelectMany(f => f.Definitions), d => d.Signature == "def alpha()");
+    }
+
+    [Fact]
+    public void An_index_of_another_format_reads_as_nothing()
+    {
+        var (index, _) = Store().GetOrBuild(Sources(Tree), builder, Token);
+        using var stream = new MemoryStream();
+        IndexFormat.Write(stream, index);
+        var bytes = stream.ToArray();
+        var older = (byte[])bytes.Clone();
+        BitConverter.TryWriteBytes(older.AsSpan(4, 4), BitConverter.ToInt32(bytes, 4) - 1);
+
+        Assert.NotNull(IndexFormat.Read(new MemoryStream(bytes)));
+        Assert.Null(IndexFormat.Read(new MemoryStream(older)));
     }
 
     [Fact]

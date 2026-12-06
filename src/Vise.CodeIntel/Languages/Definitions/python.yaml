@@ -16,6 +16,7 @@ keywords: [
 implicitParameters: [self, cls]
 parameters: { variadic: [], variadicFirst: ["*", "**"], markers: ["*", "/"], namedArgument: "=" }
 declarations: ['{name} = {type} (', '{name} : {type}']
+outline: { cut: ["="], attributes: ["@"], docstring: true }
 definitions:
   - { kind: class, pattern: "class {name}", scope: true }
   - { kind: member, pattern: "async? def {name} (", inside: [class], scope: true }

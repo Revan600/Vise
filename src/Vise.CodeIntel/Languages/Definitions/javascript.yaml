@@ -22,6 +22,7 @@ keywords: [
   for, function, if, import, in, instanceof, let, new, null, return, static, super, switch, this, throw, true, try,
   typeof, var, void, while, with, yield]
 declarations: ['{name} = new {type}']
+outline: { attributes: ["@"] }
 definitions:
   - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true }
   - { kind: function, pattern: "function \\*? {name} (", at: any, body: required }
