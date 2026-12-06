@@ -37,7 +37,7 @@ public sealed class OverlayFiles : IWorkspaceFiles
     public bool FileExists(string path)
     {
         var p = paths.Normalize(path);
-        return !state.Deleted.Contains(p) && (File.Exists(Layer(p)) || baseFiles.FileExists(p));
+        return !state.Deleted.Contains(p) && (InLayer(Layer(p)) || baseFiles.FileExists(p));
     }
 
     public bool DirectoryExists(string path)
@@ -54,7 +54,7 @@ public sealed class OverlayFiles : IWorkspaceFiles
             throw new FileNotFoundException($"no file {p}");
         }
 
-        return File.Exists(Layer(p)) ? File.ReadAllBytes(Layer(p)) : baseFiles.Read(p);
+        return InLayer(Layer(p)) ? File.ReadAllBytes(Layer(p)) : baseFiles.Read(p);
     }
 
     public IEnumerable<string> Files(string directory)
@@ -89,7 +89,7 @@ public sealed class OverlayFiles : IWorkspaceFiles
             Save();
         }
 
-        if (File.Exists(Layer(p)))
+        if (InLayer(Layer(p)))
         {
             File.Delete(Layer(p));
         }
@@ -111,7 +111,7 @@ public sealed class OverlayFiles : IWorkspaceFiles
             return false;
         }
 
-        if (File.Exists(Layer(p)))
+        if (InLayer(Layer(p)))
         {
             File.Delete(Layer(p));
         }
@@ -133,7 +133,7 @@ public sealed class OverlayFiles : IWorkspaceFiles
             string? current = null;
             if (!state.Deleted.Contains(path))
             {
-                current = File.Exists(Layer(path)) ? objects.Put(File.ReadAllBytes(Layer(path))) : baseHash;
+                current = InLayer(Layer(path)) ? objects.Put(File.ReadAllBytes(Layer(path))) : baseHash;
             }
 
             if (current != baseHash)
@@ -165,6 +165,9 @@ public sealed class OverlayFiles : IWorkspaceFiles
     }
 
     private string Layer(string path) => Path.Combine(layerRoot, path);
+
+    // The layer's own copy of the path, spelled exactly so.
+    private bool InLayer(string full) => ExactPath.FileExists(layerRoot, full);
 
     private void Save()
     {

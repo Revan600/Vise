@@ -16,14 +16,14 @@ public sealed class DirectoryFiles(string root, WorkspacePaths paths, AppliedCha
 
     public string Normalize(string? path) => paths.Normalize(path);
 
-    public bool FileExists(string path) => Original(path) is { } original ? original.Exists : File.Exists(Full(path));
+    public bool FileExists(string path) => Original(path) is { } original ? original.Exists : ExactPath.FileExists(Root, Full(path));
 
     public bool DirectoryExists(string path) => Directory.Exists(Full(path));
 
     public byte[] Read(string path) =>
         Original(path) is { } original
             ? original.Content ?? throw new FileNotFoundException($"no file {paths.Normalize(path)}")
-            : File.ReadAllBytes(Full(path));
+            : ExactPath.Spelled(Root, Full(path)) ? File.ReadAllBytes(Full(path)) : throw new FileNotFoundException($"no file {paths.Normalize(path)}");
 
     public IEnumerable<string> Files(string directory)
     {

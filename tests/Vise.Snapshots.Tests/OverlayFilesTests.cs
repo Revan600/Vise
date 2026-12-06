@@ -119,4 +119,20 @@ public sealed class OverlayFilesTests : IDisposable
 
         Assert.Contains("a.txt", Overlay().BaseHashes.Keys);
     }
+
+    [Fact]
+    public void A_case_only_rename_in_the_layer_is_a_deletion_and_a_new_file()
+    {
+        Live("pricing.cs", "class Pricing {}");
+        var overlay = Overlay();
+
+        overlay.Delete("pricing.cs");
+        overlay.Write("Pricing.cs", Bytes("class Pricing {}"));
+
+        var changes = overlay.Changes();
+        Assert.Null(changes["pricing.cs"]);
+        Assert.NotNull(changes["Pricing.cs"]);
+        Assert.Equal(["Pricing.cs"], overlay.Files(""));
+        Assert.False(overlay.FileExists("pricing.cs"));
+    }
 }

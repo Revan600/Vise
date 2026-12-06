@@ -168,6 +168,17 @@ public class EditToolsTests
     }
 
     [Fact]
+    public async Task A_rename_that_changes_only_the_case_renames()
+    {
+        using var workspace = new TempWorkspace().With("pricing.cs", "class Pricing {}\n");
+
+        var renamed = await new RenameTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["from"] = "pricing.cs", ["to"] = "Pricing.cs" }, Token);
+
+        Assert.False(renamed.IsError, renamed.Content);
+        Assert.Equal(["Pricing.cs"], Directory.GetFiles(workspace.Root).Select(Path.GetFileName));
+    }
+
+    [Fact]
     public async Task Writing_into_a_hidden_folder_is_refused()
     {
         using var workspace = new TempWorkspace();
