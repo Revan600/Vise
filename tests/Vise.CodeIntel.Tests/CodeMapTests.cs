@@ -29,8 +29,10 @@ public sealed class CodeMapTests
         return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => bytes.GetValueOrDefault(p), builder);
     }
 
-    private static List<string> Map(params ShownRange[] shown) =>
-        [.. CodeMap.Related(Index(), [("src/Brief.cs", Brief)], shown).Select(f => $"{f.Path} {f.Weight} {string.Join(",", f.Definitions.Select(d => d.Name))}")];
+    private static List<string> Map(params ShownRange[] shown) => Map(0, shown);
+
+    private static List<string> Map(int commonNames, params ShownRange[] shown) =>
+        [.. CodeMap.Related(Index(), [("src/Brief.cs", Brief)], shown, commonNames).Select(f => $"{f.Path} {f.Weight} {string.Join(",", f.Definitions.Select(d => d.Name))}")];
 
     [Fact]
     public void Rare_names_and_types_weigh_most_and_reference_trees_stay_out()
@@ -43,6 +45,13 @@ public sealed class CodeMapTests
     public void A_definition_on_lines_already_shown_is_no_news()
     {
         Assert.Equal(["src/Util.cs 1.5 Util,Get", "src/Cart.cs 1 Total", "src/Other.cs 0.5 Get"], Map(new ShownRange("src/Cart.cs", 1, 2)));
+    }
+
+    [Fact]
+    public void A_name_defined_in_more_places_than_the_limit_is_too_common_to_follow()
+    {
+        Assert.Equal(["src/Cart.cs 3 Cart,Total", "src/Util.cs 1 Util"], Map(1));
+        Assert.Equal(Map(), Map(2));
     }
 
     [Fact]

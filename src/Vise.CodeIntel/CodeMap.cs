@@ -20,8 +20,10 @@ public static class CodeMap
 
     /// <param name="sources">The text, by the path it comes from: its language says what an identifier is.</param>
     /// <param name="shown">Lines already in front of the reader: a definition starting on one is not news.</param>
+    /// <param name="commonNames">A name defined in more places than this tells nothing (Count, Item) and is left out; 0 keeps every name.</param>
     /// <returns>Files by weight, the heaviest first; equal weights by path, so the same input gives the same map.</returns>
-    public static IReadOnlyList<MapFile> Related(CodeIndex code, IEnumerable<(string Path, string Text)> sources, IReadOnlyList<ShownRange> shown)
+    public static IReadOnlyList<MapFile> Related(
+        CodeIndex code, IEnumerable<(string Path, string Text)> sources, IReadOnlyList<ShownRange> shown, int commonNames = 0)
     {
         // A name in code names code of its own language; its keywords (static, def) name nothing.
         var names = new HashSet<(string Language, string Name)>();
@@ -46,6 +48,11 @@ public static class CodeMap
         {
             // The name's share goes to the project's definitions only: a copy in a reference tree does not thin it.
             var found = code.Find(name).Where(a => !CodeIndex.External(a.File.Path) && code.Language(a.File.Path)?.Name == language).ToList();
+            if (commonNames > 0 && found.Count > commonNames)
+            {
+                continue;
+            }
+
             foreach (var at in found)
             {
                 var path = at.File.Path;

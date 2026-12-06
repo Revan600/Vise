@@ -95,6 +95,9 @@ public sealed record PromptsConfig
     /// </summary>
     public int PreloadMapChars { get; set; } = 4_000;
 
+    /// <summary>A name defined in more places than this is too common for the code map to follow (Count, Item); 0 follows every name.</summary>
+    public int PreloadMapCommonNames { get; set; } = 3;
+
     /// <summary>Ask the model to keep its private reasoning short (a part of the core prompt).</summary>
     public bool Terse { get; set; }
 

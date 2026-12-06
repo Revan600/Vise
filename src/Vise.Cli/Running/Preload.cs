@@ -104,12 +104,13 @@ internal static partial class Preload
             + "(a range with 10 lines around it). The brief's line numbers may be older than the code; these are the current lines. "
             + "They are above you now: do not read them again."
             + (left.Count > 0 ? $" Left out, over the size budget: {string.Join(", ", left)}." : "");
-        return (head + text + Map(tools.Code, shown, config.Prompts.PreloadMapChars, config.Tools.Read.OutlineLineChars), held, shown);
+        return (head + text + Map(tools.Code, shown, config.Prompts, config.Tools.Read.OutlineLineChars), held, shown);
     }
 
     // Whole files by rank while they fit; one that does not leaves room for smaller ones after it.
-    private static string Map(CodeIndex code, List<ShownLines> shown, int budgetChars, int lineChars)
+    private static string Map(CodeIndex code, List<ShownLines> shown, PromptsConfig prompts, int lineChars)
     {
+        var budgetChars = prompts.PreloadMapChars;
         if (budgetChars <= 0 || shown.Count == 0)
         {
             return "";
@@ -118,7 +119,7 @@ internal static partial class Preload
         var sources = shown.GroupBy(s => s.Path, StringComparer.Ordinal).Select(g => (g.Key, string.Join('\n', g.SelectMany(s => s.Lines))));
         var ranges = shown.Select(s => new ShownRange(s.Path, s.First, s.First + s.Lines.Count - 1)).ToList();
         var map = new StringBuilder();
-        foreach (var file in CodeMap.Related(code, sources, ranges))
+        foreach (var file in CodeMap.Related(code, sources, ranges, prompts.PreloadMapCommonNames))
         {
             var block = new StringBuilder($"\n{file.Path} ({(code.Text(file.Path) is { } content ? TextFiles.Lines(content).Length : 0)} lines)\n");
             foreach (var line in Outlines.Code(file.Definitions, lineChars))
