@@ -6,6 +6,7 @@ using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Sessions;
 using Vise.Core.Agent;
+using Vise.Events.Runs;
 using Vise.Review;
 
 namespace Vise.Cli.Running;
@@ -44,15 +45,17 @@ internal static class ReviewRun
         {
             await gate.CheckAsync("", control.Token);
         }
-        catch (OperationCanceledException) when (control.EndStatus is not null)
+        catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
-            // The outcome says it ended from outside.
+            // The outcome says it ended from outside: a stop, a stall or Ctrl+C.
         }
 
         // The host's journal (index, warnings) ends as the review does, so no reader takes it for a run still going.
-        var status = control.EndStatus ?? gate.State switch { ReviewState.Green => "ok", ReviewState.Open => "open", _ => "unreviewed" };
+        var interrupted = control.EndStatus is null && cancellationToken.IsCancellationRequested;
+        var endStatus = control.EndStatus ?? (interrupted ? RunControl.Stopped : null);
+        var status = endStatus ?? gate.State switch { ReviewState.Green => "ok", ReviewState.Open => "open", _ => "unreviewed" };
         await host.CloseAsync(status, new AgentResult(AgentStatus.Ok, string.Join('\n', gate.Lines), 0, new(0, 0, 0, 0, 0), gate.CostUsd), CancellationToken.None);
-        return new ReviewOutcome(gate, control.EndStatus, control.EndReason, [.. control.JournalFiles]);
+        return new ReviewOutcome(gate, endStatus, control.EndReason ?? (interrupted ? RunControls.InterruptedReason : null), [.. control.JournalFiles]);
     }
 
     /// <summary>
@@ -115,7 +118,9 @@ internal static class ReviewRun
             CommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true,
         })!.AsObject();
-        string Anchored(string folder) => Path.GetFullPath(Path.Combine(project.Root, folder));
+        // As the project reads them: ~ is the user's home, a relative folder is the project's.
+        var user = UserPaths.FromEnvironment();
+        string Anchored(string folder) => Path.GetFullPath(Path.Combine(project.Root, user.Expand(folder)));
         foreach (var (key, value) in config)
         {
             if (key.Equals("trees", StringComparison.OrdinalIgnoreCase) && value is JsonObject trees)
@@ -143,7 +148,8 @@ internal static class ReviewRun
             return;
         }
 
-        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+        // Files reached through a link are not the clone's: their attributes stay, and the delete removes only the link.
+        foreach (var file in Workspace.DirectoryWalker.Files(path, []))
         {
             File.SetAttributes(file, FileAttributes.Normal);
         }

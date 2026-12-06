@@ -85,6 +85,38 @@ public sealed class BranchReviewTests : IDisposable
         Assert.Equal("", repo.Git("status", "--porcelain", "--", "shop"));
     }
 
+    [Fact]
+    public async Task A_reviewer_out_of_form_after_its_retries_gives_no_review_and_its_journal_says_so()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write(File, Discount("> 10"));
+        repo.Commit();
+        var baseRevision = repo.Git("rev-parse", "HEAD").Trim();
+        repo.Write(File, Discount("> 11"));
+        repo.Commit();
+        repo.Git("branch", "pushed", "HEAD");
+        repo.Git("checkout", "-q", baseRevision);
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".vise"));
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": [], "review": {"pack": false}}""");
+        using var reviewer = new ScriptedModelServer([.. Enumerable.Repeat(ScriptedModelServer.Text("Looks fine to me."), 6)]);
+        System.IO.File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted-review", ["api"] = "openAi", ["url"] = reviewer.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        System.IO.File.WriteAllText(Path.Combine(home, "keys", "scripted-review"), "test-key");
+
+        var exit = await Vise(["review", "--zone", "pushed", "--provider", "scripted-review", "--work", "pushed", "--base", baseRevision, "--workspace", repo.Root]);
+
+        Assert.Equal(3, exit);
+        var round = Directory.GetFiles(Path.Combine(repo.Root, ".vise", "cache", "reviews", "pushed", ".vise", "sessions", "pushed", "review", "round-1"), "*.jsonl")
+            .Single(f => !f.EndsWith(".transcript.jsonl", StringComparison.Ordinal));
+        var end = JsonNode.Parse(System.IO.File.ReadLines(round).Last())!;
+        Assert.Equal("runner_end", end["type"]!.ToString());
+        Assert.Equal("unusable", end["status"]!.ToString());
+        Assert.Contains(System.IO.File.ReadLines(round), l => l.Contains("\"type\":\"gate\"", StringComparison.Ordinal) && l.Contains("\"passed\":false", StringComparison.Ordinal));
+    }
+
     // Eight lines, the rule on the last one.
     private static string Discount(string bound) =>
         $"# Bulk discount: more than ten items get 10% off.\n#\n#\n#\n#\n\ndef bulk_discount(quantity):\n    return 0.1 if quantity {bound} else 0.0\n";
