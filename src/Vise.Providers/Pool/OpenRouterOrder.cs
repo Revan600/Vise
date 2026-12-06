@@ -35,7 +35,10 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             ?? throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder needs a profile (cacheRead, input, output: millions of tokens of a typical run)");
         var refresh = TimeSpan.FromHours(Number(auto["refreshHours"]) ?? 24);
         var take = (int)(Number(auto["take"]) ?? 10);
-        var file = Path.Combine(cacheDir, $"openrouter-order-{FileGate.Safe(settings.Model)}.bin");
+        // One order per model and what ranks it: another profile, routing or take is another order.
+        var inputs = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            settings.Routing.ToJsonString())))[..12];
+        var file = Path.Combine(cacheDir, $"openrouter-order-{FileGate.Safe(settings.Model)}-{inputs}.bin");
 
         var cached = Read(file);
         var order = cached is { } c && time.GetUtcNow() - c.At < refresh ? c.Order : null;

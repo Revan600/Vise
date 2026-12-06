@@ -89,6 +89,16 @@ public sealed class OpenRouterOrderTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_profiles_of_one_model_keep_their_own_orders()
+    {
+        var cacheHeavy = await Order().ApplyAsync(Provider(Profile(10)), Token);
+        var noCache = await Order().ApplyAsync(Provider(Profile(0)), Token);
+
+        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(cacheHeavy));
+        Assert.Equal(["no-cache", "cheap-cache"], OrderOf(noCache));
+    }
+
+    [Fact]
     public async Task The_order_is_kept_until_it_is_stale()
     {
         await Order().ApplyAsync(Provider(Profile(10)), Token);
