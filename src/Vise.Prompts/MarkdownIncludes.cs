@@ -45,7 +45,8 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
         foreach (var line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
             var trimmed = line.Trim();
-            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            // A fence opens or closes on a line of its own; ```code``` within a line is inline code.
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed[3..].Contains("```", StringComparison.Ordinal))
             {
                 fenced = !fenced;
             }
@@ -54,7 +55,7 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
             {
                 output.Append(line.Remove(line.IndexOf('\\', StringComparison.Ordinal), 1)).Append('\n');
             }
-            else if (fenced || trimmed.Length < 2 || trimmed[0] != '@' || trimmed.Contains(' ', StringComparison.Ordinal))
+            else if (fenced || trimmed.Length < 2 || trimmed[0] != '@' || IncludedPath(trimmed).Contains(' ', StringComparison.Ordinal))
             {
                 output.Append(line).Append('\n');
             }
@@ -92,7 +93,7 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
             throw new MarkdownIncludeException($"@{reference}: includes nest deeper than {maxDepth} ({Chain(including)})");
         }
 
-        if (!fullRoots.Any(r => full.StartsWith(r, StringComparison.OrdinalIgnoreCase)))
+        if (!fullRoots.Any(r => full.StartsWith(r, PathComparison)))
         {
             throw new MarkdownIncludeException($"@{reference}: {full} is outside the folders includes may read: {string.Join(", ", fullRoots)}");
         }
@@ -120,8 +121,17 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
             files.Add(new IncludedFile(full, Convert.ToHexStringLower(SHA256.HashData(bytes))[..16], bytes.Length));
         }
 
-        return Encoding.UTF8.GetString(bytes);
+        // A byte order mark would stand before the first heading and hide it.
+        return new UTF8Encoding(false).GetString(bytes.AsSpan(bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0));
     }
+
+    // "@path#Heading With Spaces": the path before the heading is what may not hold a space (else it is prose: "@ home").
+    private static string IncludedPath(string line) => line.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? line[..hash] : line;
+
+    // Folders of the same name in another case are other folders where the file system tells case apart.
+    private static StringComparison PathComparison => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
 
     private static string Chain(IReadOnlyList<string> including) => including.Count == 0 ? "top level" : string.Join(" -> ", including);
 }

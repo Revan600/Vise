@@ -35,6 +35,17 @@ public sealed class MarkdownIncludesTests : IDisposable
         Assert.Equal("## Rules\none\n### Detail\ntwo", Expand("@rules.md#Rules"));
     }
 
+    [Fact]
+    public void A_heading_with_spaces_inline_code_and_a_byte_order_mark_do_not_stop_an_include()
+    {
+        folder.With("rules.md", "# Top\nx\n## Two Words\none\n## Other\nthree").With("b.md", "B");
+        File.WriteAllBytes(Path.Combine(folder.Root, "bom.md"), [0xEF, 0xBB, 0xBF, .. "# Start\nfirst"u8]);
+
+        Assert.Equal("## Two Words\none", Expand("@rules.md#Two Words"));
+        Assert.Equal("Use ```x``` here\nB", Expand("Use ```x``` here\n@b.md"));
+        Assert.Equal("# Start\nfirst", Expand("@bom.md#Start"));
+    }
+
     [Theory]
     [InlineData("mail me @ home")]
     [InlineData("```\n@missing.md\n```")]
