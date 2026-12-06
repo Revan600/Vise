@@ -196,7 +196,7 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
         {
             if (count >= MaxTwins)
             {
-                notes.Add("More calls were added than are listed here: refs shows each one's other call sites.");
+                notes.Add("More calls were added than are listed here: grep on each one's name shows its other call sites.");
                 yield break;
             }
 
@@ -247,13 +247,13 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
 
             if (uses.Count > MaxCallerUses)
             {
-                notes.Add($"`{definition.Qualified}` ({path}:{definition.Line}) changed and has {uses.Count} uses: too many to list, refs shows them.");
+                notes.Add($"`{definition.Qualified}` ({path}:{definition.Line}) changed and has {uses.Count} uses: too many to list, grep on its name shows them.");
                 continue;
             }
 
             if (count >= MaxCallers)
             {
-                notes.Add("More changed definitions have uses than are listed here: refs on each changed definition.");
+                notes.Add("More changed definitions have uses than are listed here: grep on each changed definition's name.");
                 yield break;
             }
 

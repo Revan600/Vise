@@ -46,7 +46,7 @@ public sealed record ReadOptions
     /// <summary>A file larger than this read without a range answers with its outline, at most this long; 0 always reads.</summary>
     public int OutlineOverChars { get; set; } = 12_000;
 
-    /// <summary>The longest line of an outline (read, symbols, md_outline): a long signature is cut, a summary left out; 0 for no limit.</summary>
+    /// <summary>The longest line of a read outline: a long signature is cut, a summary left out; 0 for no limit.</summary>
     public int OutlineLineChars { get; set; } = 180;
 }
 

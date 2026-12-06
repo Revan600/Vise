@@ -32,7 +32,7 @@ internal readonly record struct CardScope(string Under, string? Glob = null, int
 
 /// <summary>
 /// grep for a bare name answers with where it is defined and used, each use with the member it stands in: models
-/// search symbols with grep more than with find and refs, so grep gives what those would.
+/// search symbols with grep more than with any tool made for it, so grep gives the definitions and uses.
 /// </summary>
 internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code, SourceText text, GrepOptions options)
 {

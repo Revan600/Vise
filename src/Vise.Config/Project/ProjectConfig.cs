@@ -105,7 +105,7 @@ public sealed record PromptsConfig
     public bool BatchNudge { get; set; }
 }
 
-/// <summary>The code index behind the symbols, find and refs tools.</summary>
+/// <summary>The code index behind read's symbols and outlines and grep's symbol cards.</summary>
 public sealed record CodeConfig
 {
     /// <summary>Encodings tried, in order, for files that are not UTF-8, such as <c>gb18030</c>.</summary>

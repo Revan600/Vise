@@ -44,7 +44,8 @@ internal static partial class ReferenceTrees
         return roots.Count == 0
             ? ""
             : "# Reference trees\n\nRead-only codebases besides the workspace; read, search and find in them by these paths. "
-              + "grep and refs reach them only when you give such a path.\n"
+              + "grep reaches them only when you give such a path; read with a symbol and no path looks there when the work's code "
+              + "defines no such name.\n"
               + string.Concat(roots.Select(r => $"- {ExternalTrees.Prefix}{r.Name}/\n"));
     }
 
