@@ -9,6 +9,7 @@ public sealed class GitVcs(string repository) : IVcs
 {
     private const string DefaultMode = "100644";
     private const string NoRevision = "0000000000000000000000000000000000000000";
+    private const string SubmoduleMode = "160000";
 
     private readonly GitProcess git = new(repository);
 
@@ -19,17 +20,47 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<IReadOnlyList<string>> LocalChangesAsync(CancellationToken cancellationToken)
     {
-        var status = await git.RunAsync(["status", "--porcelain=v1", "--untracked-files=no"], cancellationToken);
-        return [.. status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line[3..].Trim())];
+        // With -z a path comes as it is (no quotes, no escapes) and a rename names both of its paths.
+        var status = await git.RunAsync(["status", "--porcelain=v1", "-z", "--untracked-files=no"], cancellationToken);
+        var entries = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var paths = new List<string>();
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            if (entry.Length < 4)
+            {
+                continue;
+            }
+
+            paths.Add(entry[3..]);
+            if ((entry[0] is 'R' or 'C' || entry[1] is 'R' or 'C') && i + 1 < entries.Length)
+            {
+                paths.Add(entries[++i]);
+            }
+        }
+
+        return paths;
     }
 
     public async Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(directory);
-        using var archive = new MemoryStream();
-        await git.RunAsync(["archive", "--format=tar", Revision(revision)], archive, cancellationToken);
-        archive.Position = 0;
-        await TarFile.ExtractToDirectoryAsync(archive, directory, overwriteFiles: false, cancellationToken);
+        // On disk, not in memory: a repository's archive can pass what one memory buffer holds.
+        var tar = Path.Combine(Path.GetTempPath(), $"vise-archive-{Guid.NewGuid():N}.tar");
+        try
+        {
+            await using (var archive = new FileStream(tar, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
+            {
+                await git.RunAsync(["archive", "--format=tar", Revision(revision)], archive, cancellationToken);
+            }
+
+            await using var read = new FileStream(tar, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await TarFile.ExtractToDirectoryAsync(read, directory, overwriteFiles: false, cancellationToken);
+        }
+        finally
+        {
+            File.Delete(tar);
+        }
     }
 
     // Objects are shared with the repository, not copied; the clone stays detached at the revision.
@@ -47,20 +78,52 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken)
     {
-        var listing = await git.RunAsync(["diff", "--name-status", "--no-renames", "-z", Revision(source), Revision(target)], cancellationToken);
+        // ":old-mode new-mode old-blob new-blob status\0path\0" for each file; the blobs come in one cat-file run.
+        var listing = await git.RunAsync(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", Revision(source), Revision(target)], cancellationToken);
         var parts = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
+        var wanted = new List<(string Path, string Blob)>();
         for (var i = 0; i + 1 < parts.Length; i += 2)
         {
-            if (parts[i] == "D")
+            var fields = parts[i].TrimStart(':').Split(' ');
+            var path = parts[i + 1];
+            if (fields.Length < 5)
             {
-                changes[parts[i + 1]] = null;
                 continue;
             }
 
-            using var content = new MemoryStream();
-            await git.RunAsync(["show", $"{target}:{parts[i + 1]}"], content, cancellationToken);
-            changes[parts[i + 1]] = content.ToArray();
+            if (fields[4] == "D")
+            {
+                changes[path] = null;
+            }
+            else if (fields[1] != SubmoduleMode)
+            {
+                // A submodule is a commit of another repository, not a file of this one.
+                wanted.Add((path, fields[3]));
+            }
+        }
+
+        if (wanted.Count == 0)
+        {
+            return changes;
+        }
+
+        using var output = new MemoryStream();
+        await git.RunAsync(["cat-file", "--batch"], output, cancellationToken, Encoding.UTF8.GetBytes(string.Join('\n', wanted.Select(w => w.Blob)) + "\n"));
+        var bytes = output.GetBuffer().AsMemory(0, (int)output.Length);
+        var at = 0;
+        foreach (var (path, _) in wanted)
+        {
+            // "<blob> blob <size>\n<content>\n"
+            var end = bytes.Span[at..].IndexOf((byte)'\n') + at;
+            var header = Encoding.ASCII.GetString(bytes.Span[at..end]).Split(' ');
+            if (header.Length < 3 || !int.TryParse(header[2], CultureInfo.InvariantCulture, out var size))
+            {
+                throw new VcsException($"git cat-file: unexpected '{string.Join(' ', header)}' for {path}");
+            }
+
+            changes[path] = bytes.Span.Slice(end + 1, size).ToArray();
+            at = end + 1 + size + 1;
         }
 
         return changes;
@@ -98,12 +161,15 @@ public sealed class GitVcs(string repository) : IVcs
     public async Task IgnoreAsync(string directory, IReadOnlyList<string> patterns, CancellationToken cancellationToken)
     {
         var file = Path.Combine(directory, ".gitignore");
-        var present = File.Exists(file) ? await File.ReadAllLinesAsync(file, cancellationToken) : [];
-        var missing = patterns.Where(p => !present.Contains(p, StringComparer.Ordinal)).ToList();
+        var text = File.Exists(file) ? await File.ReadAllTextAsync(file, cancellationToken) : "";
+        var present = text.Split('\n').Select(l => l.TrimEnd('\r')).ToHashSet(StringComparer.Ordinal);
+        var missing = patterns.Where(p => !present.Contains(p)).ToList();
         if (missing.Count > 0)
         {
             Directory.CreateDirectory(directory);
-            await File.AppendAllLinesAsync(file, missing, cancellationToken);
+            // A last line without its line end would run into the first new pattern.
+            var lead = text.Length > 0 && !text.EndsWith('\n') ? "\n" : "";
+            await File.AppendAllTextAsync(file, lead + string.Concat(missing.Select(m => m + "\n")), cancellationToken);
         }
     }
 
@@ -192,12 +258,11 @@ public sealed class GitVcs(string repository) : IVcs
             throw new VcsException($"no commit {revision}");
         }
 
-        var statuses = (await git.RunAsync(["show", "--format=", "-M", "--name-status", Revision(revision)], cancellationToken))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var counts = (await git.RunAsync(["show", "--format=", "-M", "--numstat", Revision(revision)], cancellationToken))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        // Both lists come from the same diff, file for file.
-        var files = statuses.Select((l, i) => l.Replace('\t', ' ').Trim() + (counts.Length == statuses.Length ? LineCounts(counts[i]) : ""));
+        // One diff for both lists, against the first parent: a merge then shows what it brought, like any commit.
+        string[] diff = ["show", "--format=", "-M", "-m", "--first-parent", "-z"];
+        var statuses = NameStatus(await git.RunAsync([.. diff, "--name-status", Revision(revision)], cancellationToken));
+        var counts = NumStat(await git.RunAsync([.. diff, "--numstat", Revision(revision)], cancellationToken));
+        var files = statuses.Select((l, i) => l + (counts.Count == statuses.Count ? counts[i] : ""));
         return new CommitInfo(fields[0], fields[1], fields[2], fields[3].Trim(), [.. files]);
     }
 
@@ -227,10 +292,41 @@ public sealed class GitVcs(string repository) : IVcs
             ? revision
             : throw new VcsException($"'{revision}' is not a revision");
 
-    // "3<tab>1<tab>path" is three lines added and one removed; a binary file has "-" for both.
-    private static string LineCounts(string numstat) => numstat.Split('\t') is [var added, var removed, ..] && added != "-"
-        ? $" +{added} -{removed}"
-        : "";
+    // "M\0path\0", "R100\0old\0new\0": "M path", "R100 old new".
+    private static List<string> NameStatus(string z)
+    {
+        var parts = z.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var lines = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var status = parts[i];
+            var paths = status.Length > 0 && status[0] is 'R' or 'C' ? 2 : 1;
+            lines.Add(string.Join(' ', parts.Skip(i).Take(paths + 1)));
+            i += paths;
+        }
+
+        return lines;
+    }
+
+    // "3\t1\tpath\0" is three lines added and one removed; a rename has an empty path and its two paths after it; a
+    // binary file has "-" for both counts.
+    private static List<string> NumStat(string z)
+    {
+        var parts = z.Split('\0');
+        var counts = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Split('\t') is not [var added, var removed, var path])
+            {
+                continue;
+            }
+
+            counts.Add(added != "-" ? $" +{added} -{removed}" : "");
+            i += path.Length == 0 ? 2 : 0;
+        }
+
+        return counts;
+    }
 
     private async Task StageAsync(string path, byte[]? content, Dictionary<string, string> environment, CancellationToken cancellationToken)
     {

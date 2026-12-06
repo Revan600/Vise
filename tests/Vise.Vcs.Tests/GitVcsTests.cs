@@ -124,6 +124,68 @@ public sealed class GitVcsTests : IDisposable
     }
 
     [Fact]
+    public async Task Local_changes_name_paths_with_spaces_and_letters_beyond_ascii_and_both_sides_of_a_rename()
+    {
+        repo.Write("цена с пробелом.txt", "x\n");
+        repo.Commit();
+        repo.Write("цена с пробелом.txt", "y\n");
+        repo.Git("mv", "keep.txt", "kept.txt");
+
+        var changes = await new GitVcs(repo.Root).LocalChangesAsync(Token);
+
+        Assert.Equal(["keep.txt", "kept.txt", "цена с пробелом.txt"], changes.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Changes_between_revisions_come_with_their_content_and_leave_a_submodule_out()
+    {
+        var vcs = new GitVcs(repo.Root);
+        var before = await vcs.ResolveAsync("HEAD", Token);
+        repo.Write("src/a.txt", "A\n");
+        repo.Write("new file.txt", "new\n");
+        File.Delete(Path.Combine(repo.Root, "old.txt"));
+        repo.Git("add", "-A");
+        // A submodule entry: a commit of another repository at sub/.
+        repo.Git("update-index", "--add", "--cacheinfo", $"160000,{before},sub");
+        repo.Git("commit", "-q", "-m", "change");
+
+        var changes = await vcs.ChangesAsync(before, "HEAD", Token);
+
+        Assert.Equal(["new file.txt", "old.txt", "src/a.txt"], changes.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("A\n", Encoding.UTF8.GetString(changes["src/a.txt"]!));
+        Assert.Equal("new\n", Encoding.UTF8.GetString(changes["new file.txt"]!));
+        Assert.Null(changes["old.txt"]);
+    }
+
+    [Fact]
+    public async Task A_merge_commit_lists_what_it_brought_against_its_first_parent()
+    {
+        repo.Git("checkout", "-q", "-b", "side");
+        repo.Write("side.txt", "s\n");
+        repo.Commit();
+        repo.Git("checkout", "-q", "-");
+        repo.Write("main.txt", "m\n");
+        repo.Commit();
+        repo.Git("merge", "-q", "--no-edit", "side");
+
+        var merge = await new GitVcs(repo.Root).CommitAsync("HEAD", Token);
+
+        Assert.Equal(["A side.txt +1 -0"], merge.Files);
+    }
+
+    [Fact]
+    public async Task Ignore_starts_a_new_line_after_a_last_line_without_one()
+    {
+        var folder = Path.Combine(repo.Root, ".vise");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, ".gitignore"), "cache/");
+
+        await new GitVcs(repo.Root).IgnoreAsync(folder, ["sessions/"], Token);
+
+        Assert.Equal(["cache/", "sessions/"], File.ReadAllLines(Path.Combine(folder, ".gitignore")));
+    }
+
+    [Fact]
     public async Task Ignore_adds_only_missing_patterns()
     {
         var vcs = new GitVcs(repo.Root);
