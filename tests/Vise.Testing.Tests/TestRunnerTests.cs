@@ -17,6 +17,9 @@ public sealed class TestRunnerTests : IDisposable
     {
         public List<string> Commands { get; } = [];
 
+        /// <summary>What the commands wrote, as the environment would report it.</summary>
+        public Dictionary<string, byte[]?> Wrote { get; } = [];
+
         public string Name => "fake";
 
         public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
@@ -36,7 +39,7 @@ public sealed class TestRunnerTests : IDisposable
                 }
             }
 
-            return Task.FromResult(EnvironmentRun.Of(results));
+            return Task.FromResult(new EnvironmentRun(results, Wrote));
         }
     }
 
@@ -63,6 +66,21 @@ public sealed class TestRunnerTests : IDisposable
         Assert.Equal(["build", "test --filter \"Name~A|Name~B\""], environment.Commands);
         Assert.Equal(TestRunState.Passed, run.State);
         Assert.Equal(2, run.Outcomes.Passed.Count);
+    }
+
+    [Theory]
+    [InlineData(0, 0, TestRunState.Passed, true)]
+    [InlineData(0, 1, TestRunState.Failed, true)]
+    [InlineData(1, 0, TestRunState.BuildFailed, false)]
+    public async Task Files_the_commands_wrote_are_taken_only_from_a_run_that_built(int buildExit, int testExit, TestRunState state, bool taken)
+    {
+        var environment = new FakeEnvironment(logs, (buildExit, CommandEnd.Exited, ""), (testExit, CommandEnd.Exited, testExit == 0 ? "PASS A\n" : "FAIL A\n"));
+        environment.Wrote["gen/made.cs"] = [1];
+
+        var run = await Runner(Config(), environment).RunAsync(new Dictionary<string, byte[]?>(), ["A"], build: true, Token);
+
+        Assert.Equal(state, run.State);
+        Assert.Equal(taken, run.Written.ContainsKey("gen/made.cs"));
     }
 
     [Fact]

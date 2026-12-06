@@ -59,7 +59,9 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
         commands.Add(Spec(testCommand, tests.TimeoutMinutes, tests.SilenceMinutes));
 
         var run = await environment.RunAsync(changes, commands, results, cancellationToken);
-        return await VerdictAsync(tests, build, run.Commands, results, cancellationToken) with { Written = run.Written };
+        // Files a broken or stopped run wrote are no work of a build: only a run that built and tested is taken from.
+        var verdict = await VerdictAsync(tests, build, run.Commands, results, cancellationToken);
+        return verdict.State is TestRunState.Passed or TestRunState.Failed ? verdict with { Written = run.Written } : verdict;
     }
 
     private async Task<TestRun> VerdictAsync(TestConfig tests, bool build, IReadOnlyList<CommandResult> ran, string results, CancellationToken cancellationToken)
