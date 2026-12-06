@@ -168,11 +168,47 @@ public sealed class GrepToolTests : IDisposable
         var raw = await Grep(new JsonObject { ["pattern"] = "Total", ["raw"] = true }, cards: true);
 
         Assert.StartsWith("Total: symbol card.", card.Content);
-        Assert.Contains("src/Prices.cs:3", card.Content);
+        Assert.Contains("Defined (1):\n  src/Prices.cs:3  method Prices.Total  int Total(int n)\n", card.Content);
         Assert.Contains("Used in 1 place:\n  src/Cart.cs:5  in Cart.Pay: var t = p.Total(3);\n", card.Content);
         Assert.Contains("Mentioned outside code: 1 line:\n  docs/prices.md:1: Total is twice the count.\n", card.Content);
         Assert.DoesNotContain("symbol card", raw.Content);
         Assert.Contains("src/Cart.cs:5:         var t = p.Total(3);\n", raw.Content);
+    }
+
+    [Fact]
+    public async Task A_qualified_name_s_card_shows_its_uses_and_not_those_on_another_type()
+    {
+        workspace.With("src/Shop.cs", """
+            class Cart
+            {
+                /// <summary>Sums the cart.</summary>
+                public int Total() => 1;
+            }
+
+            class Shelf
+            {
+                public int Total() => 2;
+            }
+
+            class Till
+            {
+                void Ring(Cart cart, Shelf shelf)
+                {
+                    var a = cart.Total();
+                    var b = shelf.Total();
+                }
+            }
+            """);
+
+        var qualified = await Grep(new JsonObject { ["pattern"] = "Cart.Total" }, cards: true);
+        var bare = await Grep(new JsonObject { ["pattern"] = "Total" }, cards: true);
+        var several = await Grep(new JsonObject { ["pattern"] = "Cart.Total|Shelf.Total" }, cards: true);
+
+        Assert.Contains("Defined (1):\n  src/Shop.cs:4  method Cart.Total  public int Total()  // Sums the cart.\n", qualified.Content);
+        Assert.Contains("Used in 1 place:\n  src/Shop.cs:16  in Till.Ring: var a = cart.Total();\n", qualified.Content);
+        Assert.Contains("Used in 2 places:", bare.Content);
+        Assert.Contains("Cart.Total: defined src/Shop.cs:4  method Cart.Total  public int Total()  // Sums the cart.\n  used in 1 place, most in src/Shop.cs (1)\n", several.Content);
+        Assert.Contains("Shelf.Total: defined src/Shop.cs:9  method Shelf.Total  public int Total()\n  used in 1 place, most in src/Shop.cs (1)\n", several.Content);
     }
 
     [Fact]

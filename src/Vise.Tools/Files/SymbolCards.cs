@@ -33,7 +33,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         }
 
         var name = LastSegment(pattern);
-        var uses = Uses(name, under, definitions);
+        var uses = Uses(pattern, under, definitions);
         var card = new StringBuilder($"{pattern}: symbol card. grep with raw true gives plain lines.\nDefined ({definitions.Count}):\n");
         foreach (var at in definitions.Take(MaxDefinitions))
         {
@@ -82,7 +82,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             }
 
             known++;
-            var uses = Uses(LastSegment(name), under, definitions);
+            var uses = Uses(name, under, definitions);
             card.Append($"{name}: defined {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}\n");
             var byFile = uses.GroupBy(u => u.Path).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ({g.Count()})");
             card.Append(uses.Count == 0 ? "  used nowhere in code\n" : $"  used in {Places(uses.Count)}, most in {string.Join(", ", byFile)}\n");
@@ -94,13 +94,15 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     private List<DefinitionAt> Definitions(string pattern, string under) =>
         [.. code.Find(pattern.Replace("::", ".", StringComparison.Ordinal)).Where(a => Under(a.File.Path, under))];
 
-    private List<(string Path, string Line)> Uses(string name, string under, List<DefinitionAt> definitions)
+    /// <param name="query">The name as asked: a qualified one puts the uses that are surely of it first and leaves out those on a receiver of another type.</param>
+    private List<(string Path, string Line)> Uses(string query, string under, List<DefinitionAt> definitions)
     {
-        var defined = definitions.Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
+        // A line that defines the name is no use of it, whichever definition of the name it holds.
+        var defined = definitions.Concat(code.Find(LastSegment(query))).Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
         var uses = new List<(string, string)>();
-        foreach (var r in code.References(name, under, MaxCounted))
+        foreach (var r in code.References(query, under, MaxCounted))
         {
-            if (defined.Contains((r.Path, r.Line)))
+            if (defined.Contains((r.Path, r.Line)) || r.Why == "other type")
             {
                 continue;
             }
@@ -156,15 +158,20 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         }
     }
 
-    private static string Describe(DefinitionAt at) =>
-        $"{at.File.Path}:{at.Definition.Line}{(at.Definition.EndLine > at.Definition.Line ? $"-{at.Definition.EndLine}" : "")}  {at.Definition.Kind} {at.Definition.Qualified}";
+    // Where, what, and as written: src/Cart.cs:9-13  method Shop.Cart.Total  public decimal Total()  // Sums the cart.
+    private static string Describe(DefinitionAt at)
+    {
+        var d = at.Definition;
+        var head = $"{at.File.Path}:{d.Line}{(d.EndLine > d.Line ? $"-{d.EndLine}" : "")}  {d.Kind} {d.Qualified}{(d.Signature.Length > 0 ? "  " + d.Signature : "")}";
+        return Outlines.Fit(head, d.Summary, MaxLineChars);
+    }
 
     // Reference trees take part only when the search is under them.
     private static bool Under(string path, string under) => under.Length == 0
         ? !path.StartsWith(External, StringComparison.Ordinal)
         : path == under || path.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal);
 
-    private static string LastSegment(string pattern) => pattern.Split('.', ':').Last(s => s.Length > 0).TrimStart('~');
+    private static string LastSegment(string pattern) => (pattern.Split('.', ':').LastOrDefault(s => s.Length > 0) ?? "").TrimStart('~');
 
     private static string Places(int n) => n == 1 ? "1 place" : $"{n} places";
 

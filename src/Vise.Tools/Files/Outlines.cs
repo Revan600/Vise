@@ -64,8 +64,9 @@ public static class Outlines
 
     private static string Kilobytes(int chars) => Math.Max(0.1, chars / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
 
-    // The head whole if it fits, else cut with a mark; the summary after it in whole words, or not at all.
-    private static string Fit(string head, string summary, int limit)
+    /// <summary>The head whole if it fits, else cut with a mark; the summary after it in whole words, or not at all.</summary>
+    /// <param name="limit">The longest line; 0 for no limit.</param>
+    internal static string Fit(string head, string summary, int limit)
     {
         if (limit <= 0)
         {
