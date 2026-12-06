@@ -10,8 +10,8 @@ namespace Vise.Testing.Gates;
 /// <summary>
 /// Existing test expectations encode the project's intent: an assertion the work removed or changed, or a test it turned
 /// off, must be justified in the report under <c>TESTS CHANGED:</c>, naming the file; otherwise the agent restores it or
-/// explains it. An assertion turned into its opposite is sent back once even when explained: it is the strongest form of
-/// fitting a test to the code.
+/// explains it. An assertion turned into its opposite is sent back once even when explained (again only when the work
+/// inverts one it had not): it is the strongest form of fitting a test to the code.
 /// </summary>
 public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests) : IDoneGate
 {
@@ -29,7 +29,7 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
             .Select(p => (new Regex(p[0], RegexOptions.CultureInvariant, RegexTimeout), new Regex(p[1], RegexOptions.CultureInvariant, RegexTimeout))),
     ];
 
-    private bool flipsSentBack;
+    private readonly HashSet<string> flipsSentBack = new(StringComparer.Ordinal);
 
     public string Name => "test-changes";
 
@@ -67,9 +67,9 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
             return Task.FromResult(GateVerdict.Refuse(text.ToString()));
         }
 
-        if (flips.Count > 0 && !flipsSentBack)
+        if (flips.Any(f => !flipsSentBack.Contains(f)))
         {
-            flipsSentBack = true;
+            flipsSentBack.UnionWith(flips);
             return Task.FromResult(GateVerdict.Refuse(
                 $"Your work inverts {flips.Count} existing assertion(s): they now expect the opposite of what they expected at the base:\n  "
                 + string.Join("\n  ", flips.Take(MaxLinesShown)) + "\n"
@@ -111,8 +111,9 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
     /// <summary>The opposite pair a changed assertion trades, or null; both lines must name mostly the same identifiers.</summary>
     private string? Flipped(string oldLine, string newLine)
     {
-        var a = Identifiers(oldLine);
-        var b = Identifiers(newLine);
+        // The pair's own words are what changed: Null(x) -> NotNull(x) names the same x.
+        var a = Identifiers(WithoutPairs(oldLine));
+        var b = Identifiers(WithoutPairs(newLine));
         if (a.Count == 0 || b.Count == 0 || a.Intersect(b).Count() * 5 < Math.Max(a.Count, b.Count) * 3)
         {
             return null;
@@ -132,7 +133,19 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
         return null;
     }
 
+    private string WithoutPairs(string line)
+    {
+        foreach (var (x, y) in opposites)
+        {
+            line = y.Replace(x.Replace(line, " "), " ");
+        }
+
+        return line;
+    }
+
     // A rewritten test can turn an expectation around under new names: a bound on a number lost one way and gained the other.
+    // Of the gained lines bounding the number the other way, the one about the same value: most names in common, then one
+    // not paired yet (`hungryShare > 0.5` and `arrowShare > 0.5` each belong to their own old `< 0.5`).
     private static List<string> BoundFlips(string path, string[] before, string[] after, List<string> lost, List<string> gained)
     {
         var baseBounds = before.SelectMany(Bounds).ToList();
@@ -148,7 +161,8 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
                     continue;
                 }
 
-                var turned = gained.FirstOrDefault(g => !used.Contains(g) && Bounds(g).Contains((!up, number)));
+                var turned = gained.Where(g => Bounds(g).Contains((!up, number)))
+                    .OrderByDescending(g => SharedNames(old, g)).ThenBy(used.Contains).FirstOrDefault();
                 if (turned is not null)
                 {
                     used.Add(turned);
@@ -158,6 +172,13 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
         }
 
         return flips;
+    }
+
+    // Names of one line found in the other, a renamed one starting alike (hungryPetShare -> hungryShare) included.
+    private static int SharedNames(string a, string b)
+    {
+        var names = Identifiers(a);
+        return Identifiers(b).Count(n => names.Any(o => o == n || (o.Length >= 5 && n.Length >= 5 && o[..5] == n[..5])));
     }
 
     // Each "x > 0.5" or "x <= 3": whether it bounds from above-or-equal (up) and the number.
@@ -207,8 +228,9 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
     private static bool Names(string section, string path) =>
         Regex.IsMatch(section, $@"(?<![\w./-]){Regex.Escape(path)}(?![\w/-]|\.\w)", RegexOptions.CultureInvariant, RegexTimeout);
 
+    // The pattern as the words it matches: no lookarounds, anchors or escapes.
     private static string Plain(Regex pattern) =>
-        pattern.ToString().Replace(@"\b", "", StringComparison.Ordinal).Replace(@"\(", "(", StringComparison.Ordinal)
+        Lookaround().Replace(pattern.ToString(), "").Replace(@"\b", "", StringComparison.Ordinal).Replace(@"\(", "(", StringComparison.Ordinal)
             .Replace(@"\.", ".", StringComparison.Ordinal).Replace(@"\s+", " ", StringComparison.Ordinal).Trim();
 
     private static string Cut(string line) => line.Length <= MaxLineChars ? line : line[..MaxLineChars] + "...";
@@ -221,6 +243,9 @@ public sealed partial class TestChangesGate(IWorkChanges work, TestConfig tests)
 
     [GeneratedRegex(@"\$?@?""(?:[^""\\]|\\.)*""")]
     private static partial Regex StringLiteral();
+
+    [GeneratedRegex(@"\(\?<?[=!][^)]*\)")]
+    private static partial Regex Lookaround();
 
     [GeneratedRegex(@"^[A-Z][A-Z ]{2,}:", RegexOptions.Multiline)]
     private static partial Regex NextField();

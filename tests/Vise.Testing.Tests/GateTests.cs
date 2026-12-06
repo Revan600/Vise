@@ -230,6 +230,8 @@ public sealed class GateTests : IDisposable
     [InlineData("Assert.True(cart.HasBulkRate);", "Assert.False(cart.HasBulkRate);", "True -> False")]
     [InlineData("Assert.True(hungryShare > 0.5);", "Assert.True(fedShare < 0.5);", "bound 0.5: above -> below")]
     [InlineData("assert total == 10", "assert total != 10", "== -> !=")]
+    [InlineData("Assert.Null(order);", "Assert.NotNull(order);", "Null -> NotNull")]
+    [InlineData("expect(total).toBe(10);", "expect(total).not.toBe(10);", ".toBe( -> .not.toBe(")]
     public async Task An_inverted_assertion_is_sent_back_once_even_when_explained(string before, string after, string how)
     {
         var work = new FakeWorkChanges().Change("tests/CalcTests.cs", before + "\n", after + "\n");
@@ -242,6 +244,36 @@ public sealed class GateTests : IDisposable
         Assert.False(first.Passed);
         Assert.Contains($"FLIPPED ({how})", first.Feedback);
         Assert.True(second.Passed);
+    }
+
+    [Fact]
+    public async Task An_inversion_the_work_adds_after_one_was_sent_back_is_sent_back_too()
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", "Assert.True(a);\nAssert.True(b);\n", "Assert.False(a);\nAssert.True(b);\n");
+        var gate = TestChanges(work);
+        const string Report = "STATUS: done\nTESTS CHANGED: tests/CalcTests.cs - the brief says so";
+
+        var first = await gate.CheckAsync(Report, Token);
+        work.Change("tests/CalcTests.cs", "Assert.True(a);\nAssert.True(b);\n", "Assert.False(a);\nAssert.False(b);\n");
+        var second = await gate.CheckAsync(Report, Token);
+        var third = await gate.CheckAsync(Report, Token);
+
+        Assert.False(first.Passed);
+        Assert.False(second.Passed);
+        Assert.Contains("Assert.False(b);", second.Feedback);
+        Assert.True(third.Passed);
+    }
+
+    [Fact]
+    public async Task A_bound_turned_around_is_paired_with_the_line_about_the_same_value()
+    {
+        var work = new FakeWorkChanges().Change("tests/ShareTests.cs",
+            "Assert.True(poorShare < 0.5);\nAssert.True(hungryPetShare < 0.5);\n",
+            "Assert.True(fullArrowShare > 0.5);\nAssert.True(hungryShare > 0.5);\n");
+
+        var verdict = await TestChanges(work).CheckAsync("STATUS: done\nTESTS CHANGED: tests/ShareTests.cs - the brief says so", Token);
+
+        Assert.Contains("`Assert.True(hungryPetShare < 0.5);` -> `Assert.True(hungryShare > 0.5);`", verdict.Feedback);
     }
 
     [Fact]

@@ -200,8 +200,8 @@ public sealed record TestConfig
         [@"\bTrue\b", @"\bFalse\b"], [@"\bEqual\b", @"\bNotEqual\b"], [@"\bEmpty\b", @"\bNotEmpty\b"], [@"\bNull\b", @"\bNotNull\b"],
         [@"\bContains\b", @"\bDoesNotContain\b"], [@"\bSame\b", @"\bNotSame\b"], [@"\bInRange\b", @"\bNotInRange\b"],
         [@"\bBe\(", @"\bNotBe\("], [@"\bBeGreaterThan\b", @"\bBeLessThan\b"], [@"\bassertTrue\b", @"\bassertFalse\b"],
-        [@"\bassertEqual\b", @"\bassertNotEqual\b"], [@"\bassertIn\b", @"\bassertNotIn\b"], [@"\.toBe\(", @"\.not\.toBe\("],
-        [@"\.toEqual\(", @"\.not\.toEqual\("], [@"\bassert_eq!", @"\bassert_ne!"], [@"\bassert\s+(?!not\b)", @"\bassert\s+not\b"],
+        [@"\bassertEqual\b", @"\bassertNotEqual\b"], [@"\bassertIn\b", @"\bassertNotIn\b"], [@"(?<!\.not)\.toBe\(", @"\.not\.toBe\("],
+        [@"(?<!\.not)\.toEqual\(", @"\.not\.toEqual\("], [@"\bassert_eq!", @"\bassert_ne!"], [@"\bassert\s+(?!not\b)", @"\bassert\s+not\b"],
     ];
 }
 
