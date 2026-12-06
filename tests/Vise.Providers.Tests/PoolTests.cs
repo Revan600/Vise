@@ -219,7 +219,7 @@ public sealed class PoolTests : IDisposable
             return Task.CompletedTask;
         }
 
-        using var client = await PooledModelClient.OpenAsync(new PoolPick(busy, "k"), null, (s, _) => new FakeModel(s.Name), Seats, "z",
+        using var client = await PooledModelClient.OpenAsync(new PoolPick(busy, "k"), null, (s, _, _) => Task.FromResult<IModelClient>(new FakeModel(s.Name)), Seats, "z",
             observer, clock, Delay, TestContext.Current.CancellationToken);
 
         Assert.Equal(["wait a", "wait a", "seat a 0"], observer.Lines);
@@ -257,6 +257,6 @@ public sealed class PoolTests : IDisposable
     private static Dictionary<string, FakeModel> Models(params string[] names) => names.ToDictionary(n => n, n => new FakeModel(n));
 
     private Task<PooledModelClient> Open(PoolPick first, ProviderPool? pool, Dictionary<string, FakeModel> models, Observer observer) =>
-        PooledModelClient.OpenAsync(first, pool, (s, _) => models[s.Name], Seats, "z", observer, clock, (_, _) => Task.CompletedTask,
+        PooledModelClient.OpenAsync(first, pool, (s, _, _) => Task.FromResult<IModelClient>(models[s.Name]), Seats, "z", observer, clock, (_, _) => Task.CompletedTask,
             TestContext.Current.CancellationToken);
 }

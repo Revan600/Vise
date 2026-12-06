@@ -1,0 +1,132 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Vise.Config;
+using Vise.Config.Providers;
+using Vise.Providers.Pool;
+
+namespace Vise.Providers.Tests;
+
+public sealed class OpenRouterOrderTests : IDisposable
+{
+    private readonly string dir = Directory.CreateTempSubdirectory("vise-order-").FullName;
+    private readonly Clock clock = new();
+    private readonly List<string> notes = [];
+    private readonly Handler handler = new();
+
+    public void Dispose() => Directory.Delete(dir, recursive: true);
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Handler : HttpMessageHandler
+    {
+        public List<string> Urls { get; } = [];
+
+        public bool Down { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Urls.Add(request.RequestUri!.ToString());
+            return Down
+                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("offline"))
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Endpoints) });
+        }
+    }
+
+    // Prices are USD a token. Per million: cheap-cache 1 in / 0.1 cache / 2 out; no-cache 0.5 / - / 2;
+    // fp4 is filtered by quantization, no-tools by parameters, pricey by max_price.
+    private const string Endpoints = """
+        {"data":{"endpoints":[
+          {"tag":"no-cache","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"}},
+          {"tag":"cheap-cache","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"}},
+          {"tag":"fp4","quantization":"fp4","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
+          {"tag":"no-tools","quantization":"fp8","supported_parameters":["reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
+          {"tag":"pricey","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000009","completion":"0.000002"}}
+        ]}}
+        """;
+
+    private OpenRouterOrder Order() => new(new HttpClient(handler), dir, clock, notes.Add);
+
+    private static ProviderSettings Provider(JsonObject? profile) => new()
+    {
+        Name = "or", Api = ProviderApi.OpenAi, Url = "https://openrouter.test/api/v1/chat/completions", Model = "vendor/model",
+        Thinking = ThinkingStyle.OpenRouter,
+        Routing = new JsonObject
+        {
+            ["order"] = new JsonArray("written"),
+            ["quantizations"] = new JsonArray("fp8"),
+            ["max_price"] = new JsonObject { ["prompt"] = 5.0, ["completion"] = 5.0 },
+            ["autoOrder"] = new JsonObject { ["refreshHours"] = 24, ["profile"] = profile },
+        },
+    };
+
+    private static JsonObject Profile(double cacheRead) => new() { ["cacheRead"] = cacheRead, ["input"] = 1.0, ["output"] = 0.1 };
+
+    private static string[] OrderOf(ProviderSettings settings) => [.. settings.Routing!["order"]!.AsArray().Select(t => t!.GetValue<string>())];
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Endpoints_are_ranked_by_the_profile_after_the_routing_filters()
+    {
+        // Mostly cache reads: 10 x 0.1 + 1 + 0.2 = 2.2 against 10 x 0.5 + 0.5 + 0.2 = 5.7.
+        var cacheHeavy = await Order().ApplyAsync(Provider(Profile(10)), Token);
+        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(cacheHeavy));
+        Assert.Null(cacheHeavy.Routing!["autoOrder"]);
+        Assert.Equal("https://openrouter.test/api/v1/models/vendor/model/endpoints", Assert.Single(handler.Urls));
+    }
+
+    [Fact]
+    public async Task Without_cache_reads_the_cheaper_input_wins()
+    {
+        var settings = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "other"), clock, notes.Add).ApplyAsync(Provider(Profile(0)), Token);
+
+        Assert.Equal(["no-cache", "cheap-cache"], OrderOf(settings));
+    }
+
+    [Fact]
+    public async Task The_order_is_kept_until_it_is_stale()
+    {
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+        clock.Now += TimeSpan.FromHours(23);
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+        Assert.Single(handler.Urls);
+
+        clock.Now += TimeSpan.FromHours(2);
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+        Assert.Equal(2, handler.Urls.Count);
+    }
+
+    [Fact]
+    public async Task Offline_a_stale_cached_order_stays_and_without_one_the_written_order()
+    {
+        handler.Down = true;
+        Assert.Equal(["written"], OrderOf(await Order().ApplyAsync(Provider(Profile(10)), Token)));
+
+        handler.Down = false;
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+        clock.Now += TimeSpan.FromDays(2);
+        handler.Down = true;
+        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(await Order().ApplyAsync(Provider(Profile(10)), Token)));
+        Assert.Contains(notes, n => n.Contains("cached order", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Auto_order_without_a_profile_is_a_config_error()
+    {
+        await Assert.ThrowsAsync<ConfigException>(() => Order().ApplyAsync(Provider(null), Token));
+    }
+
+    [Fact]
+    public async Task A_provider_without_auto_order_is_left_as_written()
+    {
+        var plain = new ProviderSettings { Name = "p", Api = ProviderApi.OpenAi, Url = "https://x.test/", Model = "m" };
+
+        Assert.Same(plain, await Order().ApplyAsync(plain, Token));
+        Assert.Empty(handler.Urls);
+    }
+}

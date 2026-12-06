@@ -1,0 +1,163 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Vise.Config.Providers;
+
+namespace Vise.Providers.Pool;
+
+/// <summary>
+/// OpenRouter's upstream order by what a run costs there. With <c>autoOrder</c> in a provider's <c>routing</c>, the live
+/// endpoint prices of the model are read at most once per <c>refreshHours</c>; endpoints that pass the routing's own
+/// filters (quantizations, max_price, tools, reasoning when the provider thinks) are sorted by
+/// <c>profile.cacheRead</c> x cache-read price + <c>profile.input</c> x input price + <c>profile.output</c> x output price
+/// (the millions of tokens of a typical run, which only the user knows), and the first <c>take</c> become
+/// <c>routing.order</c>. OpenRouter's own price sort weighs input and output only, while most of an agent's prompt is
+/// cache reads. Without the network the cached order, else the written one, stays.
+/// </summary>
+public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvider time, Action<string> note)
+{
+    private const uint Magic = 0x524F5256; // VROR
+    private const byte Version = 1;
+    private const double PerMillion = 1_000_000;
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+
+    public async Task<ProviderSettings> ApplyAsync(ProviderSettings settings, CancellationToken cancellationToken)
+    {
+        if (settings.Routing?["autoOrder"] is not JsonObject auto)
+        {
+            return settings;
+        }
+
+        var routing = settings.Routing.DeepClone().AsObject();
+        routing.Remove("autoOrder");
+        var profile = auto["profile"] as JsonObject
+            ?? throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder needs a profile (cacheRead, input, output: millions of tokens of a typical run)");
+        var refresh = TimeSpan.FromHours(Number(auto["refreshHours"]) ?? 24);
+        var take = (int)(Number(auto["take"]) ?? 10);
+        var file = Path.Combine(cacheDir, $"openrouter-order-{FileGate.Safe(settings.Model)}.bin");
+
+        var cached = Read(file);
+        var order = cached is { } c && time.GetUtcNow() - c.At < refresh ? c.Order : null;
+        if (order is null)
+        {
+            try
+            {
+                var ranked = await RankAsync(settings, routing, profile, cancellationToken);
+                if (ranked.Count > 0)
+                {
+                    order = [.. ranked.Take(take).Select(r => r.Tag)];
+                    Write(file, order);
+                    note($"openrouter order for {settings.Model}: {string.Join(" > ", ranked.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Tag} ${r.Run:0.####}")))}");
+                }
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException
+                                          && !cancellationToken.IsCancellationRequested)
+            {
+                order = cached?.Order;
+                note($"openrouter order for {settings.Model} not refreshed ({e.Message}); using {(order is null ? "the written order" : "the cached order")}");
+            }
+        }
+
+        if (order is not null)
+        {
+            routing["order"] = new JsonArray([.. order.Select(t => (JsonNode)t)]);
+        }
+
+        return settings with { Routing = routing };
+    }
+
+    private async Task<List<(double Run, string Tag)>> RankAsync(ProviderSettings settings, JsonObject routing, JsonObject profile, CancellationToken cancellationToken)
+    {
+        var origin = new Uri(settings.Url).GetLeftPart(UriPartial.Authority);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(Patience);
+        var json = await http.GetStringAsync(new Uri($"{origin}/api/v1/models/{settings.Model}/endpoints"), limit.Token);
+        var endpoints = JsonNode.Parse(json)?["data"]?["endpoints"] as JsonArray ?? throw new InvalidOperationException("no endpoints in the answer");
+        double Weight(string key) => Number(profile[key]) ?? throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder.profile.{key} is missing");
+        var (cacheWeight, inputWeight, outputWeight) = (Weight("cacheRead"), Weight("input"), Weight("output"));
+        var quantizations = (routing["quantizations"] as JsonArray)?.Select(q => q!.GetValue<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var maxInput = Number(routing["max_price"]?["prompt"]) ?? double.MaxValue;
+        var maxOutput = Number(routing["max_price"]?["completion"]) ?? double.MaxValue;
+
+        var ranked = new List<(double, string)>();
+        foreach (var endpoint in endpoints.OfType<JsonObject>())
+        {
+            var tag = endpoint["tag"]?.ToString();
+            var supported = (endpoint["supported_parameters"] as JsonArray)?.Select(p => p?.ToString()).ToHashSet() ?? [];
+            if (string.IsNullOrEmpty(tag) || (quantizations is not null && !quantizations.Contains(endpoint["quantization"]?.ToString() ?? "unknown"))
+                || !supported.Contains("tools") || (settings.Thinking != ThinkingStyle.None && !supported.Contains("reasoning")))
+            {
+                continue;
+            }
+
+            var pricing = endpoint["pricing"];
+            var (input, output, cacheRead) = (Price(pricing, "prompt"), Price(pricing, "completion"), Price(pricing, "input_cache_read"));
+            if (input <= 0 || input > maxInput || output > maxOutput)
+            {
+                continue;
+            }
+
+            // Without a cache price every read costs the full input price.
+            ranked.Add((cacheWeight * (cacheRead > 0 ? cacheRead : input) + inputWeight * input + outputWeight * output, tag));
+        }
+
+        return [.. ranked.OrderBy(r => r.Item1)];
+    }
+
+    // A number written either way (10 or 10.0), as JSON from a file or built in code.
+    private static double? Number(JsonNode? node) =>
+        node is JsonValue value && double.TryParse(value.ToJsonString().Trim('"'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
+
+    private static double Price(JsonNode? pricing, string key) =>
+        double.TryParse(pricing?[key]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var perToken) ? perToken * PerMillion : 0;
+
+    private static (DateTimeOffset At, List<string> Order)? Read(string file)
+    {
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var reader = new BinaryReader(File.OpenRead(file), Encoding.UTF8);
+            if (reader.ReadUInt32() != Magic || reader.ReadByte() != Version)
+            {
+                return null;
+            }
+
+            var at = DateTimeOffset.FromUnixTimeSeconds(reader.ReadInt64());
+            var order = new List<string>();
+            for (var count = reader.ReadInt32(); count > 0; count--)
+            {
+                order.Add(reader.ReadString());
+            }
+
+            return (at, order);
+        }
+        catch (Exception e) when (e is EndOfStreamException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private void Write(string file, List<string> order)
+    {
+        Directory.CreateDirectory(cacheDir);
+        var temp = $"{file}.{Environment.ProcessId}.tmp";
+        using (var writer = new BinaryWriter(File.Create(temp), Encoding.UTF8))
+        {
+            writer.Write(Magic);
+            writer.Write(Version);
+            writer.Write(time.GetUtcNow().ToUnixTimeSeconds());
+            writer.Write(order.Count);
+            foreach (var tag in order)
+            {
+                writer.Write(tag);
+            }
+        }
+
+        File.Move(temp, file, overwrite: true);
+    }
+}

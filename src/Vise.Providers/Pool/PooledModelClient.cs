@@ -25,7 +25,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     private static readonly TimeSpan SeatNotice = TimeSpan.FromMinutes(1);
 
     private readonly ProviderPool? pool;
-    private readonly Func<ProviderSettings, string, IModelClient> create;
+    private readonly Func<ProviderSettings, string, CancellationToken, Task<IModelClient>> create;
     private readonly string seatsDir;
     private readonly string run;
     private readonly IPoolObserver observer;
@@ -39,7 +39,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     private int foreignBefore;
 
     private PooledModelClient(
-        ProviderPool? pool, Func<ProviderSettings, string, IModelClient> create, string seatsDir, string run, IPoolObserver observer,
+        ProviderPool? pool, Func<ProviderSettings, string, CancellationToken, Task<IModelClient>> create, string seatsDir, string run, IPoolObserver observer,
         TimeProvider time, Func<TimeSpan, CancellationToken, Task> delay)
     {
         this.pool = pool;
@@ -58,7 +58,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     /// <summary>Takes a seat at <paramref name="first"/>; when all are taken, moves to a pool provider with a free one, else waits.</summary>
     /// <param name="pool">Null for a run that stays on its provider (a reviewer).</param>
     public static async Task<PooledModelClient> OpenAsync(
-        PoolPick first, ProviderPool? pool, Func<ProviderSettings, string, IModelClient> create, string seatsDir, string run,
+        PoolPick first, ProviderPool? pool, Func<ProviderSettings, string, CancellationToken, Task<IModelClient>> create, string seatsDir, string run,
         IPoolObserver observer, TimeProvider time, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken cancellationToken)
     {
         var client = new PooledModelClient(pool, create, seatsDir, run, observer, time, delay);
@@ -96,7 +96,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         }
 
         client.seat = taken;
-        client.current = create(pick.Settings, pick.Key);
+        client.current = await create(pick.Settings, pick.Key, cancellationToken);
         observer.SeatTaken(pick.Settings.Name, taken.Index, time.GetElapsedTime(started));
         return client;
     }
@@ -115,7 +115,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
                 observer.Switched(steps, current.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
                 seat.Dispose();
                 seat = next.Seat;
-                current = create(next.Pick.Settings, next.Pick.Key);
+                current = await create(next.Pick.Settings, next.Pick.Key, cancellationToken);
                 foreignBefore = request.Messages.Count;
             }
         }

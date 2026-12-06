@@ -9,6 +9,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(ToolCalled), "tool_call")]
 [JsonDerivedType(typeof(ToolReturned), "tool_result")]
 [JsonDerivedType(typeof(RunWarning), "warning")]
+[JsonDerivedType(typeof(RunNote), "note")]
 [JsonDerivedType(typeof(FinalAnswer), "final")]
 [JsonDerivedType(typeof(GateChecked), "gate")]
 [JsonDerivedType(typeof(RunnerEnd), "runner_end")]
@@ -43,6 +44,9 @@ public sealed record ToolCalled(DateTimeOffset Ts, int Step, string Tool, string
 public sealed record ToolReturned(DateTimeOffset Ts, int Step, string Tool, bool IsError, int Chars) : RunEvent(Ts);
 
 public sealed record RunWarning(DateTimeOffset Ts, string Text) : RunEvent(Ts);
+
+/// <summary>Something the run did that is worth knowing and is not a problem (a refreshed routing order).</summary>
+public sealed record RunNote(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 
 /// <summary>What a part of the prompt (<c>system</c>, <c>brief</c>) was built from; a bench compares variants by these hashes.</summary>
 public sealed record PromptFiles(DateTimeOffset Ts, string Part, IReadOnlyList<PromptFile> Files) : RunEvent(Ts);

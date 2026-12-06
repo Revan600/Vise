@@ -81,14 +81,19 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     {
         var first = named ?? pool.Pick() ?? throw new ConfigException("no usable provider in the pool: every one is disabled, review-only, without a key or cooling down");
         events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, first.Settings.Name, first.Settings.Model));
-        return await PooledModelClient.OpenAsync(first, pooled ? pool : null, Create, Path.Combine(userPaths.Home, "seats"),
+        return await PooledModelClient.OpenAsync(first, pooled ? pool : null, CreateAsync, Path.Combine(userPaths.Home, "seats"),
             $"{zone} {sessionDir}", this, time, Task.Delay, cancellationToken);
     }
 
     // With somewhere to move, a failing provider is given up after switchAfter failures in a row instead of waited out.
-    private IModelClient Create(ProviderSettings settings, string key) =>
-        new ModelClientFactory(http, new RetryPolicy { GiveUpAfter = pooled && pool.CanSwitch(settings.Name) ? pool.Settings.SwitchAfter : 0 }, Warn,
-            Path.Combine(userPaths.Home, "rate"), time).Create(settings, key);
+    private async Task<IModelClient> CreateAsync(ProviderSettings settings, string key, CancellationToken cancellationToken)
+    {
+        var ordered = await new OpenRouterOrder(http, Path.Combine(userPaths.Home, "cache"), time, Note).ApplyAsync(settings, cancellationToken);
+        return new ModelClientFactory(http, new RetryPolicy { GiveUpAfter = pooled && pool.CanSwitch(settings.Name) ? pool.Settings.SwitchAfter : 0 }, Warn,
+            Path.Combine(userPaths.Home, "rate"), time).Create(ordered, key);
+    }
+
+    private void Note(string text) => events.Write(new RunNote(time.GetUtcNow(), text));
 
     private static string? TryKey(ApiKeyResolver keys, ProviderSettings provider)
     {
