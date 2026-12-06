@@ -30,9 +30,31 @@ internal static class Reviews
         var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(seen, work), control);
         var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
-        var pack = config.Review.Pack ? new FactPack(tools.Code, testFiles, assertion) : null;
+        var pack = config.Review.Pack ? new FactPack(tools.Code, testFiles, assertion, (path, line, ct) => OriginAsync(tools, work, path, line, ct)) : null;
         // Lines are counted where the reviewer reads: a hidden brief has none.
         return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(seen.Files, path), rounds ?? config.Review.Rounds);
+    }
+
+    // The commit that brought a base line, as "abc1234567 2026-11-30 subject"; null when the history cannot say.
+    private static async Task<string?> OriginAsync(ToolContext tools, IWorkChanges work, string path, int line, CancellationToken cancellationToken)
+    {
+        if (work.BaseContent(path) is not { } content)
+        {
+            return null;
+        }
+
+        try
+        {
+            var blame = await tools.Vcs.BlameAsync(tools.Revision, path, content, line, line, cancellationToken);
+            return blame is [{ Revision: { } revision } first, ..]
+                ? $"{revision[..Math.Min(10, revision.Length)]} {first.Date} {first.Summary}"
+                : null;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException)
+        {
+            // A pack item without its origin is still an item.
+            return null;
+        }
     }
 
     private static int? LineCount(IWorkspaceFiles files, string path)

@@ -12,11 +12,12 @@ public sealed record Pack(IReadOnlyList<string> Items, IReadOnlyList<string> Not
 
 /// <summary>
 /// Places a review must look at, found mechanically from the diff and the code index: what weaker reviewers miss is what
-/// they never open - the condition the work dropped, the twin call site, the caller it did not touch, the test
+/// they never open - the condition the work dropped or turned, the twin call site, the caller it did not touch, the test
 /// expectation it rewrote. Each item is a place to look, never a finding by itself; each kind has a quota, and what does
 /// not fit is said in a note.
 /// </summary>
-public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFiles, Regex assertion)
+/// <param name="origin">Where a line of the base came from (a commit's id, date and subject), or null when unknown.</param>
+public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFiles, Regex assertion, Func<string, int, CancellationToken, Task<string?>>? origin = null)
 {
     public const int MaxConditions = 12;
     public const int MaxTwins = 5;
@@ -29,6 +30,9 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     private const int MaxDeclarations = 2;
     private const int Found = 50;
     private const int MaxQuote = 170;
+
+    // How far from a removed line an added line may be and still be its rewrite: about one hunk.
+    private const int Nearby = 12;
 
     // Names every type has or every action implements: their uses say nothing about this change.
     private static readonly HashSet<string> CommonMembers = new(StringComparer.Ordinal)
@@ -45,7 +49,7 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
         "True", "False", "var", "let", "const", "return", "new", "out", "ref", "in", "this", "self", "await", "case", "switch", "default",
     };
 
-    public Pack Build(IReadOnlyList<FileDiff> diff)
+    public async Task<Pack> BuildAsync(IReadOnlyList<FileDiff> diff, CancellationToken cancellationToken = default)
     {
         var added = diff.SelectMany(f => f.Lines.Where(l => l.Kind == '+').Select(l => (f.Path, l.NewLine))).ToHashSet();
         string Mark(string path, int line) => added.Contains((path, line)) ? "[changed by the work]" : "[not touched]";
@@ -56,14 +60,29 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
         items.AddRange(conditions.Take(MaxConditions));
         if (conditions.Count > MaxConditions)
         {
-            notes.Add($"{conditions.Count - MaxConditions} more removed or thinned conditions are in the diff: read every removed condition.");
+            notes.Add($"{conditions.Count - MaxConditions} more removed or changed conditions are in the diff: read every removed condition.");
         }
 
         var listed = new HashSet<string>(StringComparer.Ordinal);
         items.AddRange(Twins(diff, Mark, listed, notes));
         items.AddRange(Callers(diff, Mark, listed, notes));
 
-        var expectations = diff.Where(f => IsTest(f.Path)).SelectMany(ChangedExpectations).ToList();
+        var expectations = new List<string>();
+        foreach (var file in diff.Where(f => IsTest(f.Path)))
+        {
+            foreach (var (line, text) in ChangedExpectations(file))
+            {
+                if (expectations.Count >= MaxExpectations)
+                {
+                    expectations.Add(text);
+                    continue;
+                }
+
+                var came = origin is null ? null : await origin(file.Path, line, cancellationToken);
+                expectations.Add(text + (came is null ? "" : $" The old line came with: {came}."));
+            }
+        }
+
         items.AddRange(expectations.Take(MaxExpectations));
         if (expectations.Count > MaxExpectations)
         {
@@ -90,38 +109,65 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
 
     private bool IsTest(string path) => testFiles.Any(g => g.IsMatch(path));
 
-    // A removed condition whose terms the work no longer tests: a renamed or reworded one that keeps its terms and its
-    // operators is no item.
+    // A removed condition the work no longer tests the same way: terms gone, a comparison moved (> for >=), a negation
+    // dropped or added, && turned into || - against the added lines around it. A rewording that keeps all of those is no item.
     private static IEnumerable<string> DroppedConditions(FileDiff file)
     {
-        var addedLines = file.Lines.Where(l => l.Kind == '+').ToList();
-        var addedText = addedLines.Select(l => Squeeze(l.Text)).ToHashSet(StringComparer.Ordinal);
-        var addedTerms = Identifiers(string.Join('\n', addedLines.Select(l => l.Text)));
-        foreach (var line in file.Lines.Where(l => l.Kind == '-' && IsCondition(l.Text) && !addedText.Contains(Squeeze(l.Text))))
+        var addedText = file.Lines.Where(l => l.Kind == '+').Select(l => Squeeze(l.Text)).ToHashSet(StringComparer.Ordinal);
+        foreach (var (line, at) in RemovedWithPlace(file))
         {
+            if (!IsCondition(line.Text) || addedText.Contains(Squeeze(line.Text)))
+            {
+                continue;
+            }
+
             var terms = Identifiers(line.Text);
             if (terms.Count == 0)
             {
                 continue;
             }
 
-            var lost = terms.Where(t => !addedTerms.Contains(t)).ToList();
-            var best = addedLines.Select(a => (Line: a, Shared: Identifiers(a.Text).Count(terms.Contains))).OrderByDescending(x => x.Shared).FirstOrDefault();
+            var around = file.Lines.Where(l => l.Kind == '+' && Math.Abs(l.NewLine - at) <= Nearby).ToList();
+            var aroundTerms = Identifiers(string.Join('\n', around.Select(l => l.Text)));
+            var lost = terms.Where(t => !aroundTerms.Contains(t)).ToList();
+            var best = around.Select(a => (Line: a, Shared: Identifiers(a.Text).Count(terms.Contains))).OrderByDescending(x => x.Shared).FirstOrDefault();
             var similar = best.Line.Text is not null && best.Shared * 2 >= terms.Count;
-            var negationGone = Negated().Matches(line.Text).Any(m => lost.Contains(m.Groups[1].Value) || lost.Contains(m.Groups[2].Value));
-            // The same terms compared another way (> for >=) is the edge case moved: that is an item too.
-            var before = Comparisons(line.Text);
-            var after = similar ? Comparisons(best.Line.Text!) : "";
-            var comparisonChanged = similar && before != after;
-            if ((lost.Count == 0 && !comparisonChanged) || (similar && !comparisonChanged && Operators(best.Line.Text!) >= Operators(line.Text) && !negationGone))
+            var changes = new List<string>();
+            if (lost.Count > 0)
+            {
+                changes.Add($"Gone from the condition: {string.Join(", ", lost.Take(6))}.");
+            }
+
+            if (similar)
+            {
+                var now = best.Line.Text!;
+                if (Comparisons(line.Text) is var before && Comparisons(now) is var after && before != after)
+                {
+                    changes.Add($"The comparison changed: {Shown(before)} -> {Shown(after)}.");
+                }
+
+                if (Logic(line.Text) is var was && Logic(now) is var becomes && was != becomes)
+                {
+                    changes.Add($"The logic changed: {Shown(was)} -> {Shown(becomes)}.");
+                }
+
+                var negatedBefore = Negations(line.Text);
+                var negatedAfter = Negations(now);
+                if (!negatedBefore.SetEquals(negatedAfter) && negatedBefore.Union(negatedAfter).Any(terms.Contains))
+                {
+                    changes.Add($"The negation changed: not {Shown(string.Join(", ", negatedBefore.Order(StringComparer.Ordinal)))} -> "
+                        + $"not {Shown(string.Join(", ", negatedAfter.Order(StringComparer.Ordinal)))}.");
+                }
+            }
+
+            if (changes.Count == 0)
             {
                 continue;
             }
 
-            var now = similar ? $"now {file.Path}:{best.Line.NewLine}: `{Squeeze(best.Line.Text!)}`" : "nothing like it is left in this hunk";
-            var what = comparisonChanged ? $"The comparison changed: {before} -> {after}." : $"Gone from the condition: {string.Join(", ", lost.Take(6))}.";
-            yield return $"A condition the work removed or changed. {file.Path}:{line.OldLine} on the base: `{Squeeze(line.Text)}` - {now}. "
-                + $"{what} Which case did it serve (why), and what happens to that case now?";
+            var where = similar ? $"now {file.Path}:{best.Line.NewLine}: `{Squeeze(best.Line.Text!)}`" : "nothing like it is left around it";
+            yield return $"A condition the work removed or changed. {file.Path}:{line.OldLine} on the base: `{Squeeze(line.Text)}` - {where}. "
+                + $"{string.Join(' ', changes)} Which case did it serve (why), and what happens to that case now?";
         }
     }
 
@@ -129,7 +175,7 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     private IEnumerable<string> Twins(IReadOnlyList<FileDiff> diff, Func<string, int, string> mark, HashSet<string> listed, List<string> notes)
     {
         var names = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var file in diff)
+        foreach (var file in diff.Where(f => !IsTest(f.Path)))
         {
             var removed = string.Join('\n', file.Lines.Where(l => l.Kind == '-').Select(l => l.Text));
             foreach (var line in file.Lines.Where(l => l.Kind == '+'))
@@ -154,13 +200,13 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
                 yield break;
             }
 
-            // A name defined once or twice, called at a handful of places: there a twin means something.
+            // A name defined once or twice, called at a handful of places outside the tests: there a twin means something.
             if (code.Find(name).Count is 0 or > MaxDeclarations)
             {
                 continue;
             }
 
-            var calls = code.References(name, "", Found).Where(r => r.Arguments is not null).ToList();
+            var calls = code.References(name, "", Found).Where(r => r.Arguments is not null && !IsTest(r.Path)).ToList();
             var changedHere = calls.Count(c => mark(c.Path, c.Line).StartsWith("[changed", StringComparison.Ordinal));
             if (calls.Count is < MinTwinUses or > MaxTwinUses || changedHere == 0)
             {
@@ -230,7 +276,8 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
                 continue;
             }
 
-            foreach (var line in ChangedLines(file).Distinct())
+            var lines = file.Lines.Where(l => l.Kind == '+').Select(l => l.NewLine).Concat(RemovedWithPlace(file).Select(r => r.At));
+            foreach (var line in lines.Distinct())
             {
                 if (indexed.Definitions.Where(d => d.Line <= line && line <= d.EndLine).MaxBy(d => d.Line) is { } definition
                     && seen.Add((file.Path, definition.Line)))
@@ -241,47 +288,34 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
         }
     }
 
-    // An existing test expectation the work changed, with the test it sits in.
-    private IEnumerable<string> ChangedExpectations(FileDiff file)
+    // Each existing test expectation the work changed, with its line on the base and the test it sits in.
+    private IEnumerable<(int Line, string Text)> ChangedExpectations(FileDiff file)
     {
         var addedText = file.Lines.Where(l => l.Kind == '+').Select(l => Squeeze(l.Text)).ToHashSet(StringComparer.Ordinal);
-        var next = 1;
-        foreach (var line in file.Lines)
+        foreach (var (line, at) in RemovedWithPlace(file))
         {
-            if (line.Kind != '-')
-            {
-                next = line.NewLine + 1;
-                continue;
-            }
-
             if (!assertion.IsMatch(line.Text) || addedText.Contains(Squeeze(line.Text)))
             {
                 continue;
             }
 
-            var at = Math.Max(1, next - 1);
             var test = code.File(file.Path)?.Definitions.Where(d => d.Line <= at && at <= d.EndLine).MaxBy(d => d.Line)?.Qualified;
-            yield return $"An existing test expectation the work changed. {file.Path}:{line.OldLine} on the base: `{Squeeze(line.Text)}`"
-                + (test is null ? "" : $" in {test}") + ". What did the old value say the system does in that test's scenario (why on its line "
-                + "says which case it holds), what does it do now, and does the task decide the new behaviour?";
+            yield return (line.OldLine, $"An existing test expectation the work changed. {file.Path}:{line.OldLine} on the base: `{Squeeze(line.Text)}`"
+                + (test is null ? "" : $" in {test}") + ". What did the old value say the system does in that test's scenario, what does it do now, "
+                + "and does the task decide the new behaviour?");
         }
     }
 
-    // Lines of the work a hunk changes: an added line where it is, a removed one where the line before it is.
-    private static IEnumerable<int> ChangedLines(FileDiff file)
+    // Each removed line with where it sits in the work: the line before it there (the first line when none).
+    private static IEnumerable<(DiffLine Line, int At)> RemovedWithPlace(FileDiff file)
     {
         var next = 1;
         foreach (var line in file.Lines)
         {
             if (line.Kind == '-')
             {
-                yield return Math.Max(1, next - 1);
+                yield return (line, Math.Max(1, next - 1));
                 continue;
-            }
-
-            if (line.Kind == '+')
-            {
-                yield return line.NewLine;
             }
 
             next = line.NewLine + 1;
@@ -291,9 +325,14 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     // A line that tests something: a condition keyword, && or ||, and/or, not a comment; a nullable type (string?) is no condition.
     private static bool IsCondition(string line) => !Comment().IsMatch(line) && ConditionShape().IsMatch(line);
 
-    private static int Operators(string line) => LogicalOperator().Count(line);
-
     private static string Comparisons(string line) => string.Join(' ', Comparison().Matches(line).Select(m => m.Value));
+
+    private static string Logic(string line) => string.Join(' ', LogicalOperator().Matches(line).Select(m => m.Value.Trim()));
+
+    private static HashSet<string> Negations(string line) =>
+        [.. Negated().Matches(line).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)];
+
+    private static string Shown(string operators) => operators.Length == 0 ? "(none)" : operators;
 
     private static HashSet<string> Identifiers(string text) =>
         [.. Identifier().Matches(text).Select(m => m.Value).Where(w => !Keywords.Contains(w))];
@@ -313,8 +352,8 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     [GeneratedRegex(@"&&|\|\||\s(and|or)\s")]
     private static partial Regex LogicalOperator();
 
-    // Comparison operators with something on both sides, not arrows (=>, ->) or generics.
-    [GeneratedRegex(@"(?<=\s)(<=|>=|==|!=|<|>)(?=\s)")]
+    // Comparison operators, spaced or not, but not arrows (=>, ->), shifts (<<, >>) or compound assignments.
+    [GeneratedRegex(@"(?<![<>=!\-+*/&|^%])(===|!==|<=|>=|==|!=|<|>)(?![<>=])")]
     private static partial Regex Comparison();
 
     [GeneratedRegex(@"!\s*([A-Za-z_]\w*)|\bnot\s+([A-Za-z_]\w*)")]

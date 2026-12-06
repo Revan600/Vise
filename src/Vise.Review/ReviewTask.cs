@@ -29,8 +29,12 @@ public static class ReviewTask
             {
                 text.Append('P').Append(i + 1).Append(": ").Append(pack[i]).Append('\n');
             }
+        }
 
-            foreach (var note in notes ?? [])
+        if (notes is { Count: > 0 })
+        {
+            text.Append(pack.Count > 0 ? "" : "\n# Facts the harness collected\n\nNone it could show.\n");
+            foreach (var note in notes)
             {
                 text.Append("Note: ").Append(note).Append('\n');
             }

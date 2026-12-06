@@ -56,7 +56,7 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
         round++;
         var diff = work.Diff();
         var files = UnifiedDiffReader.Read(diff);
-        var built = pack?.Build(files) ?? Pack.Empty;
+        var built = pack is null ? Pack.Empty : await pack.BuildAsync(files, cancellationToken);
         var facts = built.Items;
         Facts = facts.Count;
         var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();

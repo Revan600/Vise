@@ -164,6 +164,14 @@ public sealed class ReviewGateTests
         Assert.Contains("````diff\n" + diff.TrimEnd() + "\n````\n", task);
     }
 
+    [Fact]
+    public void What_the_pack_left_out_is_said_even_when_it_shows_nothing()
+    {
+        var task = ReviewTask.Build("diff", [], [], [], ["12 more removed or changed conditions were left out"]);
+
+        Assert.Contains("Note: 12 more removed or changed conditions were left out\n", task);
+    }
+
     private sealed class Echo(string name) : Vise.Abstractions.Tools.ITool
     {
         public Vise.Abstractions.Tools.ToolSchema Schema { get; } = new(name, name, []);
