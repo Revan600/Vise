@@ -92,13 +92,18 @@ public sealed class GitVcs(string repository) : IVcs
                 continue;
             }
 
+            // A submodule, added, changed or removed, is a commit of another repository, not a file of this one.
+            if (fields[0] == SubmoduleMode || fields[1] == SubmoduleMode)
+            {
+                continue;
+            }
+
             if (fields[4] == "D")
             {
                 changes[path] = null;
             }
-            else if (fields[1] != SubmoduleMode)
+            else
             {
-                // A submodule is a commit of another repository, not a file of this one.
                 wanted.Add((path, fields[3]));
             }
         }
@@ -114,10 +119,16 @@ public sealed class GitVcs(string repository) : IVcs
         var at = 0;
         foreach (var (path, _) in wanted)
         {
-            // "<blob> blob <size>\n<content>\n"
-            var end = bytes.Span[at..].IndexOf((byte)'\n') + at;
+            // "<blob> blob <size>\n<content>\n"; an answer cut short is git's failure, not a crash here.
+            var newline = at < bytes.Length ? bytes.Span[at..].IndexOf((byte)'\n') : -1;
+            if (newline < 0)
+            {
+                throw new VcsException($"git cat-file: no answer for {path}");
+            }
+
+            var end = at + newline;
             var header = Encoding.ASCII.GetString(bytes.Span[at..end]).Split(' ');
-            if (header.Length < 3 || !int.TryParse(header[2], CultureInfo.InvariantCulture, out var size))
+            if (header.Length < 3 || !int.TryParse(header[2], CultureInfo.InvariantCulture, out var size) || size < 0 || end + 1 + size > bytes.Length)
             {
                 throw new VcsException($"git cat-file: unexpected '{string.Join(' ', header)}' for {path}");
             }

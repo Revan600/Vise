@@ -158,6 +158,22 @@ public sealed class GitVcsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_removed_submodule_is_no_deleted_file()
+    {
+        var vcs = new GitVcs(repo.Root);
+        var head = await vcs.ResolveAsync("HEAD", Token);
+        repo.Git("update-index", "--add", "--cacheinfo", $"160000,{head},sub");
+        repo.Git("commit", "-q", "-m", "add sub");
+        var with = await vcs.ResolveAsync("HEAD", Token);
+        repo.Git("rm", "-q", "--cached", "sub");
+        repo.Git("commit", "-q", "-m", "drop sub");
+
+        var changes = await vcs.ChangesAsync(with, "HEAD", Token);
+
+        Assert.Empty(changes);
+    }
+
+    [Fact]
     public async Task A_merge_commit_lists_what_it_brought_against_its_first_parent()
     {
         repo.Git("checkout", "-q", "-b", "side");
