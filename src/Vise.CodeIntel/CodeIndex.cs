@@ -45,6 +45,21 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
     internal Languages.LanguageDefinition? Language(string path) => builder.Catalog.ForFile(path);
 
+    /// <summary>Every name the work's tree defines something with: the base's, and those of the files the work changed.</summary>
+    public IReadOnlySet<string> Names()
+    {
+        var names = new HashSet<string>(baseTree.Value.Names, StringComparer.Ordinal);
+        foreach (var (path, content) in changes())
+        {
+            if (content is not null && File(path) is { } file)
+            {
+                names.UnionWith(file.Definitions.Select(d => d.Name));
+            }
+        }
+
+        return names;
+    }
+
     /// <summary>A keyword of some language the index reads: never a name a definition can have.</summary>
     public bool IsKeyword(string word)
     {

@@ -26,6 +26,9 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     private const int SampleEvery = 40;
     private const int SampleChars = 140;
     private const int MaxClosestNames = 10;
+    // Names this many characters longer or shorter than the one asked are no slip of it.
+    private const int MaxNameDistance = 3;
+    private const string ReferenceTrees = "ext/";
     private const int MaxHeadingsNamed = 40;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
     private readonly int outlineOver = (options ?? new ReadOptions()).OutlineOverChars;
@@ -40,7 +43,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             ? $" A file over {over / 1000} KB read without a range returns its outline (definitions, YAML keys, Markdown headings) with line numbers instead of its text."
             : "")
         + " Instead of a range, symbol reads one definition whole with its doc comment (its name, or Type.Member when several share "
-        + "the name), section the part of a Markdown file under one heading, and outline true what a file holds: definitions with "
+        + "the name; without a path, wherever the code defines it), section the part of a Markdown file under one heading, and outline true what a file holds: definitions with "
         + "signatures (a line range keeps those that reach into it), Markdown headings with section sizes, YAML keys with short values "
         + $"down to depth (default {YamlOutlineDepth})."
         + $" Several independent reads go in ONE call: list the further files and ranges in more (up to {MaxTargets} in all).",
@@ -49,12 +52,12 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
               "path":{"type":"string","description":"Path relative to the workspace root."},
               "start_line":{"type":"integer"},
               "end_line":{"type":"integer"},
-              "symbol":{"type":"string","description":"A definition of the file to read whole: its name, or a qualified name such as Cart.Total."},
+              "symbol":{"type":"string","description":"A definition to read whole: its name, or a qualified name such as Cart.Total; without a path, searched in all the code."},
               "section":{"type":"string","description":"A Markdown heading of the file, without the # marks: the text under it."},
               "outline":{"type":"boolean","description":"The file's outline instead of its text, whatever its size."},
               "depth":{"type":"integer","description":"For a YAML outline: how deep its keys go."},
               "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line} or {path, symbol} or {path, section} or {path, outline}.","items":{"type":"object","properties":{
-                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"},"outline":{"type":"boolean"},"depth":{"type":"integer"}},"required":["path"]}}}}
+                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"},"outline":{"type":"boolean"},"depth":{"type":"integer"}}}}}}
             """)!);
 
     public ToolAccess Access => ToolAccess.Read;
@@ -62,7 +65,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
         var targets = new List<JsonObject>();
-        if (ToolInput.String(input, "path") is { Length: > 0 })
+        if (ToolInput.String(input, "path") is { Length: > 0 } || ToolInput.String(input, "symbol") is { Length: > 0 })
         {
             targets.Add(input);
         }
@@ -77,7 +80,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
         if (targets.Count == 0)
         {
-            throw new ToolInputException("path is required");
+            throw new ToolInputException("path is required (or a symbol, to find a definition anywhere)");
         }
 
         var output = new StringBuilder();
@@ -136,8 +139,21 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     {
         onlyLines = false;
         said = null;
-        var asked = files.Normalize(ToolInput.RequiredString(target, "path"));
         var symbol = ToolInput.String(target, "symbol") is { Length: > 0 } s ? s.Trim() : null;
+        if (ToolInput.String(target, "path") is not { Length: > 0 } given)
+        {
+            if (symbol is null)
+            {
+                output.Append("a read needs a path, or a symbol to find anywhere in the code\n");
+                return false;
+            }
+
+            var found = TreeSymbol(symbol, output, shown, out var single);
+            onlyLines = found && single;
+            return found;
+        }
+
+        var asked = files.Normalize(given);
         var section = ToolInput.String(target, "section") is { Length: > 0 } h ? h.TrimStart('#', ' ').Trim() : null;
         var outlined = ToolInput.Bool(target, "outline");
         var ranged = target["start_line"] is not null || target["end_line"] is not null;
@@ -304,6 +320,71 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         return true;
     }
 
+    /// <summary>A symbol without a path: its definitions wherever the code has them, outside reference trees.</summary>
+    /// <param name="whole">The answer is one definition's lines and its file's header, nothing else.</param>
+    private bool TreeSymbol(string symbol, StringBuilder output, List<ShownLines> shown, out bool whole)
+    {
+        whole = false;
+        if (code is null)
+        {
+            output.Append($"symbol {symbol}: no definitions are known without a code index; give a path and read a range\n");
+            return false;
+        }
+
+        var found = code.Find(symbol).Where(at => !at.File.Path.StartsWith(ReferenceTrees, StringComparison.Ordinal)).ToList();
+        // A qualified name written out whole wins over the names it ends with.
+        if (found.Where(at => at.Definition.Qualified == symbol).ToList() is { Count: > 0 } exact)
+        {
+            found = exact;
+        }
+
+        if (found.Count == 0)
+        {
+            var name = symbol[(symbol.LastIndexOfAny(['.', ':']) + 1)..];
+            var closest = code.Names()
+                .Where(n => Math.Abs(n.Length - name.Length) <= MaxNameDistance || n.Contains(name, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(n => n.Contains(name, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(n => Distance(n, name)).ThenBy(n => n, StringComparer.Ordinal)
+                .Take(MaxClosestNames).ToList();
+            output.Append($"no definition {symbol} in the code{(closest.Count == 0 ? "" : $"; the closest names: {string.Join(", ", closest)}")}; grep finds text "
+                + "the definitions miss\n");
+            return false;
+        }
+
+        var texts = found.Select(at => at.File.Path).Distinct(StringComparer.Ordinal)
+            .ToDictionary(path => path, path => TextFiles.Lines(text.DecodeText(files.Read(path)).Text), StringComparer.Ordinal);
+        var total = found.Sum(at => Math.Min(at.Definition.EndLine, texts[at.File.Path].Length) - Math.Min(at.Definition.FirstLine, texts[at.File.Path].Length) + 1);
+        if (found.Count > 1 && total > MaxLines)
+        {
+            output.Append($"[{found.Count} definitions match {symbol}, {total} lines in all: read one with its path, or by a qualified name]\n");
+            foreach (var file in found.GroupBy(at => at.File.Path, StringComparer.Ordinal))
+            {
+                output.Append(file.Key).Append('\n');
+                foreach (var line in Outlines.Code([.. file.Select(at => at.Definition)], outlineLine))
+                {
+                    output.Append(line).Append('\n');
+                }
+            }
+
+            return true;
+        }
+
+        whole = found.Count == 1;
+        foreach (var at in found)
+        {
+            var lines = texts[at.File.Path];
+            output.Append($"{at.File.Path} ({lines.Length} lines)  {at.Definition.Kind} {at.Definition.Qualified}\n");
+            var last = Math.Min(at.Definition.EndLine, lines.Length);
+            var end = Write(at.File.Path, lines, Math.Min(at.Definition.FirstLine, lines.Length), last, output, shown);
+            if (end < last)
+            {
+                output.Append($"[stopped at line {end}; read on with path {at.File.Path}, start_line {end + 1}, end_line {last}]\n");
+                whole = false;
+            }
+        }
+
+        return true;
+    }
+
     /// <param name="whole">The answer is the section's lines and nothing else.</param>
     private static bool Section(string path, string title, string content, string[] lines, StringBuilder output, List<ShownLines> shown, out bool whole)
     {
@@ -455,7 +536,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
     // What a target left for another call asked for: a.cs:10-20, a.cs symbol Cart.Total, guide.md section Prices.
     private static string Label(JsonObject target) =>
-        ToolInput.String(target, "path")
+        (ToolInput.String(target, "path") is { Length: > 0 } path ? path : "anywhere")
         + (ToolInput.Int(target, "start_line") is { } s ? $":{s}-{ToolInput.Int(target, "end_line")}" : "")
         + (ToolInput.String(target, "symbol") is { Length: > 0 } symbol ? $" symbol {symbol}" : "")
         + (ToolInput.String(target, "section") is { Length: > 0 } section ? $" section {section}" : "");

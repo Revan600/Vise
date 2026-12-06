@@ -45,4 +45,7 @@ public sealed class TreeIndex
     public IndexedFile? File(string path) => byPath.GetValueOrDefault(path);
 
     public IReadOnlyList<DefinitionAt> Named(string name) => byName.TryGetValue(name, out var list) ? list : [];
+
+    /// <summary>Every name something is defined with.</summary>
+    public IEnumerable<string> Names => byName.Keys;
 }
