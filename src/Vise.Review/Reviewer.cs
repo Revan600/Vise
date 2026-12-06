@@ -19,6 +19,7 @@ public interface IReviewer
 public sealed class ReadTracker(IToolSet inner) : IToolSet
 {
     private static readonly HashSet<string> Opening = ["read", "symbols", "why", "md_outline", "md_section", "yaml_outline", "changes"];
+    private static readonly string[] Further = ["more", "targets"];
     private readonly HashSet<string> opened = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
@@ -41,20 +42,19 @@ public sealed class ReadTracker(IToolSet inner) : IToolSet
     {
         lock (gate)
         {
-            if (input["path"]?.ToString() is { Length: > 0 } path)
+            foreach (var target in Further.SelectMany(k => (input[k] as JsonArray)?.OfType<JsonObject>() ?? []).Prepend(input))
             {
-                opened.Add(path.Replace('\\', '/').TrimStart('/'));
-            }
-
-            foreach (var target in (input["targets"] as JsonArray)?.OfType<JsonObject>() ?? [])
-            {
-                if (target["path"]?.ToString() is { Length: > 0 } targetPath)
+                if (target["path"]?.ToString() is { Length: > 0 } path)
                 {
-                    opened.Add(targetPath.Replace('\\', '/').TrimStart('/'));
+                    opened.Add(Plain(path));
                 }
             }
         }
     }
+
+    // A path as the work names it: forward slashes, from the root, without "./".
+    private static string Plain(string path) =>
+        string.Join('/', path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "."));
 
     private sealed class Noting(ITool tool, ReadTracker tracker) : ITool
     {
@@ -62,10 +62,16 @@ public sealed class ReadTracker(IToolSet inner) : IToolSet
 
         public ToolAccess Access => tool.Access;
 
-        public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+        public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
         {
-            tracker.Note(input);
-            return tool.InvokeAsync(input, cancellationToken);
+            // Only a call that worked opened anything: a read of a missing file proves no reading.
+            var outcome = await tool.InvokeAsync(input, cancellationToken);
+            if (!outcome.IsError)
+            {
+                tracker.Note(input);
+            }
+
+            return outcome;
         }
     }
 }

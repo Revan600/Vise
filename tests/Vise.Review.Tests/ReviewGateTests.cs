@@ -155,6 +155,51 @@ public sealed class ReviewGateTests
     }
 
     [Fact]
+    public void A_diff_with_its_own_fences_stays_inside_the_task_fence()
+    {
+        const string diff = "diff --git a/README.md b/README.md\n+```bash\n+make\n+```\n";
+
+        var task = ReviewTask.Build(diff, [], [], []);
+
+        Assert.Contains("````diff\n" + diff.TrimEnd() + "\n````\n", task);
+    }
+
+    private sealed class Echo(string name) : Vise.Abstractions.Tools.ITool
+    {
+        public Vise.Abstractions.Tools.ToolSchema Schema { get; } = new(name, name, []);
+
+        public Vise.Abstractions.Tools.ToolAccess Access => Vise.Abstractions.Tools.ToolAccess.Read;
+
+        public Task<Vise.Abstractions.Tools.ToolOutcome> InvokeAsync(System.Text.Json.Nodes.JsonObject input, CancellationToken cancellationToken) =>
+            Task.FromResult(input["path"]?.ToString() == "missing.py"
+                ? Vise.Abstractions.Tools.ToolOutcome.Error("no file missing.py")
+                : Vise.Abstractions.Tools.ToolOutcome.Ok("text"));
+    }
+
+    private sealed class OneTool(Vise.Abstractions.Tools.ITool tool) : Vise.Abstractions.Tools.IToolSet
+    {
+        public IReadOnlyList<Vise.Abstractions.Tools.ToolSchema> Schemas => [tool.Schema];
+
+        public Vise.Abstractions.Tools.ITool? Find(string name) => name == tool.Schema.Name ? tool : null;
+    }
+
+    [Fact]
+    public async Task Only_a_read_that_worked_counts_as_opened_in_any_path_form()
+    {
+        var tracker = new ReadTracker(new OneTool(new Echo("read")));
+        var read = tracker.Find("read")!;
+
+        await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["path"] = "missing.py" }, Token);
+        await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["path"] = @".\shop\discount.py",
+            ["more"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["path"] = "./shop/cart.py" }),
+        }, Token);
+
+        Assert.Equal(["shop/cart.py", "shop/discount.py"], tracker.Opened.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void The_diff_reader_numbers_base_and_work_lines()
     {
         var file = Assert.Single(UnifiedDiffReader.Read(Diff));

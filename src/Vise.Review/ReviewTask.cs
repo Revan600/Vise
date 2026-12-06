@@ -11,8 +11,10 @@ public static class ReviewTask
     public static string Build(string diff, IReadOnlyList<string> changedTests, IReadOnlyList<string> pack, IReadOnlyList<ReviewFinding> open)
     {
         var text = new StringBuilder("# The work\n\n");
+        // A fence longer than any run of backticks in the diff: a changed Markdown file cannot close it early.
+        var fence = new string('`', Math.Max(3, LongestRun(diff, '`') + 1));
         text.Append(diff.Length <= MaxDiffChars
-            ? $"Its diff against the base:\n\n```diff\n{diff.TrimEnd()}\n```\n"
+            ? $"Its diff against the base:\n\n{fence}diff\n{diff.TrimEnd()}\n{fence}\n"
             : $"Its diff against the base has {diff.Length} characters; read it with changes, file by file.\n");
 
         text.Append("\n# Existing tests the work changed\n\n");
@@ -37,6 +39,18 @@ public static class ReviewTask
         }
 
         return text.ToString();
+    }
+
+    private static int LongestRun(string text, char c)
+    {
+        int longest = 0, run = 0;
+        foreach (var ch in text)
+        {
+            run = ch == c ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+
+        return longest;
     }
 
     public static string Describe(ReviewFinding f) =>
