@@ -22,7 +22,7 @@ public class ProjectConfigTests
 
     [Fact]
     public void A_plain_zone_names_a_folder_under_the_sessions() =>
-        Assert.EndsWith(Path.Combine(".vise", "sessions", "pws-8.r1_x"), new Vise.Config.Paths.ProjectPaths("/work").SessionDir("pws-8.r1_x"));
+        Assert.EndsWith(Path.Combine(".vise", "sessions", "zone-8.r1_x"), new Vise.Config.Paths.ProjectPaths("/work").SessionDir("zone-8.r1_x"));
 
     [Fact]
     public void A_config_without_environments_keeps_the_local_default()
