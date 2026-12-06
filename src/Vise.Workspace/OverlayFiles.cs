@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text.Json;
 using Vise.Abstractions.Work;
 
@@ -69,10 +70,13 @@ public sealed class OverlayFiles : IWorkspaceFiles
     public void Write(string path, byte[] content)
     {
         var p = paths.Normalize(path);
-        KeepBase(p);
-        var layer = Layer(p);
-        Directory.CreateDirectory(Path.GetDirectoryName(layer)!);
-        File.WriteAllBytes(layer, content);
+        // The base is on record before the layer holds the file: a crash between them leaves no change unlisted.
+        if (KeepBase(p))
+        {
+            Save();
+        }
+
+        AtomicFile.Write(Layer(p), content);
         state.Deleted.Remove(p);
         Save();
     }
@@ -80,7 +84,11 @@ public sealed class OverlayFiles : IWorkspaceFiles
     public void Delete(string path)
     {
         var p = paths.Normalize(path);
-        KeepBase(p);
+        if (KeepBase(p))
+        {
+            Save();
+        }
+
         if (File.Exists(Layer(p)))
         {
             File.Delete(Layer(p));
@@ -144,20 +152,23 @@ public sealed class OverlayFiles : IWorkspaceFiles
     /// <summary>What the live folder holds for a path now, past the layer; null when it has no such file.</summary>
     public byte[]? LiveContent(string path) => baseFiles.FileExists(path) ? baseFiles.Read(path) : null;
 
-    private void KeepBase(string path)
+    // True when the path's base was not kept before.
+    private bool KeepBase(string path)
     {
-        if (!state.Base.ContainsKey(path))
+        if (state.Base.ContainsKey(path))
         {
-            state.Base[path] = baseFiles.FileExists(path) ? objects.Put(baseFiles.Read(path)) : null;
+            return false;
         }
+
+        state.Base[path] = baseFiles.FileExists(path) ? objects.Put(baseFiles.Read(path)) : null;
+        return true;
     }
 
     private string Layer(string path) => Path.Combine(layerRoot, path);
 
     private void Save()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-        File.WriteAllText(statePath, JsonSerializer.Serialize(state, OverlayJsonContext.Default.OverlayState));
+        AtomicFile.WriteText(statePath, JsonSerializer.Serialize(state, OverlayJsonContext.Default.OverlayState));
     }
 }
 

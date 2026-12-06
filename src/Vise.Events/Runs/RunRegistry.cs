@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Globalization;
 using Vise.Contracts.Host;
 
@@ -151,9 +152,7 @@ public sealed class RunEntry : IDisposable
 
     internal void Save()
     {
-        var temp = registry.InfoFile(Id) + ".tmp";
-        File.WriteAllText(temp, RunRegistry.Format(Record));
-        File.Move(temp, registry.InfoFile(Id), overwrite: true);
+        AtomicFile.WriteText(registry.InfoFile(Id), RunRegistry.Format(Record));
     }
 
     public void Dispose()

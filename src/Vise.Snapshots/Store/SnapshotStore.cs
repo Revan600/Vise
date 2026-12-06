@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text.Json;
 
 namespace Vise.Snapshots.Store;
@@ -17,8 +18,7 @@ public sealed class SnapshotStore(string directory, TimeProvider time)
     {
         var parent = Latest;
         var snapshot = new Snapshot(parent is null ? 0 : parent.Id + 1, parent?.Id, message, time.GetUtcNow(), changes);
-        Directory.CreateDirectory(directory);
-        File.WriteAllText(PathOf(snapshot.Id), JsonSerializer.Serialize(snapshot, SnapshotJsonContext.Default.Snapshot));
+        AtomicFile.WriteText(PathOf(snapshot.Id), JsonSerializer.Serialize(snapshot, SnapshotJsonContext.Default.Snapshot));
         return snapshot;
     }
 

@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text.Json;
 
 namespace Vise.Config.Sessions;
@@ -8,8 +9,7 @@ public static class SessionFile
 
     public static void Save(string sessionDirectory, SessionInfo info)
     {
-        Directory.CreateDirectory(sessionDirectory);
-        File.WriteAllText(Path.Combine(sessionDirectory, Name), JsonSerializer.Serialize(info, SessionJsonContext.Default.SessionInfo));
+        AtomicFile.WriteText(Path.Combine(sessionDirectory, Name), JsonSerializer.Serialize(info, SessionJsonContext.Default.SessionInfo));
     }
 
     public static SessionInfo Load(string sessionDirectory)

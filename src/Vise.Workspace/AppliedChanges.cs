@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -32,8 +33,7 @@ public sealed class AppliedChanges(string journalPath, ObjectStore objects)
 
     public void Write(IReadOnlyList<AppliedChange> changes)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(JournalPath)!);
-        File.WriteAllText(JournalPath, JsonSerializer.Serialize(changes.ToList(), AppliedChangesJsonContext.Default.ListAppliedChange));
+        AtomicFile.WriteText(JournalPath, JsonSerializer.Serialize(changes.ToList(), AppliedChangesJsonContext.Default.ListAppliedChange));
     }
 
     public void Clear() => File.Delete(JournalPath);

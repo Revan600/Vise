@@ -106,4 +106,17 @@ public sealed class OverlayFilesTests : IDisposable
 
         Assert.Equal(["a.txt"], overlay.BaseDrift());
     }
+
+    [Fact]
+    public void A_write_that_fails_leaves_its_base_on_record()
+    {
+        Live("a.txt", "v1");
+        var overlay = Overlay();
+        // A folder where the layer's file would go makes the write fail after the base is kept.
+        Directory.CreateDirectory(Path.Combine(root, "overlay", "files", "a.txt"));
+
+        Assert.ThrowsAny<Exception>(() => overlay.Write("a.txt", Bytes("v2")));
+
+        Assert.Contains("a.txt", Overlay().BaseHashes.Keys);
+    }
 }

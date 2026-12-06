@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -26,7 +27,8 @@ public sealed class BaseFailures(string cacheDirectory, string baseKey, Func<Can
 
         var failing = run.Outcomes.Failed.Select(f => f.Name).Distinct().Order(StringComparer.Ordinal).ToList();
         Directory.CreateDirectory(cacheDirectory);
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(failing, BaseFailuresJsonContext.Default.ListString), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        AtomicFile.WriteText(path, JsonSerializer.Serialize(failing, BaseFailuresJsonContext.Default.ListString));
         return failing.ToHashSet(StringComparer.Ordinal);
     }
 }

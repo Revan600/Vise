@@ -1,3 +1,4 @@
+using Vise.Abstractions.IO;
 using System.Text;
 using Vise.Abstractions.Work;
 using Vise.Snapshots.Merge;
@@ -135,9 +136,7 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
         var summary = new SnapshotSummary(snapshots.Add(message, current).Id, message, changed);
         if (DiffFile is { } file)
         {
-            var temp = $"{file}.{Environment.ProcessId}.tmp";
-            File.WriteAllText(temp, Diff());
-            File.Move(temp, file, overwrite: true);
+            AtomicFile.WriteText(file, Diff());
         }
 
         return summary;
