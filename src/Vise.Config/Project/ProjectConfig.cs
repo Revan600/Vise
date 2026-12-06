@@ -49,6 +49,9 @@ public sealed record ReviewConfig
 
     /// <summary>Review rounds before findings still open end the run blocked.</summary>
     public int Rounds { get; set; } = 3;
+
+    /// <summary>Give the reviewer the pack of facts (removed conditions, twins, untouched users, changed expectations) to answer item by item.</summary>
+    public bool Pack { get; set; } = true;
 }
 
 /// <summary>How prompt Markdown is assembled (<c>@path</c> includes).</summary>

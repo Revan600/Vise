@@ -20,7 +20,8 @@ public enum ReviewState
 /// pack of facts, never the task or the author's report. Confirmed findings go back to the author; the next round rules on
 /// each from the code alone. Findings still open after the last round end the run blocked.
 /// </summary>
-public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds)
+/// <param name="pack">The pack of facts the reviewer must answer item by item; null gives none.</param>
+public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds)
     : IDoneGate
 {
     private readonly List<ReviewFinding> open = [];
@@ -53,7 +54,7 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack p
         round++;
         var diff = work.Diff();
         var files = UnifiedDiffReader.Read(diff);
-        var facts = pack.Build(files);
+        var facts = pack is null ? [] : pack.Build(files);
         Facts = facts.Count;
         var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
         var mustRule = open.Select(f => f.Id).ToList();

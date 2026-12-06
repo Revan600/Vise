@@ -67,15 +67,32 @@ public sealed class ReviewGateTests
 
     private static readonly IReadOnlySet<string> OpenedAll = new HashSet<string> { "shop/discount.py" };
 
-    private static ReviewGate Gate(IReviewer reviewer, int rounds = 3)
+    private static ReviewGate Gate(IReviewer reviewer, int rounds = 3, bool pack = true)
     {
         var builder = new IndexBuilder(LanguageCatalog.BuiltIn(), SourceText.Utf8Only);
         var code = new CodeIndex(() => TreeIndex.Empty, () => new Dictionary<string, byte[]?>(), _ => null, builder);
-        var pack = new FactPack(code, [new Regex("^tests/")], new Regex("assert"));
-        return new ReviewGate(reviewer, new FakeWorkChanges { DiffText = Diff }, pack, [new Regex("^tests/")], p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null, rounds);
+        var facts = pack ? new FactPack(code, [new Regex("^tests/")], new Regex("assert")) : null;
+        return new ReviewGate(reviewer, new FakeWorkChanges { DiffText = Diff }, facts, [new Regex("^tests/")], p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null, rounds);
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Without_the_pack_the_task_carries_no_facts_and_the_reply_needs_no_pack_answers()
+    {
+        var reviewer = new ScriptedReviewer(OpenedAll, """
+            REVIEW: green
+            SCENARIOS:
+            S1: an order of 10 | base: full | work: discount | right (shop/discount.py:1)
+            """);
+        var gate = Gate(reviewer, pack: false);
+
+        await gate.CheckAsync("", Token);
+
+        Assert.Equal(ReviewState.Green, gate.State);
+        Assert.Equal(0, gate.Facts);
+        Assert.DoesNotContain("PACK", reviewer.Tasks[0], StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Findings_go_back_to_the_author_and_the_next_round_rules_on_them()

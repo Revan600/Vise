@@ -29,7 +29,7 @@ internal static class Reviews
         var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(seen, work), control);
         var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
-        var pack = new FactPack(tools.Code, testFiles, assertion);
+        var pack = config.Review.Pack ? new FactPack(tools.Code, testFiles, assertion) : null;
         return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(tools.Files, path), rounds ?? config.Review.Rounds);
     }
 
