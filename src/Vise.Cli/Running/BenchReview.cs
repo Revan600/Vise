@@ -93,10 +93,7 @@ internal static class BenchReview
         await vcs.CloneAsync(baseRevision, workspace, cancellationToken);
         var clone = new ProjectPaths(workspace);
         Directory.CreateDirectory(clone.ViseDir);
-        foreach (var file in Directory.EnumerateFiles(project.ViseDir))
-        {
-            File.Copy(file, Path.Combine(clone.ViseDir, Path.GetFileName(file)), overwrite: true);
-        }
+        Paths.CopyConfig(project, clone);
 
         if (reviewPrompt is not null)
         {
@@ -115,6 +112,23 @@ internal static class BenchReview
         public static string RunsRoot(ProjectPaths project) => Path.Combine(project.ViseDir, "cache", "bench");
 
         public static string EntriesFile(ProjectPaths project) => Path.Combine(project.ViseDir, "bench", "entries.json");
+
+        /// <summary>The project's <c>.vise</c> as it is now (tools, environments, prompts), without its caches and sessions.</summary>
+        public static void CopyConfig(ProjectPaths project, ProjectPaths clone)
+        {
+            foreach (var file in Directory.EnumerateFiles(project.ViseDir, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(project.ViseDir, file).Replace('\\', '/');
+                if (relative.StartsWith("cache/", StringComparison.Ordinal) || relative.StartsWith("sessions/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var target = Path.Combine(clone.ViseDir, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target, overwrite: true);
+            }
+        }
 
         // Git marks its object files read-only; a folder of an earlier run goes whole.
         public static void DeleteTree(string path)

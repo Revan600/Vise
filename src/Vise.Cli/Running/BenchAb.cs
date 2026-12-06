@@ -40,10 +40,7 @@ internal static class BenchAb
                 await vcs.CloneAsync(revision, work, cancellationToken);
                 var clone = new ProjectPaths(work);
                 Directory.CreateDirectory(clone.ViseDir);
-                foreach (var file in Directory.EnumerateFiles(project.ViseDir))
-                {
-                    File.Copy(file, Path.Combine(clone.ViseDir, Path.GetFileName(file)), overwrite: true);
-                }
+                BenchReview.Paths.CopyConfig(project, clone);
 
                 foreach (var (name, variant) in cell.Arm.Files)
                 {
