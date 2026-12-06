@@ -13,7 +13,7 @@ public static class MarkdownSections
         var lines = Lines(text);
         for (var i = 0; i < lines.Length; i++)
         {
-            if (lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
+            if (IsFence(lines[i]))
             {
                 fenced = !fenced;
             }
@@ -52,6 +52,13 @@ public static class MarkdownSections
         }
 
         return null;
+    }
+
+    // A line that opens or closes fenced code; ```x``` on one line is inline code, not a fence.
+    public static bool IsFence(string line)
+    {
+        var trimmed = line.TrimStart();
+        return trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed[3..].Contains("```", StringComparison.Ordinal);
     }
 
     private static string[] Lines(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');

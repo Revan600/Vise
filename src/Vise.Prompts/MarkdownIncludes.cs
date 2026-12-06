@@ -83,7 +83,7 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
         }
 
         var full = Path.GetFullPath(Path.Combine(baseDirectory, path));
-        if (including.Contains(full, StringComparer.OrdinalIgnoreCase))
+        if (including.Any(i => string.Equals(i, full, PathComparison)))
         {
             throw new MarkdownIncludeException($"@{reference} includes itself: {Chain([.. including, full])}");
         }
@@ -126,7 +126,7 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
     private static string Read(string full, List<IncludedFile> files)
     {
         var bytes = File.ReadAllBytes(full);
-        if (!files.Any(f => string.Equals(f.Path, full, StringComparison.OrdinalIgnoreCase)))
+        if (!files.Any(f => string.Equals(f.Path, full, PathComparison)))
         {
             files.Add(new IncludedFile(full, Convert.ToHexStringLower(SHA256.HashData(bytes))[..16], bytes.Length));
         }

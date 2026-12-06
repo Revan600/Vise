@@ -124,4 +124,23 @@ public sealed class MarkdownIncludesTests : IDisposable
             ["1 1 Top", "2 5 Sub"],
             MarkdownSections.Outline("# Top\n```\n# not a heading\n```\n## Sub\ntext").Select(h => $"{h.Level} {h.Line} {h.Title}"));
     }
+
+    [Fact]
+    public void Inline_code_between_triple_backticks_opens_no_fence()
+    {
+        Assert.Equal(
+            ["1 1 Top", "2 3 Sub"],
+            MarkdownSections.Outline("# Top\n```make test```\n## Sub\ntext").Select(h => $"{h.Level} {h.Line} {h.Title}"));
+    }
+
+    [Fact]
+    public void A_file_reached_by_two_spellings_is_one_file_only_where_the_file_system_says_so()
+    {
+        folder.With("brief.md", "@a.md\n@A.md").With("a.md", "a").With("A.md", "b");
+
+        var expanded = Includes().ExpandFile(Path.Combine(folder.Root, "brief.md"));
+
+        // Windows and macOS see one file under both names; Linux sees two.
+        Assert.Equal(OperatingSystem.IsLinux() ? 3 : 2, expanded.Files.Count);
+    }
 }
