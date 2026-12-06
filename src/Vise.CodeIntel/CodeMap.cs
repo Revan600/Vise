@@ -23,7 +23,8 @@ public static class CodeMap
     /// <returns>Files by weight, the heaviest first; equal weights by path, so the same input gives the same map.</returns>
     public static IReadOnlyList<MapFile> Related(CodeIndex code, IEnumerable<(string Path, string Text)> sources, IReadOnlyList<ShownRange> shown)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        // A name in code names code of its own language; its keywords (static, def) name nothing.
+        var names = new HashSet<(string Language, string Name)>();
         foreach (var (path, text) in sources)
         {
             if (code.Language(path) is not { } language)
@@ -33,18 +34,18 @@ public static class CodeMap
 
             foreach (var token in new Lexer(language).Tokenize(text))
             {
-                if (token.Kind == TokenKind.Identifier)
+                if (token.Kind == TokenKind.Identifier && !language.IsKeyword(text.AsSpan(token.Start, token.Length)))
                 {
-                    names.Add(text.Substring(token.Start, token.Length));
+                    names.Add((language.Name, text.Substring(token.Start, token.Length)));
                 }
             }
         }
 
         var files = new Dictionary<string, (double Weight, List<Definition> Definitions)>(StringComparer.Ordinal);
-        foreach (var name in names)
+        foreach (var (language, name) in names)
         {
             // The name's share goes to the project's definitions only: a copy in a reference tree does not thin it.
-            var found = code.Find(name).Where(a => !CodeIndex.External(a.File.Path)).ToList();
+            var found = code.Find(name).Where(a => !CodeIndex.External(a.File.Path) && code.Language(a.File.Path)?.Name == language).ToList();
             foreach (var at in found)
             {
                 var path = at.File.Path;

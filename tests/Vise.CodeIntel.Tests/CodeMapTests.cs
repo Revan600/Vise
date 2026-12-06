@@ -13,9 +13,12 @@ public sealed class CodeMapTests
         ("src/Util.cs", "class Util { public static int Get() => 1; }\n"),
         ("src/Other.cs", "class Other { public int Get() => 2; }\n"),
         ("ext/lib/Cart.cs", "class Cart { }\n"),
+        ("src/Box.cs", "class Box { int value; }\n"),
+        ("tools/report.py", "def Total(rows):\n    return 0\n"),
     ];
 
-    private const string Brief = "var cart = new Cart();\nreturn cart.Total() + Util.Get();\n";
+    // value is a keyword of C# here, not Box's field; Total is C#'s, not the Python script's.
+    private const string Brief = "var cart = new Cart();\nreturn cart.Total() + Util.Get();\nset { total = value; }\n";
 
     private static CodeIndex Index()
     {
