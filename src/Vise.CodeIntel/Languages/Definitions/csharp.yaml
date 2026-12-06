@@ -1,0 +1,44 @@
+# C#. Kinds follow ctags: namespace, class, struct, interface, record, enum, enumerator, delegate, method, property,
+# field, event.
+name: csharp
+files: ["*.cs", "*.csx"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '"""', raw: quotes, prefixes: ["", "$", "$$", "$$$"] }
+  - { open: '"', doubled: true, multiline: true, prefixes: ["@", "$@", "@$"], interpolation: ["{", "}"] }
+  - { open: '"', escape: '\', prefixes: ["", "$"], interpolation: ["{", "}"] }
+  - { open: "'", escape: '\' }
+identifier: { start: "@" }
+operators: ["??=", "??", "?.", "=>", "::", "->", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", "<<", ".."]
+preprocessor: "#"
+conditionals:
+  start: [if]
+  alternative: [else, elif]
+  end: [endif]
+blocks: braces
+qualifiers: ["."]
+keywords: [
+  abstract, as, base, bool, break, byte, case, catch, char, checked, class, const, continue, decimal, default, delegate, do,
+  double, else, enum, event, explicit, extern, false, finally, fixed, float, for, foreach, goto, if, implicit, in, int,
+  interface, internal, is, lock, long, namespace, new, null, object, operator, out, override, params, private, protected,
+  public, readonly, ref, return, sbyte, sealed, short, sizeof, stackalloc, static, string, struct, switch, this, throw,
+  true, try, typeof, uint, ulong, unchecked, unsafe, ushort, using, virtual, void, volatile, while, get, set, init, add,
+  remove, value, var, await, async, nameof, when, where, yield, record, required, file, scoped]
+definitions:
+  - { kind: namespace, pattern: "namespace {name:qualified}", scope: true }
+  - { kind: class, pattern: "class {name} *", at: any, body: any, scope: true, exclude: ["=", "new", "where"] }
+  - { kind: struct, pattern: "struct {name} *", at: any, body: any, scope: true, exclude: ["=", "new", "where"] }
+  - { kind: interface, pattern: "interface {name} *", at: any, body: any, scope: true, exclude: ["=", "new", "where"] }
+  - { kind: record, pattern: "record class|struct? {name} *", at: any, body: any, scope: true, exclude: ["=", "new", "where"] }
+  - { kind: enum, pattern: "enum {name} *", at: any, body: required, scope: true, exclude: ["=", "new"] }
+  - { kind: enumerator, pattern: "[...]? {name}", inside: [enum], split: "," }
+  - { kind: delegate, pattern: "delegate * {name} <...>? (...)", at: any, body: none }
+  - { kind: method, pattern: "{name} <...>? (...)", at: any, inside: [class, struct, interface, record],
+      exclude: ["=", "=>", "new", ".", "?.", "return", "await", "throw", "nameof", "typeof", "sizeof", "default", "is", "as"] }
+  - { kind: property, pattern: "{name}", at: end, body: required, inside: [class, struct, interface, record], exclude: ["(", "=", "=>"] }
+  - { kind: property, pattern: "{name} => *", at: any, body: none, inside: [class, struct, interface, record], exclude: ["(", "="] }
+  - { kind: event, pattern: "event * {name}", at: end, inside: [class, struct, interface, record], exclude: ["(", "="] }
+  - { kind: field, pattern: "{ident} * {name} = *", at: any, body: none, inside: [class, struct, record], exclude: ["(", "=>", "event"] }
+  - { kind: field, pattern: "{ident} * {name}", at: end, body: none, inside: [class, struct, record], exclude: ["(", "=>", "event"] }

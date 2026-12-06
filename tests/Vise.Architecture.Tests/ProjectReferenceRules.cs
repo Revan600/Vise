@@ -10,6 +10,7 @@ public class ProjectReferenceRules
         ["Vise.Contracts"] = [],
         ["Vise.Abstractions"] = ["Vise.Contracts"],
         ["Vise.Core"] = ["Vise.Abstractions"],
+        ["Vise.CodeIntel"] = [],
     };
 
     // The command line library belongs to the composition root only.

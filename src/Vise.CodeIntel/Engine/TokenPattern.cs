@@ -1,0 +1,300 @@
+using Vise.CodeIntel.Languages;
+
+namespace Vise.CodeIntel.Engine;
+
+/// <summary>A captured name: its tokens, the name itself, and the qualifier written before it (<c>A::B</c> in <c>A::B::f</c>).</summary>
+public readonly record struct NameMatch(int Start, int End, string Name, string Qualifier);
+
+/// <summary>
+/// A pattern over tokens, space-separated elements:
+/// <list type="bullet">
+/// <item><c>{name}</c> captures the defined name (never a keyword); <c>{name:qualified}</c> takes <c>A::B::f</c>, <c>~A</c>,
+/// <c>operator==</c> too.</item>
+/// <item><c>{ident}</c> any identifier, keywords included; <c>{ident:qualified}</c> a qualified one.</item>
+/// <item><c>(...)</c>, <c>[...]</c>, <c>{...}</c>, <c>&lt;...&gt;</c> a balanced group.</item>
+/// <item><c>*</c> any tokens, as few as possible.</item>
+/// <item><c>a|b</c> one of the words or symbols; anything else is itself.</item>
+/// <item>A trailing <c>?</c> makes the element optional.</item>
+/// </list>
+/// </summary>
+public sealed class TokenPattern
+{
+    private enum Kind
+    {
+        Literal,
+        Name,
+        QualifiedName,
+        Ident,
+        QualifiedIdent,
+        Group,
+        Any,
+    }
+
+    private readonly record struct Element(Kind Kind, string[] Texts, char Open, char Close, bool Optional);
+
+    private readonly Element[] elements;
+    private readonly LanguageDefinition language;
+
+    public TokenPattern(string pattern, LanguageDefinition language)
+    {
+        this.language = language;
+        elements = [.. pattern.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Parse)];
+        if (elements.Count(e => e.Kind is Kind.Name or Kind.QualifiedName) > 1)
+        {
+            throw new LanguageDefinitionException($"{language.Name}: pattern '{pattern}' captures more than one {{name}}");
+        }
+
+        Captures = elements.Any(e => e.Kind is Kind.Name or Kind.QualifiedName);
+    }
+
+    /// <summary>False for a pattern that only marks an unnamed block, such as <c>enum {</c>.</summary>
+    public bool Captures { get; }
+
+    /// <summary>Matches at <paramref name="from"/>, through to the last token when <paramref name="toEnd"/>; returns the end token and the captured name, or -1.</summary>
+    public int Match(ReadOnlySpan<Token> tokens, string text, int from, bool toEnd, out NameMatch name)
+    {
+        name = default;
+        NameMatch captured = default;
+        var end = Match(tokens, text, 0, from, toEnd, ref captured);
+        if (end >= 0)
+        {
+            name = captured;
+        }
+
+        return end;
+    }
+
+    private int Match(ReadOnlySpan<Token> tokens, string text, int element, int at, bool toEnd, ref NameMatch name)
+    {
+        if (element == elements.Length)
+        {
+            return !toEnd || at == tokens.Length ? at : -1;
+        }
+
+        var current = elements[element];
+        if (current.Kind == Kind.Any)
+        {
+            for (var k = at; k <= tokens.Length; k++)
+            {
+                var end = Match(tokens, text, element + 1, k, toEnd, ref name);
+                if (end >= 0)
+                {
+                    return end;
+                }
+            }
+
+            return -1;
+        }
+
+        var saved = name;
+        var next = One(tokens, text, current, at, ref name);
+        if (next >= 0)
+        {
+            var end = Match(tokens, text, element + 1, next, toEnd, ref name);
+            if (end >= 0)
+            {
+                return end;
+            }
+        }
+
+        name = saved;
+        return current.Optional ? Match(tokens, text, element + 1, at, toEnd, ref name) : -1;
+    }
+
+    private int One(ReadOnlySpan<Token> tokens, string text, Element element, int at, ref NameMatch name)
+    {
+        if (at >= tokens.Length)
+        {
+            return -1;
+        }
+
+        switch (element.Kind)
+        {
+            case Kind.Literal:
+                var token = text.AsSpan(tokens[at].Start, tokens[at].Length);
+                foreach (var literal in element.Texts)
+                {
+                    if (token.SequenceEqual(literal) && tokens[at].Kind is TokenKind.Identifier or TokenKind.Symbol)
+                    {
+                        return at + 1;
+                    }
+                }
+
+                return -1;
+            case Kind.Ident:
+                return tokens[at].Kind == TokenKind.Identifier ? at + 1 : -1;
+            case Kind.Name:
+                if (tokens[at].Kind != TokenKind.Identifier || IsKeyword(tokens[at], text))
+                {
+                    return -1;
+                }
+
+                name = new NameMatch(at, at + 1, text.Substring(tokens[at].Start, tokens[at].Length), "");
+                return at + 1;
+            case Kind.QualifiedName or Kind.QualifiedIdent:
+                var end = Qualified(tokens, text, at, element.Kind == Kind.QualifiedName, out var last);
+                if (end < 0)
+                {
+                    return -1;
+                }
+
+                if (element.Kind == Kind.QualifiedName)
+                {
+                    name = new NameMatch(at, end, Join(tokens, text, last, end), last > at ? Join(tokens, text, at, Separator(tokens, text, last)) : "");
+                }
+
+                return end;
+            case Kind.Group:
+                return Group(tokens, text, at, element.Open, element.Close);
+            default:
+                return -1;
+        }
+    }
+
+    /// <summary>Segments joined by qualifiers; <paramref name="last"/> is where the final segment starts.</summary>
+    private int Qualified(ReadOnlySpan<Token> tokens, string text, int at, bool asName, out int last)
+    {
+        last = at;
+        var i = at;
+        while (true)
+        {
+            last = i;
+            i = Segment(tokens, text, i, asName);
+            if (i < 0)
+            {
+                return -1;
+            }
+
+            var afterArgs = i < tokens.Length && Is(tokens[i], text, "<") ? Group(tokens, text, i, '<', '>') : -1;
+            var qualifierAt = afterArgs >= 0 ? afterArgs : i;
+            if (qualifierAt < tokens.Length && IsQualifier(tokens[qualifierAt], text) && qualifierAt + 1 < tokens.Length)
+            {
+                i = qualifierAt + 1;
+                continue;
+            }
+
+            return i;
+        }
+    }
+
+    private int Segment(ReadOnlySpan<Token> tokens, string text, int at, bool asName)
+    {
+        if (at >= tokens.Length)
+        {
+            return -1;
+        }
+
+        if (Is(tokens[at], text, "~") && at + 1 < tokens.Length && tokens[at + 1].Kind == TokenKind.Identifier)
+        {
+            return at + 2;
+        }
+
+        if (tokens[at].Kind != TokenKind.Identifier)
+        {
+            return -1;
+        }
+
+        if (text.AsSpan(tokens[at].Start, tokens[at].Length).SequenceEqual("operator"))
+        {
+            var i = at + 1;
+            if (i + 1 < tokens.Length && Is(tokens[i], text, "(") && Is(tokens[i + 1], text, ")"))
+            {
+                return i + 2;
+            }
+
+            while (i < tokens.Length && tokens[i].Kind != TokenKind.Identifier && !Is(tokens[i], text, "("))
+            {
+                i++;
+            }
+
+            return i > at + 1 ? i : -1;
+        }
+
+        return asName && IsKeyword(tokens[at], text) ? -1 : at + 1;
+    }
+
+    private static int Group(ReadOnlySpan<Token> tokens, string text, int at, char open, char close)
+    {
+        if (at >= tokens.Length || !IsChar(tokens[at], text, open))
+        {
+            return -1;
+        }
+
+        var depth = 0;
+        for (var i = at; i < tokens.Length; i++)
+        {
+            if (IsChar(tokens[i], text, open))
+            {
+                depth++;
+            }
+            else if (IsChar(tokens[i], text, close))
+            {
+                if (--depth == 0)
+                {
+                    return i + 1;
+                }
+            }
+            else if (open == '<' && tokens[i].Kind == TokenKind.Symbol && text[tokens[i].Start] is ';' or '{' or '}')
+            {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private int Separator(ReadOnlySpan<Token> tokens, string text, int last)
+    {
+        var i = last - 1;
+        while (i > 0 && !IsQualifier(tokens[i], text))
+        {
+            i--;
+        }
+
+        return i;
+    }
+
+    private static string Join(ReadOnlySpan<Token> tokens, string text, int start, int end) =>
+        end <= start ? "" : text.Substring(tokens[start].Start, tokens[end - 1].Start + tokens[end - 1].Length - tokens[start].Start);
+
+    private bool IsKeyword(Token token, string text) => language.IsKeyword(text.AsSpan(token.Start, token.Length));
+
+    private bool IsQualifier(Token token, string text)
+    {
+        foreach (var qualifier in language.Qualifiers)
+        {
+            if (Is(token, text, qualifier))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Is(Token token, string text, string symbol) =>
+        token.Kind == TokenKind.Symbol && text.AsSpan(token.Start, token.Length).SequenceEqual(symbol);
+
+    private static bool IsChar(Token token, string text, char c) => token.Kind == TokenKind.Symbol && token.Length == 1 && text[token.Start] == c;
+
+    private Element Parse(string raw)
+    {
+        var optional = raw.Length > 1 && raw.EndsWith('?');
+        var body = optional ? raw[..^1] : raw;
+        return body switch
+        {
+            "{name}" => new Element(Kind.Name, [], default, default, optional),
+            "{name:qualified}" => new Element(Kind.QualifiedName, [], default, default, optional),
+            "{ident}" => new Element(Kind.Ident, [], default, default, optional),
+            "{ident:qualified}" => new Element(Kind.QualifiedIdent, [], default, default, optional),
+            "*" => new Element(Kind.Any, [], default, default, false),
+            "(...)" => new Element(Kind.Group, [], '(', ')', optional),
+            "[...]" => new Element(Kind.Group, [], '[', ']', optional),
+            "{...}" => new Element(Kind.Group, [], '{', '}', optional),
+            "<...>" => new Element(Kind.Group, [], '<', '>', optional),
+            _ when body.StartsWith('{') && body.EndsWith('}') && body.Length > 2 =>
+                throw new LanguageDefinitionException($"{language.Name}: unknown capture '{body}'"),
+            _ => new Element(Kind.Literal, body.Split('|'), default, default, optional),
+        };
+    }
+}

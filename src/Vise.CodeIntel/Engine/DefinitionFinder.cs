@@ -1,0 +1,164 @@
+using Vise.CodeIntel.Languages;
+
+namespace Vise.CodeIntel.Engine;
+
+/// <param name="Qualified">The name with its enclosing scopes and its own written qualifier: <c>ns::A::f</c>.</param>
+/// <param name="EndLine">The last line of the definition's body, or of its statement when it has none.</param>
+public sealed record Definition(string Kind, string Name, string Qualified, int Line, int EndLine);
+
+/// <summary>Applies a language's definition rules to the statements of a file, first matching rule per statement.</summary>
+public sealed class DefinitionFinder
+{
+    private const string TopLevel = "file";
+    private readonly (DefinitionRule Rule, TokenPattern Pattern)[] rules;
+    private readonly string separator;
+
+    public DefinitionFinder(LanguageDefinition language)
+    {
+        rules = [.. language.Definitions.Select(r => (r, new TokenPattern(r.Pattern, language)))];
+        separator = language.Qualifiers.Count > 0 ? language.Qualifiers[0] : ".";
+    }
+
+    public List<Definition> Find(FileStructure structure)
+    {
+        var statements = structure.Statements;
+        var owners = new (string Kind, string Scope)[statements.Count];
+        var found = new List<Definition>();
+        var text = structure.Text;
+        for (var s = 0; s < statements.Count; s++)
+        {
+            var statement = statements[s];
+            var (parentKind, scope) = statement.Parent < 0 ? (TopLevel, "") : owners[statement.Parent];
+            owners[s] = (parentKind, scope);
+            var tokens = structure.TokensOf(statement);
+            foreach (var (rule, pattern) in rules)
+            {
+                if (rule.Directive != statement.IsDirective
+                    || (rule.Body == BodyRule.Required && !statement.Opens)
+                    || (rule.Body == BodyRule.None && statement.Opens)
+                    || (rule.Inside.Count > 0 && !rule.Inside.Contains(parentKind)))
+                {
+                    continue;
+                }
+
+                var before = found.Count;
+                var matched = false;
+                if (rule.Split is { } split)
+                {
+                    foreach (var (start, end) in Parts(tokens, text, split))
+                    {
+                        matched |= Add(found, pattern, rule, tokens[start..end], text, scope, statement);
+                    }
+                }
+                else
+                {
+                    matched = Add(found, pattern, rule, tokens, text, scope, statement);
+                }
+
+                if (matched)
+                {
+                    owners[s] = (rule.Kind, rule.Scope && statement.Opens && found.Count > before ? found[before].Qualified : scope);
+                    break;
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private bool Add(List<Definition> found, TokenPattern pattern, DefinitionRule rule, ReadOnlySpan<Token> tokens, string text, string scope, Statement statement)
+    {
+        if (Find(pattern, rule.Anchor, tokens, text) is not { } name || Excluded(tokens[..name.Start], text, rule.Exclude))
+        {
+            return false;
+        }
+
+        if (pattern.Captures)
+        {
+            var written = name.Qualifier.Length > 0 ? name.Qualifier + separator + name.Name : name.Name;
+            var qualified = scope.Length > 0 ? scope + separator + written : written;
+            found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine));
+        }
+
+        return true;
+    }
+
+    private static NameMatch? Find(TokenPattern pattern, Anchor anchor, ReadOnlySpan<Token> tokens, string text)
+    {
+        if (anchor == Anchor.Start)
+        {
+            return pattern.Match(tokens, text, 0, toEnd: false, out var atStart) >= 0 ? atStart : null;
+        }
+
+        var depth = 0;
+        for (var k = 0; k < tokens.Length; k++)
+        {
+            if (depth == 0)
+            {
+                if (pattern.Match(tokens, text, k, anchor == Anchor.End, out var name) >= 0)
+                {
+                    return name;
+                }
+            }
+
+            depth += Depth(tokens[k], text);
+        }
+
+        return null;
+    }
+
+    private static bool Excluded(ReadOnlySpan<Token> tokens, string text, IReadOnlyList<string> exclude)
+    {
+        if (exclude.Count == 0)
+        {
+            return false;
+        }
+
+        var depth = 0;
+        foreach (var token in tokens)
+        {
+            if (depth == 0)
+            {
+                foreach (var word in exclude)
+                {
+                    if (text.AsSpan(token.Start, token.Length).SequenceEqual(word))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            depth += Depth(token, text);
+        }
+
+        return false;
+    }
+
+    private static List<(int Start, int End)> Parts(ReadOnlySpan<Token> tokens, string text, string separator)
+    {
+        var parts = new List<(int, int)>();
+        var depth = 0;
+        var start = 0;
+        for (var k = 0; k < tokens.Length; k++)
+        {
+            if (depth == 0 && tokens[k].Kind == TokenKind.Symbol && text.AsSpan(tokens[k].Start, tokens[k].Length).SequenceEqual(separator))
+            {
+                parts.Add((start, k));
+                start = k + 1;
+            }
+
+            depth += Depth(tokens[k], text);
+        }
+
+        parts.Add((start, tokens.Length));
+        return parts;
+    }
+
+    private static int Depth(Token token, string text) =>
+        token.Kind != TokenKind.Symbol || token.Length != 1 ? 0 : text[token.Start] switch
+        {
+            '(' or '[' or '{' => 1,
+            ')' or ']' or '}' => -1,
+            _ => 0,
+        };
+}

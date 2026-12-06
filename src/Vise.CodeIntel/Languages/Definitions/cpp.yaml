@@ -1,0 +1,51 @@
+# C and C++. Kinds follow ctags: namespace, class, struct, union, enum, enumerator, typedef, function, prototype,
+# member, variable, macro.
+name: cpp
+files: ["*.c", "*.h", "*.cpp", "*.cc", "*.cxx", "*.c++", "*.hpp", "*.hh", "*.hxx", "*.inl", "*.ipp", "*.tpp"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '"', escape: '\', prefixes: ['', L, u, U, u8] }
+  - { open: '"', raw: cpp, prefixes: [R, LR, uR, UR, u8R] }
+  - { open: "'", escape: '\', prefixes: ['', L, u, U, u8] }
+operators: ["::", "->*", "->", "...", "<<=", ">>=", "<=>", "<<", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".*", "##"]
+preprocessor: "#"
+conditionals:
+  start: [if, ifdef, ifndef]
+  alternative: [else, elif, elifdef, elifndef]
+  end: [endif]
+blocks: braces
+qualifiers: ["::"]
+keywords: [
+  alignas, alignof, and, asm, auto, bool, break, case, catch, char, char8_t, char16_t, char32_t, class, co_await, co_return,
+  co_yield, concept, const, consteval, constexpr, constinit, const_cast, continue, decltype, default, delete, do, double,
+  dynamic_cast, else, enum, explicit, export, extern, false, float, for, friend, goto, if, inline, int, long, mutable,
+  namespace, new, noexcept, not, nullptr, or, private, protected, public, register, reinterpret_cast, requires, return,
+  short, signed, sizeof, static, static_assert, static_cast, struct, switch, template, this, thread_local, throw, true,
+  try, typedef, typeid, typename, union, unsigned, using, virtual, void, volatile, wchar_t, while, xor]
+definitions:
+  - { kind: macro, pattern: "define {name}", directive: true }
+  - { kind: namespace, pattern: "inline? namespace {name:qualified}", body: required, scope: true }
+  - { kind: enum, pattern: "enum class|struct? {ident}? {name:qualified} : *", at: any, body: required, scope: true }
+  - { kind: enum, pattern: "enum class|struct? {ident}? {name:qualified}", at: end, body: required, scope: true }
+  - { kind: enum, pattern: "typedef? enum", at: end, body: required }
+  - { kind: class, pattern: "class {ident}? {name:qualified} final? : *", at: any, body: required, scope: true, exclude: ["="] }
+  - { kind: class, pattern: "class {ident}? {name:qualified} final?", at: end, body: required, scope: true, exclude: ["="] }
+  - { kind: struct, pattern: "struct {ident}? {name:qualified} final? : *", at: any, body: required, scope: true, exclude: ["="] }
+  - { kind: struct, pattern: "struct {ident}? {name:qualified} final?", at: end, body: required, scope: true, exclude: ["="] }
+  - { kind: union, pattern: "union {ident}? {name:qualified}", at: end, body: required, scope: true, exclude: ["="] }
+  - { kind: enumerator, pattern: "{name}", inside: [enum], split: "," }
+  - { kind: typedef, pattern: "typedef * ( * {name} ) (...)", at: end }
+  - { kind: typedef, pattern: "typedef * {name} [...]?", at: end, body: none }
+  - { kind: typedef, pattern: "using {name} = *", body: none, inside: [file, namespace, class, struct] }
+  - { kind: function, pattern: "{name:qualified} (...)", at: any, body: required,
+      exclude: ["=", ".", "->", "return", "new", "throw", "sizeof", "case"] }
+  - { kind: prototype, pattern: "{ident:qualified} * {name:qualified} (...)", at: any, body: none, inside: [file, namespace, class, struct, union],
+      exclude: ["=", ".", "->", "return", "new", "delete", "throw", "sizeof", "if", "else", "while", "for", "switch", "case", "do", "goto", "typedef", "using", "friend", "extern"] }
+  - { kind: prototype, pattern: "explicit|virtual|inline? {name:qualified} (...)", body: none, inside: [class, struct] }
+  - { kind: member, pattern: "{ident:qualified} * {name} [...]? : *", at: any, body: none, inside: [class, struct, union], exclude: ["(", "=", "using", "typedef", "friend", "operator"] }
+  - { kind: member, pattern: "{ident:qualified} * {name} [...]?", at: end, body: none, inside: [class, struct, union], exclude: ["(", "=", "using", "typedef", "friend", "operator"] }
+  - { kind: member, pattern: "{ident:qualified} * {name} [...]? = *", at: any, body: none, inside: [class, struct, union], exclude: ["(", "using", "typedef", "friend", "operator"] }
+  - { kind: variable, pattern: "{ident:qualified} * {name} [...]?", at: end, body: none, inside: [file, namespace], exclude: ["(", "=", "extern", "using", "typedef", "friend", "return"] }
+  - { kind: variable, pattern: "{ident:qualified} * {name} [...]? = *", at: any, body: none, inside: [file, namespace], exclude: ["(", "extern", "using", "typedef", "friend", "return"] }

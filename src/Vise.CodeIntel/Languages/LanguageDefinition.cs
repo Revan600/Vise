@@ -1,0 +1,135 @@
+namespace Vise.CodeIntel.Languages;
+
+public enum BlockStyle
+{
+    /// <summary><c>{ }</c> open and close blocks.</summary>
+    Braces,
+
+    /// <summary>A header ending with <c>:</c> and deeper indented lines (Python).</summary>
+    Indent,
+
+    /// <summary>Keyword pairs such as <c>do</c> ... <c>end</c> (Ruby, Lua).</summary>
+    Keywords,
+}
+
+/// <summary>Whether a definition has a body block.</summary>
+public enum BodyRule
+{
+    Any,
+    Required,
+    None,
+}
+
+/// <summary>Where in a statement a definition pattern may match.</summary>
+public enum Anchor
+{
+    Start,
+    End,
+    Any,
+}
+
+/// <param name="Escape">The escape character, or null when the string has none.</param>
+/// <param name="Doubled">A doubled closing delimiter stands for itself (<c>""</c> in a verbatim string).</param>
+/// <param name="Prefixes">What may stand right before the opening delimiter (<c>r</c>, <c>u8</c>, <c>$@</c>); <c>""</c> for nothing.</param>
+/// <param name="Raw"><c>cpp</c> for <c>R"tag( ... )tag"</c>; <c>quotes</c> for a run of three or more quotes closed by the same run.</param>
+/// <param name="Interpolation">Delimiters of code holes inside the string, such as <c>{</c> and <c>}</c>.</param>
+public sealed record StringRule(
+    string Open,
+    string Close,
+    char? Escape,
+    bool Doubled,
+    IReadOnlyList<string> Prefixes,
+    bool Multiline,
+    string? Raw,
+    (string Open, string Close)? Interpolation);
+
+/// <param name="Pattern">Tokens to match; see <see cref="Engine.TokenPattern"/>.</param>
+/// <param name="Scope">The definition's body names a scope: definitions inside it get its name as a qualifier.</param>
+/// <param name="Inside">
+/// Kinds of the enclosing definition it may appear in, <c>file</c> for the top level; a block no definition opened takes
+/// the kind of its own enclosing one. Empty for anywhere.
+/// </param>
+/// <param name="Exclude">Tokens that rule a match out when they stand outside brackets before the name, such as <c>=</c>.</param>
+/// <param name="Split">Splits the statement at this token outside brackets and matches every part (<c>,</c> for enumerators).</param>
+/// <param name="Directive">The rule reads preprocessor directives (<c>define {name}</c>) instead of code.</param>
+public sealed record DefinitionRule(
+    string Kind, string Pattern, bool Scope, BodyRule Body, IReadOnlyList<string> Inside, Anchor Anchor, IReadOnlyList<string> Exclude, string? Split,
+    bool Directive);
+
+/// <summary>Preprocessor directives that start, switch and end conditional branches; only the first branch shapes blocks.</summary>
+public sealed record Conditionals(IReadOnlyList<string> Start, IReadOnlyList<string> Alternative, IReadOnlyList<string> End);
+
+/// <summary>Everything Vise knows about a language; nothing about languages lives in code.</summary>
+public sealed record LanguageDefinition
+{
+    public required string Name { get; init; }
+
+    /// <summary>File name patterns: <c>*.ext</c> or a whole file name.</summary>
+    public required IReadOnlyList<string> Files { get; init; }
+
+    public IReadOnlyList<string> LineComments { get; init; } = [];
+
+    public IReadOnlyList<(string Open, string Close)> BlockComments { get; init; } = [];
+
+    public bool NestedComments { get; init; }
+
+    public IReadOnlyList<StringRule> Strings { get; init; } = [];
+
+    /// <summary>Multi-character operators, matched longest first; any other symbol is one character.</summary>
+    public IReadOnlyList<string> Operators { get; init; } = [];
+
+    /// <summary>Characters besides letters and <c>_</c> that may start an identifier, and that may continue one.</summary>
+    public string IdentifierStart { get; init; } = "";
+
+    public string IdentifierPart { get; init; } = "";
+
+    /// <summary>A line starting with this is a preprocessor directive (<c>#</c> in C).</summary>
+    public string? Preprocessor { get; init; }
+
+    public BlockStyle Blocks { get; init; } = BlockStyle.Braces;
+
+    /// <summary>For <see cref="BlockStyle.Keywords"/>: words that open a block when they start a statement.</summary>
+    public IReadOnlyList<string> BlockOpeners { get; init; } = [];
+
+    /// <summary>For <see cref="BlockStyle.Keywords"/>: words that open a block wherever they stand (<c>do</c>).</summary>
+    public IReadOnlyList<string> BlockOpenersAnywhere { get; init; } = [];
+
+    public IReadOnlyList<string> BlockClosers { get; init; } = ["end"];
+
+    public Conditionals? Conditionals { get; init; }
+
+    /// <summary>Words that never name a definition.</summary>
+    public IReadOnlySet<string> Keywords { get; init; } = new HashSet<string>();
+
+    /// <summary>Separators of a qualified name, such as <c>::</c> and <c>.</c>.</summary>
+    public IReadOnlyList<string> Qualifiers { get; init; } = ["."];
+
+    public IReadOnlyList<DefinitionRule> Definitions { get; init; } = [];
+
+    /// <summary>Hash of the definition's source text; part of every cache key built from it.</summary>
+    public string Hash { get; init; } = "";
+
+    private HashSet<string>.AlternateLookup<ReadOnlySpan<char>>? keywordLookup;
+
+    public bool IsKeyword(ReadOnlySpan<char> word)
+    {
+        keywordLookup ??= new HashSet<string>(Keywords, StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
+        return keywordLookup.Value.Contains(word);
+    }
+
+    public bool MatchesFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        foreach (var pattern in Files)
+        {
+            if (pattern.StartsWith("*.", StringComparison.Ordinal)
+                ? name.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase)
+                : string.Equals(name, pattern, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

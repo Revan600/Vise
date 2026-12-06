@@ -1,0 +1,20 @@
+# Python. Kinds follow ctags: class, function, member (a function in a class), variable.
+name: python
+files: ["*.py", "*.pyi", "*.pyw"]
+comments:
+  line: ["#"]
+strings:
+  - { open: '"""', multiline: true, escape: '\', prefixes: ["", r, R, b, B, f, F, u, U, rb, Rb, rB, RB, br, bR, Br, BR, fr, Fr, fR, FR, rf, rF, Rf, RF] }
+  - { open: "'''", multiline: true, escape: '\', prefixes: ["", r, R, b, B, f, F, u, U, rb, Rb, rB, RB, br, bR, Br, BR, fr, Fr, fR, FR, rf, rF, Rf, RF] }
+  - { open: '"', escape: '\', prefixes: ["", r, R, b, B, f, F, u, U, rb, Rb, rB, RB, br, bR, Br, BR, fr, Fr, fR, FR, rf, rF, Rf, RF] }
+  - { open: "'", escape: '\', prefixes: ["", r, R, b, B, f, F, u, U, rb, Rb, rB, RB, br, bR, Br, BR, fr, Fr, fR, FR, rf, rF, Rf, RF] }
+operators: ["**=", "//=", ">>=", "<<=", "**", "//", "==", "!=", "<=", ">=", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ":=", "<<", ">>"]
+blocks: indent
+keywords: [
+  False, None, True, and, as, assert, async, await, break, class, continue, def, del, elif, else, except, finally, for,
+  from, global, if, import, in, is, lambda, nonlocal, not, or, pass, raise, return, try, while, with, yield]
+definitions:
+  - { kind: class, pattern: "class {name}", scope: true }
+  - { kind: member, pattern: "async? def {name} (", inside: [class], scope: true }
+  - { kind: function, pattern: "async? def {name} (", scope: true }
+  - { kind: variable, pattern: "{name} :|=", inside: [file, class], exclude: ["."] }

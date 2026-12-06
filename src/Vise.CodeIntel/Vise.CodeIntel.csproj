@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Languages/Definitions/*.yaml" LogicalName="Vise.CodeIntel.Languages.%(Filename).yaml" />
+  </ItemGroup>
+</Project>

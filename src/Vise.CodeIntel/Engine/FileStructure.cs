@@ -1,0 +1,268 @@
+using Vise.CodeIntel.Languages;
+
+namespace Vise.CodeIntel.Engine;
+
+/// <param name="Start">First token, in <see cref="FileStructure.Code"/> or, for a directive, <see cref="FileStructure.Directives"/>.</param>
+/// <param name="End">One past the last token.</param>
+/// <param name="Parent">The statement whose block holds this one; -1 at the top level.</param>
+/// <param name="Opens">The statement opens a block: its header ends where the block starts.</param>
+/// <param name="EndLine">The last line of the statement, or of its block when it opens one.</param>
+public readonly record struct Statement(int Start, int End, int Parent, bool Opens, bool IsDirective, int EndLine);
+
+/// <summary>A file's tokens cut into statements and nested blocks, by the language's block style.</summary>
+public sealed class FileStructure
+{
+    private readonly string text;
+    private readonly LanguageDefinition language;
+    private readonly List<Statement> statements = [];
+    private readonly List<Token> code = [];
+    private readonly List<Token> directives = [];
+    private List<int> stack = [];
+
+    // Conditional branches: the blocks open at the start of each conditional, and after its first branch.
+    private readonly Stack<(List<int> AtStart, List<int>? AfterFirst)> conditionals = new();
+
+    private FileStructure(string text, LanguageDefinition language)
+    {
+        this.text = text;
+        this.language = language;
+    }
+
+    public IReadOnlyList<Statement> Statements => statements;
+
+    /// <summary>The tokens outside preprocessor directives.</summary>
+    public IReadOnlyList<Token> Code => code;
+
+    public IReadOnlyList<Token> Directives => directives;
+
+    public string Text => text;
+
+    public ReadOnlySpan<Token> TokensOf(Statement statement) =>
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(statement.IsDirective ? directives : code)[statement.Start..statement.End];
+
+    public static FileStructure Build(string text, IReadOnlyList<Token> tokens, LanguageDefinition language)
+    {
+        var structure = new FileStructure(text, language);
+        structure.Split(tokens);
+        return structure;
+    }
+
+    private void Split(IReadOnlyList<Token> tokens)
+    {
+        var start = 0;
+        var brackets = 0;
+        var expressionBraces = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token.Kind == TokenKind.Directive)
+            {
+                i = Directive(tokens, i);
+                continue;
+            }
+
+            code.Add(token);
+            var j = code.Count - 1;
+            switch (language.Blocks)
+            {
+                case BlockStyle.Braces:
+                    Braces(token, j, ref start, ref brackets, ref expressionBraces);
+                    break;
+                case BlockStyle.Indent:
+                    if (token.Kind == TokenKind.Newline)
+                    {
+                        Indented(start, j);
+                        start = j + 1;
+                    }
+
+                    break;
+                case BlockStyle.Keywords:
+                    if (token.Kind == TokenKind.Newline || (Is(token, ";") && brackets == 0))
+                    {
+                        Keyworded(start, j);
+                        start = j + 1;
+                    }
+
+                    brackets += Is(token, "(") || Is(token, "[") ? 1 : (Is(token, ")") || Is(token, "]")) && brackets > 0 ? -1 : 0;
+                    break;
+            }
+        }
+
+        var last = code.Count > 0 ? code[^1].Line : 1;
+        switch (language.Blocks)
+        {
+            case BlockStyle.Braces:
+                Add(start, code.Count, opens: false);
+                break;
+            case BlockStyle.Indent:
+                Indented(start, code.Count);
+                break;
+            case BlockStyle.Keywords:
+                Keyworded(start, code.Count);
+                break;
+        }
+
+        while (stack.Count > 0)
+        {
+            Close(last);
+        }
+    }
+
+    private void Braces(Token token, int j, ref int start, ref int brackets, ref int expressionBraces)
+    {
+        if (token.Kind != TokenKind.Symbol || token.Length != 1)
+        {
+            return;
+        }
+
+        switch (text[token.Start])
+        {
+            case '(' or '[':
+                brackets++;
+                break;
+            case ')' or ']':
+                brackets = Math.Max(0, brackets - 1);
+                break;
+            case '{' when brackets > 0 || expressionBraces > 0:
+                expressionBraces++;
+                break;
+            case '{':
+                Add(start, j, opens: true);
+                start = j + 1;
+                break;
+            case '}' when expressionBraces > 0:
+                expressionBraces--;
+                break;
+            case '}':
+                Add(start, j, opens: false);
+                if (stack.Count > 0)
+                {
+                    Close(token.Line);
+                }
+
+                start = j + 1;
+                break;
+            case ';' when brackets == 0 && expressionBraces == 0:
+                Add(start, j, opens: false);
+                start = j + 1;
+                break;
+        }
+    }
+
+    private void Indented(int start, int end)
+    {
+        if (start >= end)
+        {
+            return;
+        }
+
+        var column = code[start].Column;
+        while (stack.Count > 0 && code[statements[stack[^1]].Start].Column >= column)
+        {
+            Close(code[start - 1 >= 0 ? start - 1 : 0].Line);
+        }
+
+        Add(start, end, opens: Is(code[end - 1], ":"));
+    }
+
+    private void Keyworded(int start, int end)
+    {
+        var opens = 0;
+        for (var k = start; k < end; k++)
+        {
+            var word = Word(code[k]);
+            if (language.BlockClosers.Contains(word))
+            {
+                opens--;
+            }
+            else if ((k == start && language.BlockOpeners.Contains(word)) || language.BlockOpenersAnywhere.Contains(word))
+            {
+                opens++;
+            }
+        }
+
+        var line = end > start ? code[end - 1].Line : 0;
+        for (; opens < 0 && stack.Count > 0; opens++)
+        {
+            Close(line);
+        }
+
+        Add(start, end, opens: opens > 0);
+        for (var extra = 1; extra < opens; extra++)
+        {
+            stack.Add(statements.Count - 1);
+        }
+    }
+
+    private int Directive(IReadOnlyList<Token> tokens, int i)
+    {
+        var start = directives.Count;
+        for (i++; i < tokens.Count && tokens[i].Kind != TokenKind.DirectiveEnd; i++)
+        {
+            directives.Add(tokens[i]);
+        }
+
+        if (directives.Count > start)
+        {
+            statements.Add(new Statement(start, directives.Count, Parent(), false, true, directives[^1].Line));
+            Conditional(Word(directives[start]));
+        }
+
+        return i;
+    }
+
+    private void Conditional(string directive)
+    {
+        if (language.Conditionals is not { } rules)
+        {
+            return;
+        }
+
+        if (rules.Start.Contains(directive))
+        {
+            conditionals.Push(([.. stack], null));
+        }
+        else if (rules.Alternative.Contains(directive) && conditionals.Count > 0)
+        {
+            var (atStart, afterFirst) = conditionals.Pop();
+            conditionals.Push((atStart, afterFirst ?? [.. stack]));
+            stack = [.. atStart];
+        }
+        else if (rules.End.Contains(directive) && conditionals.Count > 0)
+        {
+            var (_, afterFirst) = conditionals.Pop();
+            if (afterFirst is not null)
+            {
+                stack = afterFirst;
+            }
+        }
+    }
+
+    private void Add(int start, int end, bool opens)
+    {
+        if (start >= end && !opens)
+        {
+            return;
+        }
+
+        var line = end > start ? code[end - 1].Line : code[Math.Min(end, code.Count - 1)].Line;
+        statements.Add(new Statement(start, end, Parent(), opens, false, line));
+        if (opens)
+        {
+            stack.Add(statements.Count - 1);
+        }
+    }
+
+    private void Close(int line)
+    {
+        var opener = stack[^1];
+        stack.RemoveAt(stack.Count - 1);
+        statements[opener] = statements[opener] with { EndLine = Math.Max(line, statements[opener].EndLine) };
+    }
+
+    private int Parent() => stack.Count > 0 ? stack[^1] : -1;
+
+    private bool Is(Token token, string symbol) => token.Kind == TokenKind.Symbol && text.AsSpan(token.Start, token.Length).SequenceEqual(symbol);
+
+    private string Word(Token token) => token.Kind == TokenKind.Identifier ? text.Substring(token.Start, token.Length) : "";
+}
