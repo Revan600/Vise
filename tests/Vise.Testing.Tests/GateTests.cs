@@ -43,6 +43,41 @@ public sealed class GateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_run_whose_results_name_no_test_is_no_pass()
+    {
+        var verdict = await FullRun(new ScriptedTests(temp, "built, nothing ran\n"), new FakeWorkChanges()).CheckAsync("STATUS: done", Token);
+
+        Assert.False(verdict.Passed);
+        Assert.Contains("name no test that ran", verdict.Feedback);
+    }
+
+    [Fact]
+    public async Task Results_that_cannot_be_read_are_an_error_not_a_crash()
+    {
+        var config = new ProjectConfig { Tests = new TestConfig { Command = "test", Results = new ResultsConfig { Format = "junit", Files = "*.xml" } } };
+        var environment = new ScriptedTests(temp, "done\n");
+        var results = Path.Combine(temp.Root, "results");
+        var runner = new TestRunner(config, new BrokenResults(environment), results);
+
+        var run = await runner.RunAsync(new Dictionary<string, byte[]?>(), [], build: false, Token);
+
+        Assert.Equal(TestRunState.Error, run.State);
+        Assert.Contains("could not be read", run.Reason);
+    }
+
+    // Writes a results file that is not XML into the run's results folder.
+    private sealed class BrokenResults(IEnvironment inner) : IEnvironment
+    {
+        public string Name => inner.Name;
+
+        public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+        {
+            File.WriteAllText(Path.Combine(resultsDirectory, "report.xml"), "<testsuite><testcase");
+            return inner.RunAsync(changes, commands, resultsDirectory, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task A_green_full_run_passes()
     {
         var verdict = await FullRun(new ScriptedTests(temp, "PASS A\n"), new FakeWorkChanges()).CheckAsync("STATUS: done", Token);

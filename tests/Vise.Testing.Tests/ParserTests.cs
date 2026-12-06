@@ -6,6 +6,68 @@ namespace Vise.Testing.Tests;
 public class ParserTests
 {
     [Fact]
+    public void Trx_counts_the_cases_of_a_data_driven_test_once_and_reports_a_crashed_host()
+    {
+        using var results = new TempWorkspace().With("run/a.trx", """
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Results>
+                <UnitTestResult testName="Calc.Rows" outcome="Passed">
+                  <InnerResults>
+                    <UnitTestResult testName="Calc.Rows(1)" outcome="Passed"><Output><StdOut>rate 0.1</StdOut></Output></UnitTestResult>
+                    <UnitTestResult testName="Calc.Rows(2)" outcome="Passed" />
+                  </InnerResults>
+                </UnitTestResult>
+              </Results>
+              <ResultSummary outcome="Failed">
+                <RunInfos><RunInfo outcome="Error"><Text>The active test run was aborted: the test host crashed.</Text></RunInfo></RunInfos>
+              </ResultSummary>
+            </TestRun>
+            """);
+
+        var outcomes = new TrxParser("**/*.trx").Parse(results.Root, "");
+
+        Assert.Equal(["Calc.Rows(1)", "Calc.Rows(2)"], outcomes.Passed);
+        Assert.Equal(["The active test run was aborted: the test host crashed."], outcomes.Problems);
+        Assert.Equal("rate 0.1", outcomes.Output["Calc.Rows(1)"]);
+    }
+
+    [Fact]
+    public void Xunit_reports_failures_outside_any_test()
+    {
+        using var results = new TempWorkspace().With("r.xml", """
+            <assemblies><assembly>
+              <collection><test name="Calc.Adds" result="Pass"><output>sum 3</output></test></collection>
+              <errors><error type="class-cleanup" name="Calc"><failure><message>fixture threw</message></failure></error></errors>
+            </assembly></assemblies>
+            """);
+
+        var outcomes = new XunitParser("**/*.xml").Parse(results.Root, "");
+
+        Assert.Equal(["Calc.Adds"], outcomes.Passed);
+        Assert.Equal(["class-cleanup Calc: fixture threw"], outcomes.Problems);
+        Assert.Equal("sum 3", outcomes.Output["Calc.Adds"]);
+    }
+
+    [Fact]
+    public void JUnit_reads_a_namespace_suite_errors_and_disabled_tests()
+    {
+        using var results = new TempWorkspace().With("report.xml", """
+            <testsuites xmlns="urn:junit"><testsuite name="s" tests="4" disabled="1" failures="0" errors="0">
+              <error message="setUpClass failed" />
+              <testcase classname="calc" name="add"><system-out>3</system-out></testcase>
+              <testcase classname="calc" name="avg" />
+            </testsuite></testsuites>
+            """);
+
+        var outcomes = new JUnitParser("**/*.xml").Parse(results.Root, "");
+
+        Assert.Equal(["calc.add", "calc.avg"], outcomes.Passed);
+        Assert.Equal(1, outcomes.UnnamedPassed);
+        Assert.Equal(["suite s: setUpClass failed"], outcomes.Problems);
+        Assert.Equal("3", outcomes.Output["calc.add"]);
+    }
+
+    [Fact]
     public void Trx_lists_passed_and_failed_tests_with_their_messages()
     {
         using var results = new TempWorkspace().With("run/a.trx", """

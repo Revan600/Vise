@@ -83,6 +83,25 @@ public sealed class RunTestsToolTests : IDisposable
     }
 
     [Fact]
+    public void Output_shows_what_the_passing_tests_of_the_named_classes_wrote()
+    {
+        var outcomes = new Vise.Abstractions.Testing.TestOutcomes(["Shop.CartTests.Total", "Shop.CartTests.Empty", "Shop.TaxTests.Rate"],
+            [new Vise.Abstractions.Testing.TestFailure("Shop.CartTests.Broken", "x")])
+        {
+            Output = new Dictionary<string, string>
+            {
+                ["Shop.CartTests.Total"] = "total 12\nrate 0.1",
+                ["Shop.CartTests.Broken"] = "never shown",
+                ["Shop.TaxTests.Rate"] = "not named",
+            },
+        };
+        var run = new TestRun(TestRunState.Failed, outcomes, null, "1 test(s) failed");
+
+        Assert.Equal("Shop.CartTests.Total: total 12\nShop.CartTests.Total: rate 0.1\n", TestRunText.Written(run, ["CartTests"], 80));
+        Assert.Equal("Shop.CartTests.Total: total 12\n[output cut at 1 lines]\n", TestRunText.Written(run, ["CartTests"], 1));
+    }
+
+    [Fact]
     public async Task The_full_run_gate_runs_the_whole_suite_whatever_the_default()
     {
         var environment = new RecordingEnvironment(temp);

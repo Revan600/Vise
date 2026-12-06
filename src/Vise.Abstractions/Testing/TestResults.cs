@@ -9,6 +9,12 @@ public sealed record TestOutcomes(IReadOnlyList<string> Passed, IReadOnlyList<Te
     public static readonly TestOutcomes None = new([], []);
 
     public int PassedCount => Passed.Count + UnnamedPassed;
+
+    /// <summary>What the results report outside any one test: a test host that crashed, a class that could not be set up.</summary>
+    public IReadOnlyList<string> Problems { get; init; } = [];
+
+    /// <summary>What tests wrote while they ran, by test name, where the results keep it.</summary>
+    public IReadOnlyDictionary<string, string> Output { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>Reads test results in one format; a project picks it by name in its configuration.</summary>

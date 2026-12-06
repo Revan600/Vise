@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml;
 using Vise.Abstractions.Env;
 using Vise.Abstractions.Testing;
 using Vise.Config.Project;
@@ -74,15 +75,36 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
             return new TestRun(TestRunState.Error, TestOutcomes.None, last, Ended(last, "the test command failed"));
         }
 
-        var outcomes = ParserRegistry.Create(tests.Results)?.Parse(results, await File.ReadAllTextAsync(last.LogPath, cancellationToken)) ?? TestOutcomes.None;
+        var parser = ParserRegistry.Create(tests.Results);
+        TestOutcomes outcomes;
+        try
+        {
+            outcomes = parser?.Parse(results, await File.ReadAllTextAsync(last.LogPath, cancellationToken)) ?? TestOutcomes.None;
+        }
+        catch (Exception e) when (e is XmlException or RegexMatchTimeoutException or IOException or UnauthorizedAccessException)
+        {
+            return new TestRun(TestRunState.Error, TestOutcomes.None, last, $"the test results could not be read ({tests.Results.Format}): {e.Message}");
+        }
+
         if (outcomes.Failed.Count > 0)
         {
             return new TestRun(TestRunState.Failed, outcomes, last, $"{outcomes.Failed.Count} test(s) failed");
         }
 
-        return last.ExitCode == 0
-            ? new TestRun(TestRunState.Passed, outcomes, last, $"{outcomes.PassedCount} test(s) passed")
-            : new TestRun(TestRunState.Error, outcomes, last, $"the test command exited with {last.ExitCode} and its results name no failing test");
+        if (outcomes.Problems.Count > 0)
+        {
+            return new TestRun(TestRunState.Error, outcomes, last, $"the results report {outcomes.Problems.Count} problem(s) outside any test: {string.Join("; ", outcomes.Problems.Take(3))}");
+        }
+
+        if (last.ExitCode != 0)
+        {
+            return new TestRun(TestRunState.Error, outcomes, last, $"the test command exited with {last.ExitCode} and its results name no failing test");
+        }
+
+        // Results read from files or lines that name no test at all are no proof of a pass: the path, the format or the selection is wrong.
+        return parser is not null && outcomes.PassedCount == 0
+            ? new TestRun(TestRunState.Error, outcomes, last, $"the test command passed, but its results ({tests.Results.Format}) name no test that ran: check the results path, the format or the selection")
+            : new TestRun(TestRunState.Passed, outcomes, last, $"{outcomes.PassedCount} test(s) passed");
     }
 
     private static CommandSpec Spec(string command, double timeoutMinutes, double silenceMinutes) =>

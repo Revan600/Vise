@@ -12,11 +12,16 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMe
     public ToolSchema Schema { get; } = new(
         Name,
         "Build the project with your changes and run tests: the ones you name, or the project's default tests when you name none. "
-        + "Name the tests that cover your change; the whole suite runs before your work is accepted.",
+        + "Name the tests that cover your change; the whole suite runs before your work is accepted. A run takes a while: make all the "
+        + "fixes you can, then run once for them. To read a value the code computes, have a test write it and run with output true: "
+        + $"what the passing tests you named wrote comes back (up to {MaxOutputLines} lines, where the results keep it).",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
-              "tests":{"type":"array","items":{"type":"string"},"description":"Test or class names, as the project's runner selects them."}}}
+              "tests":{"type":"array","items":{"type":"string"},"description":"Test or class names, as the project's runner selects them."},
+              "output":{"type":"boolean","description":"Also return what the passing tests you named wrote."}}}
             """)!);
+
+    public const int MaxOutputLines = 80;
 
     public ToolAccess Access => ToolAccess.Write;
 
@@ -27,10 +32,16 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMe
         var run = await runner.RunAsync(changes, names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
         memory?.Record(changes, run);
         var text = TestRunText.Format(run) + TestRunText.Adopted(run, work);
+        if (input["output"]?.ToString() is "true" or "True" && names.Count > 0)
+        {
+            text += "--- what the passing tests wrote\n" + TestRunText.Written(run, names, MaxOutputLines);
+        }
+
         if (memory is { Runs: > TestRunMemory.ManyRuns } m)
         {
             text += $"[test run {m.Runs} of this work: each takes a while; make all the fixes you can, then run once for them]\n";
         }
+
         return run.State == TestRunState.Passed ? ToolOutcome.Ok(text) : ToolOutcome.Error(text);
     }
 }
