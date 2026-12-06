@@ -15,12 +15,14 @@ public sealed class RefsTool(IWorkspaceFiles files, CodeIndex index) : ITool
     public ToolSchema Schema { get; } = new(
         "refs",
         "Where a name is used: every occurrence as code, not in comments or strings. With a qualified name (Prices.Total) "
-        + "occurrences with that qualifier, or inside that scope, come first marked exact; the rest match the name only, "
-        + $"so a different thing with the same name may be among them. At most {MaxResults}.",
+        + "the exact ones come first, each saying why: it carries the qualifier, stands inside that scope, or its receiver is "
+        + "declared with that type; the rest match the name only or show another type, or a call passes a number of arguments "
+        + $"no definition takes. arguments keeps only calls passing that many. At most {MaxResults}.",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
               "name":{"type":"string","description":"A name, or a qualified name."},
-              "path":{"type":"string","description":"Only under this file or folder; default the whole workspace."}},
+              "path":{"type":"string","description":"Only under this file or folder; default the whole workspace."},
+              "arguments":{"type":"integer","description":"Only calls passing this many arguments."}},
              "required":["name"]}
             """)!);
 
@@ -30,7 +32,7 @@ public sealed class RefsTool(IWorkspaceFiles files, CodeIndex index) : ITool
     {
         var name = ToolInput.RequiredString(input, "name");
         var under = ToolInput.String(input, "path") is { Length: > 0 } path ? files.Normalize(path) : "";
-        var found = index.References(name, under, MaxResults + 1);
+        var found = index.References(name, under, MaxResults + 1, ToolInput.Int(input, "arguments"));
         if (found.Count == 0)
         {
             return Task.FromResult(ToolOutcome.Ok($"no occurrence of {name} in code"));
@@ -41,7 +43,7 @@ public sealed class RefsTool(IWorkspaceFiles files, CodeIndex index) : ITool
         foreach (var r in found.Take(MaxResults))
         {
             var line = r.Text.Length <= MaxLineChars ? r.Text : r.Text[..MaxLineChars] + "...";
-            text.Append(r.Path).Append(':').Append(r.Line).Append(qualified ? r.Exact ? " exact: " : " name only: " : ": ").Append(line).Append('\n');
+            text.Append(r.Path).Append(':').Append(r.Line).Append(qualified ? $" {(r.Exact ? "exact" : "not exact")} ({r.Why}): " : ": ").Append(line).Append('\n');
         }
 
         if (found.Count > MaxResults)

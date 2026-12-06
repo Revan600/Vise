@@ -14,7 +14,7 @@ public readonly record struct DefinitionAt(IndexedFile File, Definition Definiti
 public sealed class TreeIndex
 {
     /// <summary>Changes whenever the engine would find different definitions in the same text; part of every key.</summary>
-    public const int EngineVersion = 1;
+    public const int EngineVersion = 2;
 
     private readonly Dictionary<string, IndexedFile> byPath;
     private readonly Dictionary<string, List<DefinitionAt>> byName = new(StringComparer.Ordinal);

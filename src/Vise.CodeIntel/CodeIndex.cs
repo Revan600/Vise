@@ -4,8 +4,13 @@ using Vise.CodeIntel.Index;
 
 namespace Vise.CodeIntel;
 
-/// <param name="Exact">The occurrence carries the asked qualifier or stands inside its scope; otherwise the name alone matched.</param>
-public readonly record struct Reference(string Path, int Line, string Text, bool Exact);
+/// <param name="Exact">The occurrence is the asked one: it carries the qualifier, stands inside that scope, or its receiver is declared with that type.</param>
+/// <param name="Why">
+/// <c>qualifier</c>, <c>scope</c>, <c>type</c>; <c>name</c> when only the name matched; <c>other type</c> when the receiver
+/// is declared with another type; <c>arguments</c> when a call passes a number of arguments no definition of the query takes.
+/// </param>
+/// <param name="Arguments">The number of arguments when the occurrence is a call.</param>
+public readonly record struct Reference(string Path, int Line, string Text, bool Exact, string Why, int? Arguments);
 
 /// <summary>
 /// What the code tools ask: definitions of a file, definitions by name, occurrences of a name. The base index is built
@@ -14,9 +19,11 @@ public readonly record struct Reference(string Path, int Line, string Text, bool
 public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read, IndexBuilder builder)
 {
     private static readonly string[] Separators = ["::", "."];
+    private static readonly string[] MemberAccess = [".", "->", "?."];
     private readonly Lazy<TreeIndex> baseTree = new(baseIndex);
     private readonly Dictionary<string, IndexedFile> parsedChanges = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
+    private readonly Dictionary<string, (Languages.LanguageDefinition Language, TokenPattern[] Patterns)> declarationPatterns = new(StringComparer.Ordinal);
 
     public IndexedFile? File(string path)
     {
@@ -60,12 +67,16 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
     }
 
     /// <summary>
-    /// Identifier tokens spelled as the query's name, outside comments and strings, in indexed files under <paramref name="under"/>.
-    /// With a qualifier, an occurrence is exact when that qualifier stands before it or it lies inside a definition of that scope.
+    /// Identifier tokens spelled as the query's name, outside comments and strings, in indexed files under <paramref name="under"/>;
+    /// with <paramref name="arguments"/>, only calls passing that many. With a qualifier, exact ones come first.
     /// </summary>
-    public IReadOnlyList<Reference> References(string query, string under, int limit)
+    public IReadOnlyList<Reference> References(string query, string under, int limit, int? arguments = null)
     {
         var (qualifier, name) = Split(query);
+        var segment = Split(qualifier).Name;
+        var ranges = qualifier.Length == 0
+            ? []
+            : Find(query).Where(a => a.Definition.MinArguments >= 0).Select(a => (a.Definition.MinArguments, a.Definition.MaxArguments)).ToList();
         var result = new List<Reference>();
         foreach (var path in Paths().Where(p => under.Length == 0 || p == under || p.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
         {
@@ -81,9 +92,13 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
             }
 
             var lines = text.Split('\n');
-            var tokens = new Lexer(language).Tokenize(text);
-            var scopes = qualifier.Length == 0 ? [] : File(path)?.Definitions.Where(d => StartsWithScope(d.Qualified, qualifier)).ToList() ?? [];
-            for (var i = 0; i < tokens.Count && result.Count < limit; i++)
+            var structure = FileStructure.Build(text, new Lexer(language).Tokenize(text), language);
+            var tokens = structure.CodeSpan;
+            var definitions = File(path)?.Definitions ?? [];
+            var scopes = qualifier.Length == 0 ? [] : definitions.Where(d => StartsWithScope(d.Qualified, qualifier)).ToList();
+            var definedAt = definitions.Where(d => d.Name == name).Select(d => d.Line).ToHashSet();
+            DeclaredTypes? types = null;
+            for (var i = 0; i < tokens.Length && result.Count < limit; i++)
             {
                 var token = tokens[i];
                 if (token.Kind != TokenKind.Identifier || !text.AsSpan(token.Start, token.Length).SequenceEqual(name))
@@ -91,10 +106,44 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
                     continue;
                 }
 
-                var exact = qualifier.Length > 0
-                    && ((i >= 2 && IsSeparator(text, tokens[i - 1]) && QualifierEndsAt(text, tokens, i - 2, qualifier))
-                        || scopes.Any(d => d.Line <= token.Line && token.Line <= d.EndLine));
-                result.Add(new Reference(path, token.Line, lines[token.Line - 1].Trim(), exact));
+                // A definition's own parameter list is not a call.
+                var call = definedAt.Contains(token.Line) ? null : Arguments.OfCall(tokens, text, i);
+                if (arguments is { } wanted && call != wanted)
+                {
+                    continue;
+                }
+
+                var why = "name";
+                if (qualifier.Length > 0)
+                {
+                    if (i >= 2 && IsSeparator(text, tokens[i - 1]) && Is(text, tokens[i - 2], segment))
+                    {
+                        why = "qualifier";
+                    }
+                    else if (scopes.Any(d => d.Line <= token.Line && token.Line <= d.EndLine))
+                    {
+                        why = "scope";
+                    }
+                    else if (i >= 2 && IsMember(text, tokens[i - 1]) && tokens[i - 2].Kind == TokenKind.Identifier)
+                    {
+                        types ??= new DeclaredTypes(structure, Declarations(language));
+                        var receiver = text.Substring(tokens[i - 2].Start, tokens[i - 2].Length);
+                        why = types.Of(receiver, token.Line) switch
+                        {
+                            null => "name",
+                            var type when type == segment => "type",
+                            _ => "other type",
+                        };
+                    }
+                }
+
+                var exact = why is "qualifier" or "scope" or "type";
+                if (exact && call is { } count && ranges.Count > 0 && !ranges.Any(r => count >= r.MinArguments && count <= r.MaxArguments))
+                {
+                    (exact, why) = (false, "arguments");
+                }
+
+                result.Add(new Reference(path, token.Line, lines[token.Line - 1].Trim(), exact, why, call));
             }
         }
 
@@ -162,10 +211,22 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
     private static bool IsSeparator(string text, Token token) =>
         token.Kind == TokenKind.Symbol && Separators.Any(s => text.AsSpan(token.Start, token.Length).SequenceEqual(s));
 
-    // The tokens ending at `last` spell the qualifier's last segment (A in N::A::f).
-    private static bool QualifierEndsAt(string text, List<Token> tokens, int last, string qualifier)
+    private static bool Is(string text, Token token, string word) =>
+        token.Kind == TokenKind.Identifier && text.AsSpan(token.Start, token.Length).SequenceEqual(word);
+
+    private static bool IsMember(string text, Token token) =>
+        token.Kind == TokenKind.Symbol && MemberAccess.Any(s => text.AsSpan(token.Start, token.Length).SequenceEqual(s));
+
+    private TokenPattern[] Declarations(Languages.LanguageDefinition language)
     {
-        var segment = Split(qualifier).Name;
-        return tokens[last].Kind == TokenKind.Identifier && text.AsSpan(tokens[last].Start, tokens[last].Length).SequenceEqual(segment);
+        lock (gate)
+        {
+            if (!declarationPatterns.TryGetValue(language.Name, out var patterns) || patterns.Language != language)
+            {
+                declarationPatterns[language.Name] = patterns = (language, [.. language.Declarations.Select(d => TokenPattern.Declaration(d, language))]);
+            }
+
+            return patterns.Patterns;
+        }
     }
 }

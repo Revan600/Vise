@@ -4,7 +4,9 @@ namespace Vise.CodeIntel.Engine;
 
 /// <param name="Qualified">The name with its enclosing scopes and its own written qualifier: <c>ns::A::f</c>.</param>
 /// <param name="EndLine">The last line of the definition's body, or of its statement when it has none.</param>
-public sealed record Definition(string Kind, string Name, string Qualified, int Line, int EndLine);
+/// <param name="MinArguments">The fewest arguments a call passes, or -1 when the definition takes no parameter list.</param>
+/// <param name="MaxArguments">The most arguments a call passes; <see cref="int.MaxValue"/> for a variadic one, -1 when unknown.</param>
+public sealed record Definition(string Kind, string Name, string Qualified, int Line, int EndLine, int MinArguments = -1, int MaxArguments = -1);
 
 /// <summary>Applies a language's definition rules to the statements of a file, first matching rule per statement.</summary>
 public sealed class DefinitionFinder
@@ -12,11 +14,13 @@ public sealed class DefinitionFinder
     private const string TopLevel = "file";
     private readonly (DefinitionRule Rule, TokenPattern Pattern, TokenPattern? After)[] rules;
     private readonly string separator;
+    private readonly IReadOnlyList<string> implicitParameters;
 
     public DefinitionFinder(LanguageDefinition language)
     {
         rules = [.. language.Definitions.Select(r => (r, new TokenPattern(r.Pattern, language), r.After is null ? null : new TokenPattern(r.After, language)))];
         separator = language.Qualifiers.Count > 0 ? language.Qualifiers[0] : ".";
+        implicitParameters = language.ImplicitParameters;
     }
 
     public List<Definition> Find(FileStructure structure)
@@ -80,7 +84,8 @@ public sealed class DefinitionFinder
         {
             var written = name.Qualifier.Length > 0 ? name.Qualifier + name.Separator + name.Name : name.Name;
             var qualified = scope.Length > 0 ? scope + separator + written : written;
-            found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine));
+            var (min, max) = Arguments.OfDefinition(tokens, text, name.End, implicitParameters);
+            found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine, min, max));
         }
 
         return true;

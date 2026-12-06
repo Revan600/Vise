@@ -19,6 +19,7 @@ keywords: [
   function, global, goto, if, implements, include, instanceof, insteadof, interface, isset, list, match, namespace, new, or,
   print, private, protected, public, readonly, require, return, static, switch, throw, trait, try, unset, use, var, while,
   xor, yield]
+declarations: ['{type} {name}', '{name} = new {type}']
 definitions:
   - { kind: namespace, pattern: "namespace {name:qualified}", at: any }
   - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true, exclude: ["new"] }

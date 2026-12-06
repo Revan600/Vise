@@ -20,6 +20,7 @@ keywords: [
   as, break, class, continue, do, else, false, for, fun, if, in, interface, is, null, object, package, return, super, this,
   throw, true, try, typealias, typeof, val, var, when, while, by, catch, constructor, delegate, dynamic, field, file,
   finally, get, import, init, param, property, receiver, set, setparam, where]
+declarations: ['{name} : {type}', '{name} = {type} (']
 definitions:
   - { kind: package, pattern: "package {name:qualified}", body: none }
   - { kind: interface, pattern: "interface {name} *", at: any, scope: true, exclude: ["="] }

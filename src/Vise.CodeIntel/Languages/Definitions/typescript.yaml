@@ -8,6 +8,7 @@ keywords: [
   typeof, var, void, while, with, yield, async, of, get, set, interface, type, enum, namespace, module, declare, abstract,
   implements, private, protected, public, readonly, keyof, infer, is, as, satisfies, override, any, unknown, never,
   number, string, boolean, symbol, bigint, object, undefined]
+declarations: ['{name} \?? : {type}']
 definitions:
   - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true }
   - { kind: alias, pattern: "type {name} <...>? =", at: any, body: none }

@@ -6,7 +6,7 @@ namespace Vise.CodeIntel.Engine;
 /// A captured name: its tokens, the name itself, the qualifier written before it (<c>A::B</c> in <c>A::B::f</c>) and the
 /// separator between them as written.
 /// </summary>
-public readonly record struct NameMatch(int Start, int End, string Name, string Qualifier, string Separator = "");
+public readonly record struct NameMatch(int Start, int End, string Name, string Qualifier, string Separator = "", string Type = "");
 
 /// <summary>
 /// A pattern over tokens, space-separated elements:
@@ -15,7 +15,7 @@ public readonly record struct NameMatch(int Start, int End, string Name, string 
 /// <c>{name:qualified}</c> takes <c>A::B::f</c>, <c>~A</c>, <c>operator ==</c> too; <c>{name:scoped}</c> only a name
 /// with a qualifier.</item>
 /// <item><c>{ident}</c> any identifier, keywords included; <c>{ident:qualified}</c> a qualified one; <c>{literal}</c> a
-/// number or a string.</item>
+/// number or a string; <c>{type}</c> a qualified type name, captured as the declared type.</item>
 /// <item><c>(...)</c>, <c>[...]</c>, <c>{...}</c>, <c>&lt;...&gt;</c> a balanced group.</item>
 /// <item><c>*</c> any tokens, as few as possible.</item>
 /// <item><c>a|b</c> one of the words or symbols; anything else is itself.</item>
@@ -35,6 +35,7 @@ public sealed class TokenPattern
         Ident,
         QualifiedIdent,
         Value,
+        TypeName,
         Group,
         Any,
     }
@@ -54,6 +55,15 @@ public sealed class TokenPattern
         }
 
         Captures = elements.Any(e => e.Kind is Kind.Name or Kind.WordName or Kind.QualifiedName or Kind.ScopedName);
+    }
+
+    /// <summary>A declaration pattern: one <c>{name}</c> for the variable and one <c>{type}</c> for its type.</summary>
+    public static TokenPattern Declaration(string pattern, LanguageDefinition language)
+    {
+        var compiled = new TokenPattern(pattern, language);
+        return compiled.Captures && compiled.elements.Count(e => e.Kind == Kind.TypeName) == 1
+            ? compiled
+            : throw new LanguageDefinitionException($"{language.Name}: declaration '{pattern}' needs one {{name}} and one {{type}}");
     }
 
     /// <summary>False for a pattern that only marks an unnamed block, such as <c>enum {</c>.</summary>
@@ -140,26 +150,37 @@ public sealed class TokenPattern
                     return -1;
                 }
 
-                name = new NameMatch(at, at + 1, text.Substring(tokens[at].Start, tokens[at].Length), "");
+                name = name with { Start = at, End = at + 1, Name = text.Substring(tokens[at].Start, tokens[at].Length), Qualifier = "", Separator = "" };
                 return at + 1;
-            case Kind.QualifiedName or Kind.ScopedName or Kind.QualifiedIdent:
-                var end = Qualified(tokens, text, at, element.Kind != Kind.QualifiedIdent, out var last);
+            case Kind.QualifiedName or Kind.ScopedName or Kind.QualifiedIdent or Kind.TypeName:
+                var end = Qualified(tokens, text, at, element.Kind is Kind.QualifiedName or Kind.ScopedName or Kind.TypeName, out var last);
                 if (end < 0 || (element.Kind == Kind.ScopedName && last == at))
                 {
                     return -1;
                 }
 
+                if (element.Kind == Kind.TypeName)
+                {
+                    name = name with { Type = text.Substring(tokens[last].Start, tokens[last].Length) };
+                }
+
                 // A type name takes its template arguments: AArray<BYTE, BYTE>.
-                if (element.Kind == Kind.QualifiedIdent && end < tokens.Length && Is(tokens[end], text, "<") && Group(tokens, text, end, '<', '>') is > 0 and var afterArgs)
+                if (element.Kind is Kind.QualifiedIdent or Kind.TypeName && end < tokens.Length && Is(tokens[end], text, "<") && Group(tokens, text, end, '<', '>') is > 0 and var afterArgs)
                 {
                     end = afterArgs;
                 }
 
-                if (element.Kind != Kind.QualifiedIdent)
+                if (element.Kind is Kind.QualifiedName or Kind.ScopedName)
                 {
                     var separator = last > at ? Separator(tokens, text, last) : -1;
-                    name = new NameMatch(at, end, SegmentName(tokens, text, last, end), separator < 0 ? "" : Join(tokens, text, at, separator),
-                        separator < 0 ? "" : text.Substring(tokens[separator].Start, tokens[separator].Length));
+                    name = name with
+                    {
+                        Start = at,
+                        End = end,
+                        Name = SegmentName(tokens, text, last, end),
+                        Qualifier = separator < 0 ? "" : Join(tokens, text, at, separator),
+                        Separator = separator < 0 ? "" : text.Substring(tokens[separator].Start, tokens[separator].Length),
+                    };
                 }
 
                 return end;
@@ -340,6 +361,7 @@ public sealed class TokenPattern
             "{name:qualified}" => new Element(Kind.QualifiedName, [], default, default, optional),
             "{name:scoped}" => new Element(Kind.ScopedName, [], default, default, optional),
             "{literal}" => new Element(Kind.Value, [], default, default, optional),
+            "{type}" => new Element(Kind.TypeName, [], default, default, optional),
             "{ident}" => new Element(Kind.Ident, [], default, default, optional),
             "{ident:qualified}" => new Element(Kind.QualifiedIdent, [], default, default, optional),
             "*" => new Element(Kind.Any, [], default, default, false),

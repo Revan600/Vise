@@ -18,6 +18,7 @@ valueBracesInStatementAfter: ["=", ":="]
 keywords: [
   break, case, chan, const, continue, default, defer, else, fallthrough, for, func, go, goto, if, import, interface, map,
   package, range, return, select, struct, switch, type, var]
+declarations: ['{name} \*? {type}', '{name} := &? {type} {', '{name} := new ( {type}']
 definitions:
   - { kind: package, pattern: "package {name}", body: none }
   - { kind: method, pattern: "func (...) {name} [...]? (" }

@@ -37,6 +37,8 @@ public sealed class FileStructure
     /// <summary>The tokens outside preprocessor directives.</summary>
     public IReadOnlyList<Token> Code => code;
 
+    public ReadOnlySpan<Token> CodeSpan => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code);
+
     public IReadOnlyList<Token> Directives => directives;
 
     public string Text => text;

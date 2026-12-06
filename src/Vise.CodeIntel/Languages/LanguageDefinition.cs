@@ -128,6 +128,12 @@ public sealed record LanguageDefinition
 
     public IReadOnlyList<DefinitionRule> Definitions { get; init; } = [];
 
+    /// <summary>First parameters a call does not pass, such as <c>self</c>.</summary>
+    public IReadOnlyList<string> ImplicitParameters { get; init; } = [];
+
+    /// <summary>Patterns of a variable declared with a type: <c>{type} {name}</c>, <c>{name} : {type}</c>, <c>{name} = new {type}</c>.</summary>
+    public IReadOnlyList<string> Declarations { get; init; } = [];
+
     /// <summary>Hash of the definition's source text; part of every cache key built from it.</summary>
     public string Hash { get; init; } = "";
 

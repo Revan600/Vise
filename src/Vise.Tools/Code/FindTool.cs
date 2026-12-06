@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
 using Vise.CodeIntel;
+using Vise.CodeIntel.Engine;
 using Vise.Tools.Files;
 
 namespace Vise.Tools.Code;
@@ -39,7 +40,7 @@ public sealed class FindTool(CodeIndex index) : ITool
         foreach (var at in found.Take(MaxResults))
         {
             text.Append(at.File.Path).Append(':').Append(at.Definition.Line).Append('-').Append(at.Definition.EndLine)
-                .Append(' ').Append(at.Definition.Kind).Append(' ').Append(at.Definition.Qualified).Append('\n');
+                .Append(' ').Append(at.Definition.Kind).Append(' ').Append(at.Definition.Qualified).Append(Arity(at.Definition)).Append('\n');
         }
 
         if (found.Count > MaxResults)
@@ -63,4 +64,10 @@ public sealed class FindTool(CodeIndex index) : ITool
 
         return Task.FromResult(ToolOutcome.Ok(text.ToString()));
     }
+
+    private static string Arity(Definition d) => d.MinArguments < 0
+        ? ""
+        : d.MaxArguments == int.MaxValue ? $" ({d.MinArguments}+ args)"
+        : d.MinArguments == d.MaxArguments ? $" ({d.MinArguments} args)"
+        : $" ({d.MinArguments}-{d.MaxArguments} args)";
 }

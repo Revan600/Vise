@@ -8,7 +8,7 @@ namespace Vise.CodeIntel.Index;
 /// </summary>
 public static class IndexFormat
 {
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2;
     private static readonly byte[] Magic = "VIDX"u8.ToArray();
 
     public static void Write(Stream stream, TreeIndex index)
@@ -27,7 +27,7 @@ public static class IndexFormat
         }
 
         var files = index.Files.Select(f => (Path: Id(f.Path), Hash: Id(f.Hash), Language: Id(f.LanguageHash),
-            Definitions: f.Definitions.Select(d => (Kind: Id(d.Kind), Name: Id(d.Name), Qualified: Id(d.Qualified), d.Line, d.EndLine)).ToList())).ToList();
+            Definitions: f.Definitions.Select(d => (Kind: Id(d.Kind), Name: Id(d.Name), Qualified: Id(d.Qualified), d.Line, d.EndLine, d.MinArguments, d.MaxArguments)).ToList())).ToList();
 
         using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
         writer.Write(Magic);
@@ -53,6 +53,8 @@ public static class IndexFormat
                 writer.Write(d.Qualified);
                 writer.Write(d.Line);
                 writer.Write(d.EndLine);
+                writer.Write(d.MinArguments);
+                writer.Write(d.MaxArguments);
             }
         }
     }
@@ -82,7 +84,8 @@ public static class IndexFormat
                 var definitions = new Definition[reader.ReadInt32()];
                 for (var d = 0; d < definitions.Length; d++)
                 {
-                    definitions[d] = new Definition(table[reader.ReadInt32()], table[reader.ReadInt32()], table[reader.ReadInt32()], reader.ReadInt32(), reader.ReadInt32());
+                    definitions[d] = new Definition(
+                        table[reader.ReadInt32()], table[reader.ReadInt32()], table[reader.ReadInt32()], reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
                 }
 
                 files[f] = new IndexedFile(path, hash, language, definitions);
