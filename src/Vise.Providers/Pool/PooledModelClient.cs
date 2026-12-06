@@ -36,6 +36,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     private ProviderSeat? seat;
     private int steps;
 
+    // The current client gives a failing provider up after switchAfter failures (there was somewhere to move when it was made).
+    private bool givesUp;
+
     // Messages before this index came from another provider: their thinking and signatures are not sent on.
     private int foreignBefore;
 
@@ -92,12 +95,27 @@ public sealed class PooledModelClient : IModelClient, IDisposable
             {
                 return await current!.SendAsync(Clean(request), cancellationToken);
             }
-            catch (ProviderException e) when (pool is not null && pool.CanSwitch(current!.Provider) && Next(e) is { } next)
+            catch (ProviderException e) when (pool is not null && givesUp)
             {
-                observer.Switched(steps, current.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
-                seat?.Dispose();
-                seat = next.Seat;
-                await UseAsync(next.Pick, request.Messages.Count, cancellationToken);
+                if (Next(e) is { } next)
+                {
+                    observer.Switched(steps, current!.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
+                    seat?.Dispose();
+                    seat = next.Seat;
+                    await UseAsync(next.Pick, request.Messages.Count, cancellationToken);
+                    continue;
+                }
+
+                // The others went busy, cool or given up since: a passing failure is waited out here, a spent account is not.
+                if (e.Failure != ProviderFailure.Transient)
+                {
+                    throw;
+                }
+
+                observer.Switched(steps, current!.Provider, currentPick.Settings.Name, currentPick.Settings.Model,
+                    $"nowhere to move after '{e.Message}': staying, its failures waited out");
+                current = await create(currentPick.Settings, currentPick.Key, cancellationToken);
+                givesUp = false;
             }
         }
     }
@@ -109,9 +127,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     {
         var started = time.GetTimestamp();
         var pick = wanted;
+        var passed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var taken = ProviderSeat.TryTake(seatsDir, pick.Settings, run);
-        while (taken is null && pool is not null && pool.CanSwitch(pick.Settings.Name)
-               && pool.NextAfter(pick.Settings.Name, null, "busy") is { } other)
+        while (taken is null && pool is not null && pool.NextAfter(pick.Settings.Name, null, "busy", passed) is { } other)
         {
             observer.Switched(steps, pick.Settings.Name, other.Settings.Name, other.Settings.Model,
                 $"busy: all {pick.Settings.MaxConcurrent} seat(s) of {pick.Settings.Name} taken by other runs");
@@ -158,12 +176,14 @@ public sealed class PooledModelClient : IModelClient, IDisposable
 
         current = await create(pick.Settings, pick.Key, cancellationToken);
         currentPick = pick;
+        givesUp = pool?.CanSwitch(pick.Settings.Name) == true;
     }
 
     // The next provider with a free seat: the failed one cools down, busy ones are only skipped.
     private (PoolPick Pick, ProviderSeat Seat)? Next(ProviderException failure)
     {
-        var pick = pool!.NextAfter(current!.Provider, failure.Failure, failure.Message);
+        var passed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pick = pool!.NextAfter(current!.Provider, failure.Failure, failure.Message, passed);
         while (pick is not null)
         {
             if (ProviderSeat.TryTake(seatsDir, pick.Settings, run) is { } free)
@@ -171,7 +191,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
                 return (pick, free);
             }
 
-            pick = pool.NextAfter(pick.Settings.Name, null, "busy");
+            pick = pool.NextAfter(pick.Settings.Name, null, "busy", passed);
         }
 
         return null;

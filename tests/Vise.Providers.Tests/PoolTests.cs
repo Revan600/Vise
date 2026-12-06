@@ -129,6 +129,8 @@ public sealed class PoolTests : IDisposable
         Health().Cool("cool", clock.Now.AddMinutes(5), "test");
 
         Assert.Equal("ok", pool.Pick()!.Settings.Name);
+        Assert.False(pool.CanSwitch("ok"));
+        Assert.Null(pool.NextAfter("ok", ProviderFailure.Transient, "502"));
         Assert.Null(pool.Pick());
     }
 
@@ -242,6 +244,45 @@ public sealed class PoolTests : IDisposable
         await author.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
         Assert.Equal(["seat a 0", "seat a 0"], authorSays.Lines);
         Assert.Null(ProviderSeat.TryTake(Seats, single, "third"));
+    }
+
+    [Fact]
+    public async Task Providers_found_busy_at_the_start_are_still_there_for_a_failure_later()
+    {
+        var a = Provider("a", seats: 1);
+        var holder = ProviderSeat.TryTake(Seats, a, "other");
+        var models = new Dictionary<string, FakeModel> { ["a"] = new("a"), ["b"] = new("b", new ProviderException("b: 3 failed requests in a row")) };
+        var observer = new Observer();
+        using var client = await Open(new PoolPick(a, "k"), Pool([a, Provider("b")]), models, observer);
+        holder!.Dispose();
+
+        var reply = await client.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
+
+        Assert.Equal("a", ((TextBlock)reply.Content[0]).Text);
+        Assert.Equal(["switch 0 a>b", "seat b -1", "switch 1 b>a"], observer.Lines);
+    }
+
+    [Fact]
+    public async Task The_last_provider_left_is_waited_out_on_a_passing_failure_and_given_up_on_a_spent_account()
+    {
+        // Both runs start with somewhere to move (c); c cools down before they fail.
+        Health().Cool("b", clock.Now.AddMinutes(30), "earlier");
+        var made = 0;
+        Task<IModelClient> Create(ProviderSettings s, string _, CancellationToken __) =>
+            Task.FromResult<IModelClient>(++made == 1 ? new FakeModel(s.Name, new ProviderException("a: 3 failed requests in a row")) : new FakeModel(s.Name));
+        var observer = new Observer();
+        using var client = await PooledModelClient.OpenAsync(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("b"), Provider("c")]), Create, Seats, "z",
+            observer, clock, (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+        var models = new Dictionary<string, FakeModel> { ["a"] = new("a", new ProviderException("no balance", ProviderFailure.Account)), ["c"] = new("c") };
+        using var spent = await Open(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("c")]), models, new Observer());
+        Health().Cool("c", clock.Now.AddMinutes(30), "meanwhile");
+
+        var reply = await client.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
+
+        Assert.Equal("a", ((TextBlock)reply.Content[0]).Text);
+        Assert.Equal(2, made);
+        Assert.Contains("switch 1 a>a", observer.Lines);
+        await Assert.ThrowsAsync<ProviderException>(() => spent.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken));
     }
 
     [Fact]
