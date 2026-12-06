@@ -45,8 +45,7 @@ public sealed class TestTaskTests : IDisposable
     {
         get
         {
-            Assert.SkipWhen(ShopRepository.LocalPython is null, "no Python on this machine");
-            return ShopRepository.LocalPython!;
+            return global::Vise.TestSupport.LocalPython.Require(Assert.Skip);
         }
     }
 

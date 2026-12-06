@@ -31,7 +31,7 @@ public sealed class LocalEnvironmentTests : IDisposable
         return new LocalEnvironment("local", buildArea, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add, sources);
     }
 
-    private static CommandSpec Python(string code) => new($"python -c \"{code}\"", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    private static CommandSpec Python(string code) => new($"{LocalPython.Require(Assert.Skip)} -c \"{code}\"", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 
     [Fact]
     public async Task Build_output_the_version_control_ignores_the_project_excludes_or_binaries_stay_out_of_the_work()

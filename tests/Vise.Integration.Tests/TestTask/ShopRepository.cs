@@ -37,7 +37,7 @@ public sealed class ShopRepository : IDisposable
         """;
 
     /// <summary>The interpreter this machine runs Python with, or null without one.</summary>
-    public static string? LocalPython { get; } = FindPython();
+    public static string? LocalPython => Vise.TestSupport.LocalPython.Command;
 
     /// <summary>Writes the shop and commits it with <c>.vise/vise.json</c> from <paramref name="config"/>.</summary>
     public static ShopRepository Create(JsonObject config, IReadOnlyDictionary<string, string>? extraFiles = null)
@@ -126,26 +126,5 @@ public sealed class ShopRepository : IDisposable
                         self.assertGreater(item.price(1), 0, item.NAME)
 
             """);
-    }
-
-    private static string? FindPython()
-    {
-        foreach (var name in OperatingSystem.IsWindows() ? new[] { "python", "python3" } : ["python3", "python"])
-        {
-            try
-            {
-                using var process = Process.Start(new ProcessStartInfo(name, "--version") { RedirectStandardOutput = true, RedirectStandardError = true });
-                process!.WaitForExit(10_000);
-                if (process.ExitCode == 0)
-                {
-                    return name;
-                }
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-            }
-        }
-
-        return null;
     }
 }
