@@ -1,0 +1,85 @@
+# Configuration
+
+Three files, all JSON with comments and trailing commas allowed; property names match without case.
+
+- `.vise/vise.json` - the project's configuration, under version control.
+- `.vise/local.json` - this machine's settings over it, out of version control (`vise init` adds it to `.vise/.gitignore`).
+  An object in `local.json` goes into the same object of `vise.json` key by key; a value or a list replaces it.
+- `~/.vise/providers.json` - the models this machine may use. The Vise home is `VISE_HOME` when it is set.
+
+## .vise/vise.json
+
+```jsonc
+{
+  "tests": {
+    "command": "dotnet test {selection}",
+    "selection": { "format": "--filter \"{items}\"", "item": "FullyQualifiedName~{name}", "separator": "|" },
+    "results": { "format": "trx", "files": "**/*.trx" },
+    "files": ["tests/**"]
+  },
+  "build": { "command": "dotnet build -c Release" },
+  "review": { "provider": "reviewer-model" }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `environment` | `local` | Which of `environments` builds and tests the work. |
+| `environments.<name>.kind` | `local` | `local` (a folder of this machine), `script` (a script you provide) or `ssh` (a folder of another machine). |
+| `environments.<name>.buildArea` | `.` | The folder the work is applied to while it builds and tests; relative to the project root, or a folder on the ssh host. |
+| `environments.<name>.watchSources` | `true` | `local`: source files the build writes (code generators) come into the work. Only from a run that built; files the version control ignores, binaries and `ignoreWritten` stay out. |
+| `environments.<name>.ignoreWritten` | `[]` | `local`: globs of files a build writes that the work never takes. |
+| `environments.<name>.script` | | `script`: how to start the script; `{session}`, `{environment}`, `{project}`, `{run}`, `{changes}`, `{results}` become this run's values. |
+| `environments.<name>.host`, `port`, `user`, `keyFile`, `hostKey`, `sync` | `22`, ..., `none` | `ssh`: the machine; `hostKey` pins `SHA256:...`; `sync: manifest` brings the remote area to the project's base before each run. |
+| `build.command` | | Run before the tests; its failure is a failed build. `timeoutMinutes` (30) and `silenceMinutes` (10) stop it. |
+| `tests.command` | | The test command; `{selection}` becomes the names the agent asks for, or `defaultSelection`. |
+| `tests.selection` | | How names become a selection: `format` around `{items}`, each `item` with `{name}`, joined by `separator`; `namePattern` limits what a name may hold. |
+| `tests.results.format` | `exit-code` | `exit-code`, `lines` (with `passPattern`, `failPattern`), `junit`, `trx` or `xunit` (with `files`, a glob of the result files). |
+| `tests.files` | `[]` | Globs of test files: changes to them go through the `test-changes` gate. |
+| `tests.baseCheck` | `true` | Before the first step, run the tests the brief names on the base, so failures that were there before are known. |
+| `tests.assertionPattern`, `skipPattern`, `oppositePairs` | | What an assertion, a turned-off test and an inverted expectation look like. |
+| `gates` | `red-tests`, `full-run`, `test-changes`, `do-not-touch`, `review` | What a done report must pass, in order. |
+| `review.provider` | | The reviewer's provider; none means the work ends unreviewed. `rounds` (3): rounds before it ends blocked. `pack` (`true`): facts the harness collects for the reviewer. |
+| `trees` | `{}` | Reference trees, name to folder (`~` and relative folders allowed): sources the agent may search and read but not change. |
+| `code.fallbackEncodings` | `[]` | Encodings tried after UTF-8, such as `gb18030`. `cacheLimitMegabytes` (1024) caps the code index cache. |
+| `prompts.includeRoots` | `[]` | Folders `@file.md` includes in briefs may read from; `maxDepth` (8), `maxChars` (400000). |
+| `prompts.preloadChars` | `60000` | How much of what the brief names is read for the agent before its first step. |
+| `prompts.terse` | `false` | Ask the model to keep its private reasoning short. |
+| `prompts.batchNudge` | `false` | Remind the model to batch reads, greps and edits after single calls in a row. |
+| `history.trim` | `true` | Old tool results become stubs once a prompt reaches `triggerTokens` (180000), keeping the newest `keepTokens` (40000). |
+| `tools.disable` | `[]` | Built-in tools to leave out; a project tool of `.vise/tools/<name>.json` may take a freed name. |
+| `tools.describe.<tool>` | | `description` replaces a tool's description, `note` is appended to it. |
+| `tools.grep` | | `maxPerFile` (20), `budgetChars` (8000), `maxContext` (20), `maxLineChars` (300), `symbolCards` (`true`), `cardUses`, `cardMentions`, and `annotate` rules that name the block a match stands in. |
+| `tools.read.outlineOverChars` | `12000` | A larger file read without a range answers with its outline. |
+
+Project languages for the code index go in `.vise/languages/*.yaml`; a file of a built-in language's name replaces it,
+and one may `extends` another.
+
+## ~/.vise/providers.json
+
+```jsonc
+{
+  "providers": [
+    { "name": "my-model", "api": "anthropic", "url": "https://api.anthropic.com/v1/messages", "model": "...",
+      "thinking": "budget", "effort": "high", "promptCache": true },
+    { "name": "router", "api": "openAi", "url": "https://openrouter.ai/api/v1/chat/completions", "model": "...",
+      "thinking": "openRouter", "routing": { "quantizations": ["fp8"] }, "maxConcurrent": 2 }
+  ],
+  "pool": { "switchAfter": 3, "cooldownMinutes": 15, "accountCooldownMinutes": 60 }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name`, `api`, `url`, `model` | | The provider: `api` is `anthropic` (Messages) or `openAi` (chat completions). |
+| `thinking` | `none` | How it is asked to reason. `none`: no reasoning field. `budget`: Anthropic's thinking with a token budget from `effort`. `effort`: thinking with `output_config.effort` (DeepSeek); on an OpenAI-style server, `reasoning_effort: high` at high effort. `openRouter`: OpenRouter's `reasoning.effort`. `reasoningEffort`: `reasoning_effort` by `effort` (Gemini). |
+| `effort` | `high` | `off`, `low`, `medium`, `high` or `max`. |
+| `maxTokens` | `32000` | The most output tokens of one answer. |
+| `promptCache` | `false` | Anthropic: mark the system prompt and the newest message for the prompt cache, which the Anthropic API needs to cache at all. |
+| `routing` | | Sent as OpenRouter's `provider` object; `routing.autoOrder` (`profile`, `refreshHours`, `take`) orders the upstreams by the cost of a typical run. |
+| `keyEnv`, `keyFile`, `bearer`, `headers` | | Where the key comes from (else `~/.vise/keys/<name>`), whether it also goes as a bearer token, extra headers. |
+| `price` | | USD per million tokens: `input`, `cacheRead`, `cacheWrite`, `output`; used when the provider reports no cost of its own. |
+| `enabled`, `weight`, `reviewOnly` | `true`, `1`, `false` | Whether the pool may pick it, how often against the others, and whether it only reviews. |
+| `maxConcurrent` | `0` | Runs of this machine on it at once (seats); 0 is no limit. |
+| `rpm`, `tpm`, `rpd`, `tpmCountsCached` | `0`, `0`, `0`, `true` | Requests a minute, input tokens a minute, requests a UTC day (0: no limit), and whether cached tokens count toward `tpm`. |
+| `pool.switchAfter` | `3` | Failed requests in a row after which a run moves to another provider with a free seat; the failed one cools down for every run of the machine (`cooldownMinutes`, or `accountCooldownMinutes` for a spent account). With nowhere to go, a passing failure is waited out. |
