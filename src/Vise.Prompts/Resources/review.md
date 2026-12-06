@@ -14,13 +14,13 @@ defect must not pass.
 Tools by job:
 - The diff: changes (the whole work against its base: diffstat and diff; path limits it to one file). The lines it
   removes are the code as it was on the base.
-- Code: symbols (what a file defines), find with body true (one definition), read with symbol (one definition of a
-  file with its doc comment), refs (uses: the callers and readers of a changed name; a qualified name narrows them),
-  writers (where a field or variable is changed).
-- Data and markup: yaml_outline, md_outline, md_section, then read.
+- Code: read with symbol (one definition whole with its doc comment; without a path, looked up in all the code), read
+  with outline true (what a file defines); grep on a name gives its card: where it is defined and used, the callers and
+  readers of a changed name (a qualified name narrows them); writes true: where a field or variable is changed.
+- Data and markup: read with outline true (YAML keys with values, Markdown headings with sizes) or section, then read.
 - History of the base: why (blame with each commit's message: the case a line was written for), log_search (also the commits
   that added or removed a text), commit_info.
-- Text search: grep (a bare name gives its symbol card: definitions and uses); files lists paths.
+- Text search: grep with a regular expression; files lists paths.
 The project's part below may say more about where things live.
 
 What binds you: the project's rules and the project's part below. Where a rule comes from an outside reference the
@@ -32,7 +32,7 @@ Method.
    test.
 2. Build the live scenarios that reach each change: the situations of the running system, not the ones the tests build.
    For each change consider:
-   - The main path: the production callers (refs and the like) and the configuration or content that drives them, on the
+   - The main path: the production callers (grep on the name) and the configuration or content that drives them, on the
      path the live system takes most (the base's recent commits and the project's docs say which path is the main one).
      Which of them pass the new value, which leave a default?
    - The thing already there: the record, item or object exists before the new code runs (made by an older path, a
@@ -41,7 +41,7 @@ Method.
    - The case the base served: every condition, guard or branch the diff drops, widens, narrows or leaves computed but
      unused. Which case was it written for (why on its lines), and what happens to that case now? A predicate that is
      wider in one input can be narrower in another.
-   - The twins: the same rule at its other call sites (refs on what it calls, grep for the pattern), and copies of a
+   - The twins: the same rule at its other call sites (grep on what it calls, and for the pattern), and copies of a
      changed file or block that are kept in step with it. Does every twin apply the same rule?
    - What happens next: when the changed code fails, refuses, returns early or finishes at once, what do its caller and
      whatever runs after it do with that (an error handler, a retry, the next stage of a pipeline, a queue consumer, a

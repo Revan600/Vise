@@ -53,7 +53,7 @@ Three files, all JSON with comments and trailing commas allowed; property names 
 | `tools.describe.<tool>` | | `description` replaces a tool's description, `note` is appended to it. |
 | `tools.grep` | | `maxPerFile` (20), `budgetChars` (8000), `maxContext` (20), `maxLineChars` (300), `symbolCards` (`true`), `cardUses`, `cardMentions`, and `annotate` rules that name the block a match stands in. |
 | `tools.read.outlineOverChars` | `12000` | A larger file read without a range answers with its outline, at most this long: over it, outline lines get shorter (summaries first, never past a name). |
-| `tools.read.outlineLineChars` | `180` | The longest outline line (`read`, `symbols`, `md_outline`); a long signature is cut, a summary left out; `0` for no limit. |
+| `tools.read.outlineLineChars` | `180` | The longest line of a `read` outline; a long signature is cut, a summary left out; `0` for no limit. |
 
 Project languages for the code index go in `.vise/languages/*.yaml`; a file of a built-in language's name replaces it,
 and one may `extends` another.
