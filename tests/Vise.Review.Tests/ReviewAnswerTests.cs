@@ -38,7 +38,12 @@ public sealed class ReviewAnswerTests
 
     [Theory]
     [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/other.py:7", "not a file of the workspace")]
-    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/discount.py:70", "which has 10 lines")]
+    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/discount.py:70", "which has lines 1 to 10")]
+    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/discount.py:0", "which has lines 1 to 10")]
+    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/discount.py:99999999999", "which has lines 1 to 10")]
+    [InlineData("EVIDENCE: shop/discount.py:7", "EVIDENCE: shop/missing.py:7", "EVIDENCE names shop/missing.py, which is not a file")]
+    [InlineData("shop/discount.py:1 - the rule", "shop/discount.py:40 - the rule", "EVIDENCE names line 40 of shop/discount.py")]
+    [InlineData("WRONG - FINDING 1", "WRONG - FINDING 12", "no SCENARIOS row ends in 'WRONG - FINDING 1'")]
     [InlineData("VERDICT: CONFIRMED", "VERDICT: PLAUSIBLE", "PLAUSIBLE is not an answer")]
     [InlineData("SCENARIO: quantity 10 -> bulk_discount returns 0.0", "SCENARIO: ten items", "input or state -> wrong behaviour")]
     [InlineData("CLASS: b", "CLASS: bug", "CLASS is one letter")]
@@ -69,6 +74,18 @@ public sealed class ReviewAnswerTests
         Assert.True(parsed.Green);
         Assert.Contains(missing.Problems, p => p.Contains("no 'RULING 1", StringComparison.Ordinal));
         Assert.Contains(missing.Problems, p => p.Contains("there is no open finding 2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_finding_with_a_title_on_its_line_is_read_and_the_title_stands_for_what()
+    {
+        var titled = Findings.Replace("### FINDING 1", "### FINDING 1: ten items pay full price", StringComparison.Ordinal)
+            .Replace("WHAT: an order of exactly ten pays full price.\n", "", StringComparison.Ordinal);
+
+        var parsed = ReviewAnswer.Parse(titled, [], Lines, packItems: 1);
+
+        Assert.Empty(parsed.Problems);
+        Assert.Equal("ten items pay full price", Assert.Single(parsed.Findings).What);
     }
 
     [Fact]

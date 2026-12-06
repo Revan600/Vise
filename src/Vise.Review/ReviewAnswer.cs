@@ -92,6 +92,12 @@ public static partial class ReviewAnswer
                 section = Section.None;
                 current = new Dictionary<string, string>(StringComparer.Ordinal);
                 currentId = Number(head.Groups[1].Value);
+                // "FINDING 3: the total skips the bulk rule": the title stands for WHAT until a WHAT line comes.
+                if (head.Groups[2].Value.Trim() is { Length: > 0 } title)
+                {
+                    current["WHAT"] = title;
+                }
+
                 continue;
             }
 
@@ -187,9 +193,9 @@ public static partial class ReviewAnswer
             {
                 problems.Add($"FINDING {id}: WHERE names {path}, which is not a file of the workspace");
             }
-            else if (Number(at.Groups[2].Value) > count)
+            else if (Number(at.Groups[2].Value) is var line && (line < 1 || line > count))
             {
-                problems.Add($"FINDING {id}: WHERE names line {at.Groups[2].Value} of {path}, which has {count} lines");
+                problems.Add($"FINDING {id}: WHERE names line {at.Groups[2].Value} of {path}, which has lines 1 to {count}");
             }
         }
 
@@ -203,6 +209,19 @@ public static partial class ReviewAnswer
         if (evidence.Trim().Length > 0 && !EvidencePlace().IsMatch(evidence))
         {
             problems.Add($"FINDING {id}: EVIDENCE names no path:line you read");
+        }
+
+        foreach (Match cited in EvidencePlace().Matches(evidence))
+        {
+            var (path, line) = (cited.Groups[1].Value.Replace('\\', '/'), Number(cited.Groups[2].Value));
+            if (fileLines(path) is not { } lines)
+            {
+                problems.Add($"FINDING {id}: EVIDENCE names {path}, which is not a file of the workspace");
+            }
+            else if (line < 1 || line > lines)
+            {
+                problems.Add($"FINDING {id}: EVIDENCE names line {line} of {path}, which has lines 1 to {lines}");
+            }
         }
 
         var verdict = f.GetValueOrDefault("VERDICT", "").Trim().ToUpperInvariant();
@@ -269,7 +288,7 @@ public static partial class ReviewAnswer
             problems.Add("no SCENARIOS rows: one row 'S<n>: <live situation> | base: ... | work: ... | right (source path:line) / WRONG - FINDING <n> / minor - why' for each live situation you traced; a review without them is not taken");
         }
 
-        foreach (var f in findings.Where(f => !scenarios.Any(s => s.Contains($"FINDING {f.Id}", StringComparison.OrdinalIgnoreCase))))
+        foreach (var f in findings.Where(f => !scenarios.Any(s => Regex.IsMatch(s, $@"FINDING\s+{f.Id}\b", RegexOptions.IgnoreCase))))
         {
             problems.Add($"FINDING {f.Id}: no SCENARIOS row ends in 'WRONG - FINDING {f.Id}'");
         }
@@ -286,7 +305,9 @@ public static partial class ReviewAnswer
     // Markdown the models put around the keywords: "**FINDING 1**", "### FINDING 1", "- CLASS: b", "`WHERE`: x".
     private static string Plain(string line) => MarkdownNoise().Replace(line.Replace("**", "", StringComparison.Ordinal).Replace("`", "", StringComparison.Ordinal), "").TrimEnd();
 
-    private static int Number(string digits) => int.Parse(digits, CultureInfo.InvariantCulture);
+    // A number past int is no line of any file: it fails the checks instead of the parse.
+    private static int Number(string digits) =>
+        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : int.MaxValue;
 
     private static string Cut(string s, int n) => s.Length <= n ? s : s[..n] + "...";
 
@@ -296,7 +317,7 @@ public static partial class ReviewAnswer
     [GeneratedRegex(@"^RULING\s+(\d+)\s*:\s*(FIXED|OPEN|WITHDRAWN)\b\s*[-:]?\s*(.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex RulingLine();
 
-    [GeneratedRegex(@"^FINDING\s+(\d+)\s*:?\s*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^FINDING\s+(\d+)\b\s*[:.\-]?\s*(.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex FindingLine();
 
     [GeneratedRegex(@"^(SCENARIOS|PACK)\s*:(.*)$", RegexOptions.IgnoreCase)]
@@ -311,7 +332,7 @@ public static partial class ReviewAnswer
     [GeneratedRegex(@"^([^\s:]+):(\d+)")]
     private static partial Regex Place();
 
-    [GeneratedRegex(@"[\w./-]+\.\w+:\d+")]
+    [GeneratedRegex(@"([\w./-]+\.\w+):(\d+)")]
     private static partial Regex EvidencePlace();
 
     [GeneratedRegex(@"^S\d+\s*:")]
