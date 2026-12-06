@@ -45,6 +45,8 @@ public sealed class BatchNudge(IReadOnlyList<Batchable> tools)
         var input = calls[0].Input;
         if (tool.ReadsOn && lastTool == tool && input["path"]?.ToString() == lastInput?["path"]?.ToString())
         {
+            // Reading on in one file is no new target; the next example starts from where it got to.
+            lastInput = input;
             return null;
         }
 

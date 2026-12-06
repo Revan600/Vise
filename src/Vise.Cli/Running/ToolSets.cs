@@ -50,8 +50,8 @@ internal static class ToolSets
         ? new BatchNudge(
         [
             new Batchable("read", "more", ["path", "start_line", "end_line"], ReadTool.MaxTargets, ReadsOn: true),
-            new Batchable("grep", "more_patterns", ["pattern", "path", "glob", "context"], GrepTool.MaxPatterns, ItemKey: "pattern"),
-            new Batchable("edit", "more", ["path", "old_string", "new_string"], EditTool.MaxEdits),
+            new Batchable("grep", "more_patterns", ["pattern", "path", "glob", "context", "ignore_case", "fixed_string", "raw"], GrepTool.MaxPatterns, ItemKey: "pattern"),
+            new Batchable("edit", "more", ["path", "old_string", "new_string", "replace_all"], EditTool.MaxEdits),
         ])
         : null;
 

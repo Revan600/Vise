@@ -187,7 +187,7 @@ public class AgentLoopTests
         await new AgentLoop(model, new Tools(read), new Journal(), TimeProvider.System, nudge: nudge).RunAsync("sys", "task", TestContext.Current.CancellationToken);
 
         Assert.Equal("text", Results(model, 2).Single().Content);
-        Assert.Equal("text\n[2 steps in a row with one read each. One call does both: read {\"path\":\"a.cs\",\"more\":[{\"path\":\"b.cs\"}]} "
+        Assert.Equal("text\n[2 steps in a row with one read each. One call does both: read {\"path\":\"a.cs\",\"start_line\":40,\"more\":[{\"path\":\"b.cs\"}]} "
             + "(up to 8 in one call). Every step sends the whole conversation again, so when you already know several targets, put them all in one call.]",
             Results(model, 3).Single().Content);
         Assert.Equal("text", Results(model, 4).Single().Content);
