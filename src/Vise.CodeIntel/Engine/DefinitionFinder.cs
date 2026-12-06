@@ -417,12 +417,19 @@ public sealed partial class DefinitionFinder
             for (var first = above; first >= 1; first--)
             {
                 var opening = Line(text, lines, first).TrimStart();
+                // A close above the comment's last line ends another comment: this one did not open above it.
+                if (first < above && opening.Contains(close, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
                 if (opening.StartsWith(open, StringComparison.Ordinal))
                 {
                     return (Sentence(BlockLines(text, lines, first, above, open, close)), first);
                 }
 
-                if (first < above && opening.Contains(close, StringComparison.Ordinal))
+                // Opened after code on its line (x = 1; /* note */): a note on that code, no doc comment.
+                if (opening.Contains(open, StringComparison.Ordinal))
                 {
                     break;
                 }

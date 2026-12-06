@@ -199,6 +199,26 @@ public sealed class OutlineTests
     }
 
     [Fact]
+    public void A_block_comment_after_code_documents_nothing_below_it_even_under_another_comment()
+    {
+        var defs = new CodeParser(Catalog.Named("csharp")!).Definitions("""
+            /* File header */
+            class Foo {
+                int a = 1; /* inline note */
+                void Bar() {}
+                /*
+                 * Runs it.
+                 */
+                void Run() {}
+            }
+            """).ToDictionary(d => d.Name);
+
+        Assert.Equal(("", 4), (defs["Bar"].Summary, defs["Bar"].FirstLine));
+        Assert.Equal(("Runs it.", 5), (defs["Run"].Summary, defs["Run"].FirstLine));
+        Assert.Equal(("File header", 1), (defs["Foo"].Summary, defs["Foo"].FirstLine));
+    }
+
+    [Fact]
     public void A_long_header_is_cut_with_a_mark()
     {
         var parameters = string.Join(", ", Enumerable.Range(1, 80).Select(n => $"int p{n}"));
