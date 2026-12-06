@@ -17,4 +17,5 @@ test('a reviewer journal in a bench clone is a run of the project that owns the 
   assert.equal(ref.project, root);
   assert.equal(ref.zone, 'bench');
   assert.equal(ref.round, 1);
+  assert.deepEqual(ref.bench, { label: 'l1', name: 'e1-p' });
 });

@@ -67,8 +67,6 @@ export interface RunCard {
   journal: string;
   zone: string;
   running: boolean;
-  /** What to type to stop the run, while it runs; the panel itself never stops anything. */
-  stopCommand: string | null;
   status: string;
   providerPath: string;
   summary: JournalSummary;
@@ -84,6 +82,62 @@ export interface RunCard {
   costBySteps: number[];
   diff: { text: string; bytes: number; truncated: boolean } | null;
   report: string | null;
+  /** The run's conversation from its transcript; null when the run wrote none (an older Vise). */
+  transcript: Transcript | null;
+}
+
+export interface TranscriptBlock {
+  type: string;
+  text?: string;
+  name?: string;
+  input?: string;
+  error?: boolean;
+  /** The text's length when it was cut. */
+  chars?: number;
+}
+
+export interface Transcript {
+  messages: { role: string; blocks: TranscriptBlock[] }[];
+  /** Messages left out at the start of a long conversation. */
+  skipped: number;
+}
+
+const MAX_MESSAGES = 400;
+const MAX_BLOCK = 8_000;
+
+function cut(text: string): { text: string; chars?: number } {
+  return text.length > MAX_BLOCK ? { text: text.slice(0, MAX_BLOCK), chars: text.length } : { text };
+}
+
+/** The transcript next to a journal (<stamp>.transcript.jsonl), long texts cut, the newest messages kept. */
+export function readTranscript(file: string): Transcript | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const lines = raw.split('\n');
+  lines.pop();
+  const messages: Transcript['messages'] = [];
+  for (const line of lines) {
+    let m: { role?: unknown; content?: unknown };
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const blocks: TranscriptBlock[] = [];
+    for (const b of Array.isArray(m.content) ? m.content : []) {
+      const type = s(b?.type);
+      if (type === 'text' || type === 'thinking') blocks.push({ type, ...cut(s(b.text)) });
+      else if (type === 'tool_use') blocks.push({ type, name: s(b.name), input: JSON.stringify(b.input ?? {}).slice(0, MAX_BLOCK) });
+      else if (type === 'tool_result') blocks.push({ type, error: b.error === true, ...cut(s(b.content)) });
+    }
+    messages.push({ role: s(m.role), blocks });
+  }
+  const skipped = Math.max(0, messages.length - MAX_MESSAGES);
+  return { messages: messages.slice(skipped), skipped };
 }
 
 const s = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
@@ -228,7 +282,6 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
     journal,
     zone: ref?.zone ?? '',
     running: false,
-    stopCommand: null,
     status: '',
     providerPath: '',
     summary,
@@ -243,6 +296,7 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
     costBySteps: [],
     diff: null,
     report: null,
+    transcript: null,
   };
   for (const e of readEvents(journal)) {
     applyEvent(summary, e);
@@ -276,9 +330,10 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
   }
   card.running = running && !summary.end && !summary.unsupported;
   card.status = statusOf(summary, card.running);
-  card.stopCommand = card.running && ref ? `vise stop ${ref.zone}` : null;
   card.providerPath = providerPathText(summary);
 
+  const transcript = allowed(journal.replace(/\.jsonl$/, '.transcript.jsonl'));
+  card.transcript = transcript ? readTranscript(transcript) : null;
   const report = allowed(reportPath(journal));
   card.report = report ? (readCapped(report, MAX_REPORT)?.text ?? null) : null;
   if (ref) {

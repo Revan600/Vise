@@ -28,6 +28,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     private readonly string sessionDir;
     private readonly string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
     private readonly JsonlEventSink journal;
+    private readonly ConversationLog transcript;
     private readonly IEventSink events;
     private readonly HttpClient http = new() { Timeout = ModelTimeout };
     private readonly UserPaths userPaths = UserPaths.FromEnvironment();
@@ -54,6 +55,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         this.sessionDir = sessionDir;
         var path = Path.Combine(sessionDir, $"{stamp}.jsonl");
         journal = new JsonlEventSink(path);
+        transcript = new ConversationLog(Path.Combine(sessionDir, stamp + Contracts.Host.SessionFiles.TranscriptSuffix));
         events = control?.Watch(journal, path) ?? journal;
         started = time.GetTimestamp();
     }
@@ -78,7 +80,11 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
             var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
             var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read);
             return await new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer)
-                .RunAsync(system, task, cancellationToken, history, conversation is null ? null : conversation.Append);
+                .RunAsync(system, task, cancellationToken, history, message =>
+                {
+                    conversation?.Append(message);
+                    transcript.Append(message);
+                });
         }
         catch (ProviderException e)
         {

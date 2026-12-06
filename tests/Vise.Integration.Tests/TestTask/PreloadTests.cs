@@ -58,6 +58,12 @@ public sealed class PreloadTests : IDisposable
         Assert.DoesNotContain("line_19 = 19", task, StringComparison.Ordinal);
         Assert.Contains("# Notes", task, StringComparison.Ordinal);
         Assert.Equal(terse, system.Contains("Be brief in your private reasoning", StringComparison.Ordinal));
+
+        var transcript = Directory.GetFiles(Path.Combine(repo.Root, ".vise", "sessions", "task"), "*.transcript.jsonl").Single();
+        var lines = File.ReadAllLines(transcript);
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("# Read for you before your first step", lines[0], StringComparison.Ordinal);
+        Assert.Contains("STATUS: done", lines[1], StringComparison.Ordinal);
     }
 
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

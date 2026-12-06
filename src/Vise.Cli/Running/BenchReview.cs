@@ -14,8 +14,6 @@ namespace Vise.Cli.Running;
 /// </summary>
 internal static class BenchReview
 {
-    private const string Zone = "bench";
-
     /// <param name="runs">Repeats: one label folder each, <c>&lt;label&gt;-r&lt;n&gt;</c> when more than one.</param>
     /// <param name="reviewPrompt">A variant of the project's review prompt (<c>.vise/review.md</c>), or null.</param>
     public static async Task<string> RunAsync(
@@ -59,7 +57,7 @@ internal static class BenchReview
         ProjectPaths project, Abstractions.Vcs.IVcs vcs, string folder, BenchEntry entry, string provider, FileInfo? reviewPrompt,
         CancellationToken cancellationToken)
     {
-        var outcome = await ReviewOfRevisionsAsync(project, vcs, Path.Combine(folder, "work", $"{entry.Name}-{provider}"), Zone, entry.Base!, entry.Work!,
+        var outcome = await ReviewOfRevisionsAsync(project, vcs, Path.Combine(folder, "work", $"{entry.Name}-{provider}"), entry.Name, entry.Base!, entry.Work!,
             provider, reviewPrompt, cancellationToken);
         var review = outcome.Gate;
         var reviewer = outcome.Journals.Where(j => j.Contains($"{Path.DirectorySeparatorChar}round-", StringComparison.Ordinal)).LastOrDefault();

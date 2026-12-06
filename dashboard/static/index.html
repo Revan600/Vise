@@ -53,8 +53,24 @@
   .toolbar h2 { margin: 0; }
   select { font: inherit; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
   #down { display: none; color: var(--bad); }
-  svg.spark { display: block; }
-  svg.spark polyline { fill: none; stroke: var(--run); stroke-width: 1.2; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; }
+  .chart .line { fill: none; stroke: var(--run); stroke-width: 1.5; }
+  .chart .area { fill: var(--run); opacity: .08; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
+  .chart .cost { fill: var(--muted); opacity: .35; }
+  .chart .cross { stroke: var(--muted); stroke-width: 1; }
+  .chart .dot { fill: var(--run); }
+  .chart .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 8px; font-size: 12px; white-space: nowrap; display: none; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+  .chart .legend { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  #card tr.hit td { background: var(--hover); }
+  .msg { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 10px 0; }
+  .msg.assistant { border-left-color: var(--run); }
+  .msg .who { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .msg .call { margin: 4px 0; } .msg .call code { white-space: pre-wrap; word-break: break-all; color: var(--muted); }
+  .msg details summary { text-transform: none; letter-spacing: 0; margin: 4px 0; }
   svg .trim { stroke: var(--warn); stroke-width: 1; }
   svg .switch { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 2 2; }
   svg .bar { fill: var(--run); }
@@ -73,9 +89,6 @@
   pre.diff .d { background: var(--del-bg); color: var(--bad); }
   pre.diff .h { color: var(--run); }
   pre.diff .f { font-weight: 600; }
-  .stop { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-  .stop code { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
-  .stop button { font: inherit; cursor: pointer; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; }
   details summary { cursor: pointer; color: var(--muted); margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
   .path { color: var(--muted); word-break: break-all; }
 </style>
@@ -170,8 +183,11 @@ const time = (iso) => {
 };
 const base = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 // A reviewer's session event already names its zone "<zone>/review"; only the round is added.
-const zone = (r) => r.round == null ? r.zone
-  : (r.zone.endsWith("/review") ? r.zone : r.zone + "/review") + (r.round > 1 ? " " + r.round : "");
+// A bench run is named by its label and the clone it ran in; a reviewer keeps "/review" once, with its round after the first.
+const zone = (r) => {
+  const own = r.round == null ? r.zone : (r.zone.endsWith("/review") ? r.zone : r.zone + "/review") + (r.round > 1 ? " " + r.round : "");
+  return r.bench ? r.bench.label + " \u00b7 " + r.bench.name : own;
+};
 const provider = (r) => esc(r.provider || "")
   + (r.servedBy && r.servedBy !== r.provider ? ' <span class="meta">(' + esc(r.servedBy) + ")</span>" : "")
   + (r.seat ? ' <span class="meta">seat ' + r.seat.n + (r.seat.of ? " of " + r.seat.of : "") + "</span>" : "");
@@ -189,27 +205,11 @@ const query = (extra) => {
   return p.toString();
 };
 
-// Prompt tokens by step; marks: trims (solid) and provider switches (dashed).
-function sparkSvg(sp, w, h) {
-  w = w || 120; h = h || 22;
-  if (!sp || sp.points.length === 0) return "";
-  const pts = sp.points, max = sp.max || 1, last = Math.max(1, pts.length - 1);
-  const xy = pts.map((p, i) => (pts.length === 1 ? w / 2 : (i / last) * w).toFixed(1) + "," + (h - 1 - (p / max) * (h - 2)).toFixed(1));
-  const xStep = (step) => sp.steps <= 1 ? 0 : ((Math.max(1, step) - 1) / (sp.steps - 1)) * w;
-  const mark = (step, cls) => '<line class="' + cls + '" x1="' + xStep(step).toFixed(1) + '" x2="' + xStep(step).toFixed(1) + '" y1="0" y2="' + h + '"/>';
-  return '<svg class="spark" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h + '"><title>prompt tokens by step, max ' + kTok(sp.max) + "</title>"
-    + sp.trims.map((s) => mark(s, "trim")).join("") + sp.switches.map((s) => mark(s, "switch")).join("")
-    + '<polyline points="' + xy.join(" ") + '"/></svg>';
-}
-
-function barsSvg(values, w, h) {
-  w = w || 600; h = h || 60;
-  if (!values.length) return "";
-  const max = Math.max.apply(null, values) || 1, bw = Math.min(14, w / values.length);
-  return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h + '">' + values.map((v, i) => {
-    const bh = Math.max(v > 0 ? 1 : 0, (v / max) * (h - 2));
-    return '<rect class="bar" x="' + (i * bw).toFixed(1) + '" y="' + (h - bh).toFixed(1) + '" width="' + Math.max(0.5, bw - 1).toFixed(1) + '" height="' + bh.toFixed(1) + '"><title>step ' + (i + 1) + ": " + usd(v) + "</title></rect>";
-  }).join("") + "</svg>";
+// The prompt of the last step, its peak when larger, and how often it was trimmed.
+function contextCell(r) {
+  if (!r.context) return "";
+  return kTok(r.context.now) + (r.context.peak > r.context.now ? ' <span class="meta">peak ' + kTok(r.context.peak) + "</span>" : "")
+    + (r.trims ? ' <span class="tag st-warn" title="old tool results trimmed">' + r.trims + " trim" + (r.trims > 1 ? "s" : "") + "</span>" : "");
 }
 
 const COLS = {
@@ -217,7 +217,7 @@ const COLS = {
   zone: { title: "Zone", val: (r) => zone(r), html: (r) => esc(zone(r)) },
   project: { title: "Project", val: (r) => base(r.project), html: (r) => '<span title="' + esc(r.project) + '">' + esc(base(r.project)) + "</span>" },
   mode: { title: "Mode", val: (r) => r.mode || "", html: (r) => esc(r.mode) },
-  context: { title: "Context", val: (r) => r.spark.max, html: (r) => sparkSvg(r.spark) },
+  context: { title: "Context", val: (r) => (r.context ? r.context.now : 0), html: contextCell, n: true },
   provider: { title: "Provider", val: (r) => r.provider || "", html: provider },
   status: { title: "Status", val: (r) => r.status + ":" + (r.endStatus || ""), html: statusText },
   steps: { title: "Steps", val: (r) => r.steps, html: (r) => r.steps, n: true },
@@ -437,13 +437,9 @@ async function loadCard(journal) {
   if (s.unsupported) h += '<p class="st-unsupported">unsupported format: ' + esc(s.unsupported) + "</p>";
   h += "<p>" + esc(card.providerPath || s.provider) + " / " + esc(s.model) + (s.servedBy ? " via " + esc(s.servedBy) : "") + " - " + s.steps + " steps - " + usd(s.costUsd)
     + " - tokens in " + kTok(s.tokens.input) + ", cache " + kTok(s.tokens.cacheRead) + ", out " + kTok(s.tokens.output) + "</p>";
-  if (card.stopCommand) h += '<div class="stop"><span class="meta">to stop it:</span><code id="stopCmd">' + esc(card.stopCommand) + '</code><button id="copyStop">copy</button></div>';
-  if (s.prompts.length) {
-    h += "<h2>Context by step</h2>" + sparkSvg({ steps: s.prompts.length, max: Math.max.apply(null, s.prompts), points: s.prompts,
-      trims: s.trims.map((t) => t.step), switches: s.providerPath.slice(1).map((p) => p.step) }, 600, 60);
-  }
+  if (s.prompts.length) h += '<h2>Context and cost by step</h2><div class="chart" id="ctxChart"></div>';
   const list = (title, items, fn) => items.length ? "<h2>" + title + "</h2><table><tbody>" + items.map(fn).join("") + "</tbody></table>" : "";
-  h += list("Timeline", card.timeline, (e) => '<tr><td class="t">' + esc(time(e.ts)) + '</td><td class="t">' + (e.step ? "step " + e.step : "") + '</td><td class="t '
+  h += list("Timeline", card.timeline, (e) => '<tr data-step="' + (e.step || "") + '"><td class="t">' + esc(time(e.ts)) + '</td><td class="t">' + (e.step ? "step " + e.step : "") + '</td><td class="t '
     + (e.kind === "gate failed" || e.kind === "warning" ? "st-bad" : e.kind === "gate passed" ? "st-ok" : e.kind === "trim" || e.kind === "switch" ? "st-warn" : "") + '">'
     + esc(e.kind) + "</td><td>" + esc(e.text) + "</td></tr>");
   h += list("Gates", card.gates, (g) => '<tr><td class="t">' + esc(time(g.ts)) + "</td><td>" + esc(g.gate) + '</td><td class="' + (g.passed ? "st-ok" : "st-bad") + '">'
@@ -454,7 +450,7 @@ async function loadCard(journal) {
   if (card.diff) h += "<h2>Changes" + (card.diff.truncated ? ' <span class="meta">(first ' + kTok(card.diff.text.length) + " of " + kTok(card.diff.bytes) + " bytes)</span>" : "")
     + '</h2><pre class="diff">' + diffHtml(card.diff.text) + "</pre>";
   if (card.report != null) h += "<h2>Final report</h2><pre>" + esc(card.report) + "</pre>";
-  if (card.costBySteps.some((c) => c > 0)) h += "<h2>Cost by step</h2>" + barsSvg(card.costBySteps, 600, 60);
+  if (card.transcript) h += transcriptHtml(card.transcript);
   if (card.toolCalls.length) {
     h += "<details><summary>Tool calls (" + (card.toolCalls.length + card.toolCallsSkipped) + ")</summary><table><tbody>"
       + card.toolCalls.map((c) => '<tr><td class="t">step ' + c.step + '</td><td class="t">' + esc(c.tool) + "</td><td><pre>" + esc(c.input) + "</pre></td></tr>").join("")
@@ -464,6 +460,107 @@ async function loadCard(journal) {
   box.innerHTML = h;
   [...box.querySelectorAll("details")].forEach((d, i) => { if (open[i]) d.open = true; });
   box.scrollTop = keep;
+  if (s.prompts.length) contextChart($("ctxChart"), s, card);
+}
+
+// The conversation: the model's text in full, its reasoning and each tool result folded, each call with its input.
+function transcriptHtml(t) {
+  let h = "<h2>Transcript (" + (t.messages.length + t.skipped) + " messages)</h2>";
+  if (t.skipped) h += '<p class="meta">the first ' + t.skipped + " messages are left out</p>";
+  const more = (b) => (b.chars ? ' <span class="meta">(first ' + kTok(b.text.length) + " of " + kTok(b.chars) + " chars)</span>" : "");
+  for (const m of t.messages) {
+    h += '<div class="msg ' + esc(m.role) + '"><div class="who">' + esc(m.role) + "</div>";
+    for (const b of m.blocks) {
+      if (b.type === "text") h += "<pre>" + esc(b.text) + "</pre>" + more(b);
+      else if (b.type === "thinking") h += "<details><summary>reasoning, " + kTok(b.chars || b.text.length) + " chars</summary><pre>" + esc(b.text) + "</pre></details>";
+      else if (b.type === "tool_use") h += '<div class="call">&rarr; <b>' + esc(b.name) + "</b> <code>" + esc(b.input) + "</code></div>";
+      else if (b.type === "tool_result") h += "<details><summary" + (b.error ? ' class="st-bad"' : "") + ">result" + (b.error ? " (error)" : "") + ", "
+        + kTok(b.chars || b.text.length) + " chars: " + esc(b.text.split("\n")[0].slice(0, 120)) + "</summary><pre>" + esc(b.text) + "</pre>" + more(b) + "</details>";
+    }
+    h += "</div>";
+  }
+  return h;
+}
+
+// A round top for an axis: 1, 2 or 5 times a power of ten.
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 5, 10]) if (v <= m * p) return m * p;
+  return 10 * p;
+}
+
+let chartStep = null;
+
+// Prompt tokens by step (line, left axis), each step's cost (bars, right axis), trims (amber) and provider switches
+// (red, dashed). Pointing shows the step; a click finds it in the timeline.
+function contextChart(el, s, card) {
+  const prompts = s.prompts, costs = card.costBySteps, n = prompts.length;
+  const W = Math.max(320, el.clientWidth || 900), H = 220, L = 54, R = 58, T = 10, B = 26, w = W - L - R, h = H - T - B;
+  const maxP = niceMax(Math.max.apply(null, prompts)), maxC = Math.max.apply(null, costs.concat([0]));
+  const topC = maxC > 0 ? niceMax(maxC) : 0;
+  const x = (i) => L + (n === 1 ? w / 2 : (i / (n - 1)) * w);
+  const y = (v) => T + h * (1 - v / maxP);
+  const ns = "http://www.w3.org/2000/svg";
+  let g = "";
+  for (let k = 0; k <= 4; k++) {
+    const v = (maxP * k) / 4, yy = y(v).toFixed(1);
+    g += '<line class="grid" x1="' + L + '" x2="' + (L + w) + '" y1="' + yy + '" y2="' + yy + '"/><text class="axis" x="' + (L - 6) + '" y="' + yy
+      + '" text-anchor="end" dominant-baseline="middle">' + kTok(v) + "</text>";
+    if (topC > 0) g += '<text class="axis" x="' + (L + w + 6) + '" y="' + yy + '" dominant-baseline="middle">' + usd((topC * k) / 4) + "</text>";
+  }
+  const every = Math.max(1, Math.ceil(n / 10));
+  for (let i = 0; i < n; i += every) g += '<text class="axis" x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + (i + 1) + "</text>";
+  const bw = Math.max(1, (w / Math.max(1, n)) * 0.6);
+  if (topC > 0) costs.forEach((c, i) => {
+    if (c <= 0) return;
+    const bh = (c / topC) * h;
+    g += '<rect class="cost" x="' + (x(i) - bw / 2).toFixed(1) + '" y="' + (T + h - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '"/>';
+  });
+  const pts = prompts.map((p, i) => x(i).toFixed(1) + "," + y(p).toFixed(1));
+  g += '<polygon class="area" points="' + x(0).toFixed(1) + "," + (T + h) + " " + pts.join(" ") + " " + x(n - 1).toFixed(1) + "," + (T + h) + '"/>';
+  g += '<polyline class="line" points="' + pts.join(" ") + '"/>';
+  const mark = (step, cls) => { const xx = x(Math.min(n - 1, Math.max(0, step - 1))).toFixed(1); return '<line class="' + cls + '" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + (T + h) + '"/>'; };
+  for (const t of card.trims) g += mark(t.step, "trim");
+  for (const sw of card.switches) g += mark(sw.step, "switch");
+  g += '<line class="cross" id="ctxCross" x1="0" x2="0" y1="' + T + '" y2="' + (T + h) + '" visibility="hidden"/><circle class="dot" id="ctxDot" r="3.5" visibility="hidden"/>';
+  g += '<rect id="ctxHit" x="' + L + '" y="' + T + '" width="' + w + '" height="' + h + '" fill="transparent" style="cursor:crosshair"/>';
+  el.innerHTML = '<svg xmlns="' + ns + '" viewBox="0 0 ' + W + " " + H + '" height="' + H + '">' + g + '</svg><div class="tip" id="ctxTip"></div>'
+    + '<div class="legend">line: prompt tokens of the step (left) - bars: cost of the step (right) - '
+    + '<span class="st-warn">amber</span>: old results trimmed - <span class="st-bad">red dashed</span>: provider switched. Click a step to find it in the timeline.</div>';
+  const svg = el.querySelector("svg"), tip = $("ctxTip"), cross = $("ctxCross"), dot = $("ctxDot");
+  const stepAt = (ev) => {
+    const r = svg.getBoundingClientRect(), mx = ((ev.clientX - r.left) / r.width) * W;
+    return n === 1 ? 0 : Math.min(n - 1, Math.max(0, Math.round(((mx - L) / w) * (n - 1))));
+  };
+  const show = (i) => {
+    if (i == null) { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); return; }
+    const step = i + 1, xx = x(i);
+    cross.setAttribute("x1", xx); cross.setAttribute("x2", xx); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", xx); dot.setAttribute("cy", y(prompts[i])); dot.setAttribute("visibility", "visible");
+    let t = "<b>step " + step + "</b> - prompt " + kTok(prompts[i]) + " tokens" + (costs[i] ? " - " + usd(costs[i]) : "");
+    if (i > 0) { const d = prompts[i] - prompts[i - 1]; t += ' <span class="meta">(' + (d >= 0 ? "+" : "") + kTok(Math.abs(d)).replace(/^/, d < 0 ? "-" : "") + ")</span>"; }
+    for (const tr of card.trims) if (tr.step === step) t += '<br><span class="st-warn">trim: ' + tr.results + " results, about " + kTok(tr.freedTokens) + " tokens freed</span>";
+    for (const sw of card.switches) if (sw.step === step) t += '<br><span class="st-bad">provider ' + esc(sw.from) + " -> " + esc(sw.to) + "</span>";
+    for (const gt of card.gates) if (gt.step === step) t += '<br><span class="' + (gt.passed ? "st-ok" : "st-bad") + '">gate ' + esc(gt.gate) + " " + (gt.passed ? "passed" : "failed") + "</span>";
+    tip.innerHTML = t;
+    tip.style.display = "block";
+    const px = (xx / W) * svg.getBoundingClientRect().width;
+    tip.style.left = Math.min(px + 12, el.clientWidth - tip.offsetWidth - 4) + "px";
+    tip.style.top = "8px";
+  };
+  const hit = $("ctxHit");
+  hit.addEventListener("mousemove", (ev) => { chartStep = stepAt(ev); show(chartStep); });
+  hit.addEventListener("mouseleave", () => { chartStep = null; show(null); });
+  hit.addEventListener("click", (ev) => {
+    const step = stepAt(ev) + 1;
+    const rows = [...document.querySelectorAll("#card tr[data-step]")];
+    rows.forEach((r) => r.classList.remove("hit"));
+    const row = rows.find((r) => Number(r.dataset.step) >= step) || rows[rows.length - 1];
+    if (row) { row.classList.add("hit"); row.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  });
+  // A refresh of the card keeps the step being pointed at.
+  if (chartStep != null && chartStep < n) show(chartStep);
 }
 
 function closeCard() { openJournal = null; $("card").style.display = "none"; }
@@ -499,12 +596,6 @@ function loadHash() {
 
 document.addEventListener("click", (ev) => {
   const t = ev.target;
-  if (t.id === "copyStop") {
-    const text = $("stopCmd").textContent;
-    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => { t.textContent = "copied"; }, () => {});
-    else { const r = document.createRange(); r.selectNodeContents($("stopCmd")); getSelection().removeAllRanges(); getSelection().addRange(r); }
-    return;
-  }
   if (t.closest(".close") || t.id === "card") return closeCard();
   const tab = t.closest("#tabs button");
   if (tab) { ui.tab = tab.dataset.tab; benchAt = 0; saveHash(); render(); return poll(); }
@@ -514,7 +605,12 @@ document.addEventListener("click", (ev) => {
     sort = sort.key === c ? { key: c, asc: !sort.asc } : { key: c, asc: c === "zone" || c === "project" || c === "mode" || c === "provider" };
     return render();
   }
-  const tr = t.closest("tr[data-journal]");
+});
+// A row opens its card on the press, not the click: the list is redrawn every two seconds, and a row replaced between
+// press and release would lose the click.
+document.addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0) return;
+  const tr = ev.target.closest("tr[data-journal]");
   if (tr) loadCard(tr.dataset.journal);
 });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCard(); });

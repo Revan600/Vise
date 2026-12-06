@@ -46,10 +46,11 @@ test('a run listed by a live run file is running, with what it does now and the 
   assert.equal(r.sessionZone, 'alpha');
 });
 
-test('the sparkline carries prompt tokens by step with trims and switches marked', () => {
-  assert.deepEqual(row('running').spark, { steps: 2, max: 145, points: [145, 95], trims: [2], switches: [] });
-  assert.deepEqual(row('switched').spark.switches, [2]);
-  assert.deepEqual(row('ok').spark.trims, []);
+test('a row carries the prompt of its last step and the largest one, and counts its trims and switches', () => {
+  assert.deepEqual(row('running').context, { now: 95, peak: 145 });
+  assert.equal(row('running').trims, 1);
+  assert.equal(row('switched').switches, 1);
+  assert.equal(row('ok').trims, 0);
 });
 
 test('a reviewer journal is its own row under its run, its zone as its session names it', () => {

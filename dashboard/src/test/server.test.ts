@@ -52,12 +52,16 @@ test('/api/providers and /api/bench answer for the open section', async () => {
   assert.equal((await get(`/api/bench?project=${encodeURIComponent(fx.dir)}`)).status, 403);
 });
 
-test('the card of a running run: timeline, diff, reviewer rounds and the stop command', async () => {
+test('the card of a running run: timeline, diff, reviewer rounds and the transcript', async () => {
   const res = await run(fx.journals.running);
   assert.equal(res.status, 200);
   const card = await res.json();
   assert.equal(card.status, 'running');
-  assert.equal(card.stopCommand, 'vise stop alpha');
+  assert.equal(card.stopCommand, undefined, 'the panel offers no way to stop a run');
+  assert.deepEqual(card.transcript.messages.map((m: { role: string }) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.deepEqual(card.transcript.messages[1].blocks.map((b: { type: string; name?: string }) => b.name ?? b.type), ['thinking', 'read_file']);
+  const result = card.transcript.messages[2].blocks[0];
+  assert.deepEqual([result.type, result.text.length, result.chars], ['tool_result', 8000, 9000]);
   assert.deepEqual(card.timeline.map((e: { kind: string }) => e.kind), ['start', 'note', 'first edit', 'tests', 'trim']);
   assert.deepEqual(card.trims.map((t: { step: number; freedTokens: number }) => [t.step, t.freedTokens]), [[2, 500]]);
   assert.equal(card.diff.text, DIFF);
@@ -68,10 +72,10 @@ test('the card of a running run: timeline, diff, reviewer rounds and the stop co
   assert.equal(card.report, null);
 });
 
-test('the card of ended runs: gates, review round, report, provider path; no stop command', async () => {
+test('the card of ended runs: gates, review round, report, provider path; no transcript from an older Vise', async () => {
   const ok = await (await run(fx.journals.ok)).json();
   assert.equal(ok.status, 'ok');
-  assert.equal(ok.stopCommand, null);
+  assert.equal(ok.transcript, null);
   assert.equal(ok.report, 'STATUS: done\nall good\n');
   assert.deepEqual(ok.gates.map((g: { gate: string; passed: boolean }) => [g.gate, g.passed]), [['tests', true]]);
   assert.deepEqual(ok.reviews.map((r: { status: string; verdict: string; gatesPassed: number }) => [r.status, r.verdict, r.gatesPassed]), [['ok', 'REVIEW: green', 1]]);
@@ -81,7 +85,6 @@ test('the card of ended runs: gates, review round, report, provider path; no sto
   assert.deepEqual(switched.switches.map((s: { from: string; to: string }) => [s.from, s.to]), [['p1', 'p2']]);
   const silent = await (await run(fx.journals.silent)).json();
   assert.equal(silent.status, 'silent');
-  assert.equal(silent.stopCommand, null);
 });
 
 test('an A/B cell journal under the bench runs opens too', async () => {

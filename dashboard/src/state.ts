@@ -4,7 +4,6 @@ import { type JournalRef, discover, journalRef, reportPath, ownRoots } from './d
 import { type HomeSnapshot, HomeReader } from './home.js';
 import { type JournalSummary, type Tokens, JournalTracker, doing } from './journal.js';
 import { errorCode, pathKey } from './paths.js';
-import { type Spark, spark } from './spark.js';
 
 export type RunStatus = 'running' | 'ended' | 'silent' | 'unsupported';
 
@@ -16,6 +15,7 @@ export interface RunRow {
   sessionZone: string;
   round: number | null;
   reviewRun: boolean;
+  bench: { label: string; name: string } | null;
   /** The run's journal for a reviewer's row. */
   parent: string | null;
   start: string;
@@ -44,7 +44,8 @@ export interface RunRow {
   trims: number;
   hasReport: boolean;
   unsupported: string | null;
-  spark: Spark;
+  /** Prompt tokens of the last step and the largest of the run; null before the first reply. */
+  context: { now: number; peak: number } | null;
 }
 
 export interface Kpis {
@@ -215,7 +216,7 @@ export class StateBuilder {
       tokens.cacheRead += r.tokens.cacheRead;
       tokens.cacheWrite += r.tokens.cacheWrite;
       if (sameLocalDay(new Date(r.start), now)) kpis.costToday += r.costUsd;
-      if (r.round !== null) continue;
+      if (r.parent !== null) continue;
       if (r.status === 'running') {
         kpis.running++;
         if (r.waitingSeat) kpis.waitingSeat++;
@@ -289,6 +290,7 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
     sessionZone: ref.zone,
     round: ref.round,
     reviewRun: ref.reviewRun,
+    bench: ref.bench,
     parent: null,
     start,
     mode: s?.mode ?? null,
@@ -314,7 +316,7 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
     trims: s?.trims.length ?? 0,
     hasReport: status === 'ended' && fs.existsSync(reportPath(ref.path)),
     unsupported: s?.unsupported ?? null,
-    spark: spark(s),
+    context: s && s.prompts.length ? { now: s.prompts[s.prompts.length - 1], peak: Math.max(...s.prompts) } : null,
   };
 }
 
@@ -358,13 +360,13 @@ function linkReviewers(rows: RunRow[], live: Map<string, LiveEntry>): void {
     r.parent = best?.path ?? null;
   }
 
-  // A `vise review` run talks to no model itself: while its reviewer works, it reviews, as quiet as that reviewer.
+  // A `vise review` run talks to no model itself: its reviewer is the run people look at, and stands in its place.
   for (const run of runs) {
-    if (run.status !== 'running' || run.steps > 0) continue;
-    const children = rows.filter((x) => x.parent !== null && pathKey(x.parent) === pathKey(run.journal) && x.status === 'running');
+    if (!run.reviewRun || run.steps > 0) continue;
+    const children = rows.filter((x) => x.parent !== null && pathKey(x.parent) === pathKey(run.journal));
     if (children.length === 0) continue;
-    run.doing = 'reviewing';
-    run.silentMs = Math.min(...children.map((c) => c.silentMs ?? Number.MAX_SAFE_INTEGER));
+    for (const c of children) c.parent = null;
+    rows.splice(rows.indexOf(run), 1);
   }
 }
 

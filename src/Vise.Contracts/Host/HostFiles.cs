@@ -57,6 +57,14 @@ public static class SessionFiles
 {
     /// <summary>The work's diff against its base as of the last snapshot, in unified format; replaced at each snapshot.</summary>
     public const string ChangesDiff = "changes.diff";
+
+    /// <summary>
+    /// <c>&lt;stamp&gt;.transcript.jsonl</c> next to a run's journal <c>&lt;stamp&gt;.jsonl</c>: the run's conversation, one
+    /// message a line as it grows - <c>{"role": "user"|"assistant", "content": [block, ...]}</c>, a block one of
+    /// <c>{"type": "text", "text"}</c>, <c>{"type": "thinking", "text"}</c>, <c>{"type": "tool_use", "id", "name", "input"}</c>,
+    /// <c>{"type": "tool_result", "id", "content", "error"}</c>; other fields are the provider's and may be ignored.
+    /// </summary>
+    public const string TranscriptSuffix = ".transcript.jsonl";
 }
 
 /// <summary>The projects Vise ran in, most recent first.</summary>

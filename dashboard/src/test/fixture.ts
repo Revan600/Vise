@@ -225,6 +225,13 @@ export function makeFixture(): Fixture {
   }));
   const runFile = (pid: number, zone: string, js: string[]): string =>
     ['vise-run 1', `${pid}-abc`, String(pid), minutesAgo(10).toISOString(), zone, repo, ...js].join('\n') + '\n';
+  // The running run's conversation: the task, a reasoning step with a call, a long result, the model's text.
+  fs.writeFileSync(journals.running.replace(/\.jsonl$/, '.transcript.jsonl'), [
+    { role: 'user', content: [{ type: 'text', text: 'Fix the bound.' }] },
+    { role: 'assistant', content: [{ type: 'thinking', text: 'look first', data: { signature: 'x' } }, { type: 'tool_use', id: 'c1', name: 'read_file', input: { path: 'a.cs' } }] },
+    { role: 'user', content: [{ type: 'tool_result', id: 'c1', content: 'y'.repeat(9000), error: false }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Reading done.' }] },
+  ].map((m) => JSON.stringify(m)).join('\n') + '\n');
   fs.writeFileSync(path.join(home, 'runs', 'live.run'), runFile(process.pid, 'alpha', [journals.running, journals.reviewer]));
   fs.writeFileSync(path.join(home, 'runs', 'dead.run'), runFile(deadPid(), 'gamma', [journals.silent]));
   fs.writeFileSync(path.join(home, 'runs', 'newer.run'), 'vise-run 9\nx\n');
