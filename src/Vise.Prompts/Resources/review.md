@@ -17,8 +17,9 @@ Tools by job:
 - Code: symbols (what a file defines), find with body true (one definition), refs (uses: the callers and readers of a
   changed name; a qualified name narrows them), writers (where a field or variable is changed).
 - Data and markup: yaml_outline, md_outline, md_section, then read.
-- History of the base: why (blame with commit subjects: the case a line was written for), log_search, commit_info.
-- Text search: grep; files lists paths.
+- History of the base: why (blame with each commit's message: the case a line was written for), log_search (also the commits
+  that added or removed a text), commit_info.
+- Text search: grep (a bare name gives its symbol card: definitions and uses); files lists paths.
 The project's part below may say more about where things live.
 
 What binds you: the project's rules and the project's part below. Where a rule comes from an outside reference the

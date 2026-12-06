@@ -33,12 +33,13 @@ public sealed class HistoryToolsTests : IDisposable
 
         var why = await new WhyTool(files, new GitVcs(repo.Root), head).InvokeAsync(new JsonObject { ["path"] = "price.py", ["start_line"] = 1, ["end_line"] = 3 }, Token);
 
-        var lines = why.Content.TrimEnd().Split('\n');
-        Assert.Equal(3, lines.Length);
+        var lines = why.Content.Split('\n');
         Assert.EndsWith("Add the bulk rate", lines[0]);
         Assert.StartsWith($"2: {head[..10]}", lines[1]);
         Assert.EndsWith("Lower the bulk limit for the sale", lines[1]);
         Assert.Equal("3: not in the history yet (the work)", lines[2]);
+        Assert.EndsWith($"\n{head[..10]}:\n  Lower the bulk limit for the sale\n  \n  The sale runs until March.\n", why.Content);
+        Assert.DoesNotContain("  Add the bulk rate", why.Content);
     }
 
     [Fact]
@@ -52,13 +53,52 @@ public sealed class HistoryToolsTests : IDisposable
 
         var found = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["pattern"] = "BULK" }, Token);
         var byPath = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["path"] = "a.txt" }, Token);
-        var info = await new CommitInfoTool(vcs).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
+        var info = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
 
         Assert.Contains("Fix the bulk discount at ten items", found.Content);
         Assert.DoesNotContain("Start", found.Content);
         Assert.Contains("Start", byPath.Content);
         Assert.Contains("Orders of exactly ten paid full price.", info.Content);
-        Assert.Contains("A b.txt", info.Content);
-        Assert.True((await new CommitInfoTool(vcs).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
+        Assert.Contains("A b.txt +1 -0", info.Content);
+        Assert.DoesNotContain("Latest", info.Content);
+        Assert.True((await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
+    }
+
+    [Fact]
+    public async Task Log_search_by_text_finds_the_commits_that_added_or_removed_it()
+    {
+        repo.Write("a.txt", "rate = 1\n");
+        Commit("Add the rate");
+        repo.Write("a.txt", "rate = 1\nlimit = 2\n");
+        Commit("Add the limit");
+        repo.Write("a.txt", "limit = 2\n");
+        var head = Commit("Drop the rate");
+
+        var found = await new LogSearchTool(new GitVcs(repo.Root), head).InvokeAsync(new JsonObject { ["text"] = "rate = 1" }, Token);
+
+        var subjects = found.Content.TrimEnd().Split('\n').Select(l => l[(l.IndexOf(": ", StringComparison.Ordinal) + 2)..]);
+        Assert.Equal(["Drop the rate", "Add the rate"], subjects);
+    }
+
+    [Fact]
+    public async Task Commit_info_of_the_base_or_a_branch_lists_its_latest_commits_and_branches()
+    {
+        repo.Write("a.txt", "a");
+        Commit("First");
+        repo.Write("a.txt", "b");
+        var head = Commit("Second");
+        repo.Git("branch", "feature");
+        var vcs = new GitVcs(repo.Root);
+
+        var byBase = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = "base" }, Token);
+        var byBranch = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["commit"] = "feature" }, Token);
+
+        Assert.StartsWith($"{head} ", byBase.Content);
+        Assert.Contains("Branches: ", byBase.Content);
+        Assert.Contains("feature", byBase.Content);
+        Assert.Contains("M a.txt +1 -1", byBase.Content);
+        Assert.Contains("Latest 2 commits of base:\n", byBase.Content);
+        Assert.EndsWith(": First\n", byBase.Content);
+        Assert.Contains("Latest 2 commits of feature:\n", byBranch.Content);
     }
 }

@@ -157,12 +157,18 @@ public sealed class GitVcs(string repository) : IVcs
         return lines;
     }
 
-    public async Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, int limit, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<LogEntry>> LogAsync(
+        string revision, string? path, string? messagePattern, string? changedText, int limit, CancellationToken cancellationToken)
     {
         List<string> args = ["log", $"-n{limit}", "--date=short", "--format=%H%x1f%ad%x1f%an%x1f%s"];
         if (messagePattern is { Length: > 0 })
         {
             args.AddRange(["-i", "--extended-regexp", "--grep=" + messagePattern]);
+        }
+
+        if (changedText is { Length: > 0 })
+        {
+            args.Add("-S" + changedText);
         }
 
         args.Add(revision);
@@ -185,10 +191,25 @@ public sealed class GitVcs(string repository) : IVcs
             throw new VcsException($"no commit {revision}");
         }
 
-        var files = await git.RunAsync(["show", "--format=", "--name-status", revision], cancellationToken);
-        return new CommitInfo(fields[0], fields[1], fields[2], fields[3].Trim(),
-            [.. files.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Replace('\t', ' ').Trim())]);
+        var statuses = (await git.RunAsync(["show", "--format=", "-M", "--name-status", revision], cancellationToken))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var counts = (await git.RunAsync(["show", "--format=", "-M", "--numstat", revision], cancellationToken))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        // Both lists come from the same diff, file for file.
+        var files = statuses.Select((l, i) => l.Replace('\t', ' ').Trim() + (counts.Length == statuses.Length ? LineCounts(counts[i]) : ""));
+        return new CommitInfo(fields[0], fields[1], fields[2], fields[3].Trim(), [.. files]);
     }
+
+    public async Task<IReadOnlyList<string>> BranchesWithAsync(string revision, CancellationToken cancellationToken)
+    {
+        var output = await git.RunAsync(["branch", "--all", "--contains", revision, "--format=%(refname:short)"], cancellationToken);
+        return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(b => b.Trim()).Where(b => !b.EndsWith("/HEAD", StringComparison.Ordinal))];
+    }
+
+    // "3<tab>1<tab>path" is three lines added and one removed; a binary file has "-" for both.
+    private static string LineCounts(string numstat) => numstat.Split('\t') is [var added, var removed, ..] && added != "-"
+        ? $" +{added} -{removed}"
+        : "";
 
     private async Task StageAsync(string path, byte[]? content, Dictionary<string, string> environment, CancellationToken cancellationToken)
     {

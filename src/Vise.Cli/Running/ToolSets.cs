@@ -38,7 +38,7 @@ internal static class ToolSets
         new ReadTool(c.Files, c.Text), new GrepTool(c.Files, c.Text), new FilesTool(c.Files),
         new MarkdownOutlineTool(c.Files, c.Text), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
         new SymbolsTool(c.Files, c.Code), new FindTool(c.Code), new RefsTool(c.Files, c.Code), new WritersTool(c.Files, c.Code),
-        new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs),
+        new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision),
     ];
 
     private static ITool[] Implementing(ToolContext c, IWorkChanges work) =>

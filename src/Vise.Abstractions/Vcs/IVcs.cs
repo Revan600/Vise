@@ -8,7 +8,7 @@ public sealed record BlameLine(int Line, string? Revision, string Date, string A
 
 public sealed record LogEntry(string Revision, string Date, string Author, string Subject);
 
-/// <param name="Files">Changed paths, each with its status letter (A, M, D, R).</param>
+/// <param name="Files">Changed paths, each with its status letter (A, M, D, R) and, when known, lines added and removed.</param>
 public sealed record CommitInfo(string Revision, string Date, string Author, string Message, IReadOnlyList<string> Files);
 
 /// <summary>The version control system of a project, through the few operations Vise needs.</summary>
@@ -43,10 +43,16 @@ public interface IVcs
     /// </summary>
     Task<IReadOnlyList<BlameLine>> BlameAsync(string revision, string path, byte[] content, int startLine, int endLine, CancellationToken cancellationToken);
 
-    /// <summary>Commits reachable from <paramref name="revision"/>, newest first; optionally touching a path, or whose message matches a pattern.</summary>
-    Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, int limit, CancellationToken cancellationToken);
+    /// <summary>
+    /// Commits reachable from <paramref name="revision"/>, newest first; optionally touching a path, whose message matches
+    /// a pattern, or that change how many times <paramref name="changedText"/> occurs (added or removed it).
+    /// </summary>
+    Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, string? changedText, int limit, CancellationToken cancellationToken);
 
     Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken);
+
+    /// <summary>Branches, remote ones included, whose history has the commit.</summary>
+    Task<IReadOnlyList<string>> BranchesWithAsync(string revision, CancellationToken cancellationToken);
 }
 
 public sealed class VcsException(string message) : Exception(message);
