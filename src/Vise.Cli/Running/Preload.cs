@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Vise.Abstractions.Tools;
+using Vise.CodeIntel;
 using Vise.Config.Project;
 using Vise.Tools.Files;
 
@@ -12,7 +13,8 @@ namespace Vise.Cli.Running;
 /// What the brief names, read before the first step: files (<c>path</c>, <c>path:line</c>, <c>path:start-end</c>, or a
 /// file name the workspace holds once) and the files of the tests it names in inline code. A range comes with 10 lines
 /// around it (150 at most), a file as <c>read</c> answers it; in the brief's order while the text keeps within the budget.
-/// Most early steps of a run otherwise read what the brief already named.
+/// Most early steps of a run otherwise read what the brief already named. A code map follows: what those lines use from
+/// other files, by signature and line range, so the next reads go straight to a definition.
 /// </summary>
 internal static partial class Preload
 {
@@ -57,7 +59,7 @@ internal static partial class Preload
             Add(file, null, null);
         }
 
-        var read = new ReadTool(tools.Files, tools.Text);
+        var read = new ReadTool(tools.Files, tools.Text, tools.Code, config.Tools.Read);
         var text = new StringBuilder();
         var held = new List<string>();
         var left = new List<string>();
@@ -102,7 +104,36 @@ internal static partial class Preload
             + "(a range with 10 lines around it). The brief's line numbers may be older than the code; these are the current lines. "
             + "They are above you now: do not read them again."
             + (left.Count > 0 ? $" Left out, over the size budget: {string.Join(", ", left)}." : "");
-        return (head + text, held, shown);
+        return (head + text + Map(tools.Code, shown, config.Prompts.PreloadMapChars, config.Tools.Read.OutlineLineChars), held, shown);
+    }
+
+    // Whole files by rank while they fit; one that does not leaves room for smaller ones after it.
+    private static string Map(CodeIndex code, List<ShownLines> shown, int budgetChars, int lineChars)
+    {
+        if (budgetChars <= 0 || shown.Count == 0)
+        {
+            return "";
+        }
+
+        var sources = shown.GroupBy(s => s.Path, StringComparer.Ordinal).Select(g => (g.Key, string.Join('\n', g.SelectMany(s => s.Lines))));
+        var ranges = shown.Select(s => new ShownRange(s.Path, s.First, s.First + s.Lines.Count - 1)).ToList();
+        var map = new StringBuilder();
+        foreach (var file in CodeMap.Related(code, sources, ranges))
+        {
+            var block = new StringBuilder($"\n{file.Path} ({(code.Text(file.Path) is { } content ? TextFiles.Lines(content).Length : 0)} lines)\n");
+            foreach (var line in Outlines.Code(file.Definitions, lineChars))
+            {
+                block.Append(line).Append('\n');
+            }
+
+            if (map.Length + block.Length <= budgetChars)
+            {
+                map.Append(block);
+            }
+        }
+
+        return map.Length == 0 ? "" : "\n\n# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most telling "
+            + "first. Read one whole with read and its symbol.\n" + map;
     }
 
     [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]

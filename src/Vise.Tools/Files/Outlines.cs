@@ -8,7 +8,7 @@ namespace Vise.Tools.Files;
 /// Outline lines: a definition's lines, kind and signature, indented under the definitions that hold it, then the first
 /// sentence of its doc comment as far as it fits; a heading's lines and the size of its section.
 /// </summary>
-internal static class Outlines
+public static class Outlines
 {
     private const string SummaryMark = "  // ";
 

@@ -89,6 +89,12 @@ public sealed record PromptsConfig
     /// </summary>
     public int PreloadChars { get; set; } = 60_000;
 
+    /// <summary>
+    /// The most characters of the code map that follows what was read in advance: the definitions those lines use from
+    /// other files, with signatures and line ranges, the most telling first; 0 for none.
+    /// </summary>
+    public int PreloadMapChars { get; set; } = 4_000;
+
     /// <summary>Ask the model to keep its private reasoning short (a part of the core prompt).</summary>
     public bool Terse { get; set; }
 

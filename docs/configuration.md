@@ -44,6 +44,7 @@ Three files, all JSON with comments and trailing commas allowed; property names 
 | `code.fallbackEncodings` | `[]` | Encodings tried after UTF-8, such as `gb18030`. `cacheLimitMegabytes` (1024) caps the code index cache. |
 | `prompts.includeRoots` | `[]` | Folders `@file.md` includes in briefs may read from; `maxDepth` (8), `maxChars` (400000). |
 | `prompts.preloadChars` | `60000` | How much of what the brief names is read for the agent before its first step. |
+| `prompts.preloadMapChars` | `4000` | The code map after it: definitions the preloaded lines use from other files, with signatures and line ranges; `0` for none. |
 | `prompts.terse` | `false` | Ask the model to keep its private reasoning short. |
 | `prompts.batchNudge` | `false` | Remind the model to batch reads, greps and edits after single calls in a row. |
 | `history.trim` | `true` | Old tool results become stubs once a prompt reaches `triggerTokens` (180000), keeping the newest `keepTokens` (40000). |

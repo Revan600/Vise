@@ -121,6 +121,38 @@ public sealed class PreloadTests : IDisposable
         Assert.Contains("line_3 = 3", other, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(4_000)]
+    [InlineData(0)]
+    public async Task What_the_lines_read_in_advance_use_from_other_files_follows_as_a_map(int mapChars)
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write("shop/cart.py", "from shop.pricing import bulk_rate\n\n\ndef total(items):\n    return bulk_rate(len(items))\n");
+        repo.Write("shop/pricing.py", "def bulk_rate(count: int) -> float:\n    \"\"\"The rate for an order of this size.\"\"\"\n    return 0.9 if count > 10 else 1.0\n");
+        File.WriteAllText(Path.Combine(repo.Root, "brief.md"), "Fix `shop/cart.py:5`.\n");
+        Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
+        File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"),
+            new JsonObject { ["gates"] = new JsonArray(), ["prompts"] = new JsonObject { ["preloadMapChars"] = mapChars } }.ToJsonString());
+        repo.Commit();
+        using var model = new ScriptedModelServer([ScriptedModelServer.Text("STATUS: done")]);
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted", ["api"] = "openAi", ["url"] = model.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", "scripted"), "test-key");
+
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--provider", "scripted", "--workspace", repo.Root]));
+
+        var task = JsonNode.Parse(model.Requests[0])!["messages"]![1]!["content"]!.GetValue<string>();
+        Assert.Contains("5\t    return bulk_rate(len(items))\n", task, StringComparison.Ordinal);
+        Assert.Equal(mapChars > 0, task.Contains(
+            "# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most telling first. Read one whole with read and its symbol.\n"
+            + "\nshop/pricing.py (3 lines)\n1-3  function def bulk_rate(count: int) -> float  // The rate for an order of this size.\n",
+            StringComparison.Ordinal));
+        Assert.DoesNotContain("def total(items)  //", task, StringComparison.Ordinal);
+    }
+
     private static readonly JsonSerializerOptions Relaxed =new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);
