@@ -9,93 +9,140 @@ using Vise.Workspace;
 
 namespace Vise.Tools.Edit;
 
-/// <summary>One regular expression replaced across the files a glob names; each file keeps its encoding and line endings.</summary>
+/// <summary>One replacement across the files a glob names (exact text, or a regular expression when asked); each file keeps its encoding and line endings.</summary>
 public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decoder = null) : ITool
 {
     public const int MaxFiles = 200;
+    private const int SnippetFiles = 5;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
 
     public ToolSchema Schema { get; } = new(
         "replace_in_files",
-        $"Replace a regular expression in every file a glob matches (at most {MaxFiles} files); $1 and ${{name}} refer to groups. "
-        + "With preview, nothing changes and the counts come back.",
+        $"Apply one replacement to every file a glob matches (at most {MaxFiles} files; a glob without a slash matches file names in any "
+        + "folder): old_string is exact text, every occurrence in each file is replaced. With regex true, old_string is a .NET regular "
+        + "expression and $1 or ${name} in new_string refer to its groups. path limits it to a folder. Reports per file, with the changed "
+        + $"lines of the first {SnippetFiles} files as edit shows them; dry_run true only counts.",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
-              "glob":{"type":"string","description":"Files to change, for example src/**/*.cs"},
-              "pattern":{"type":"string","description":".NET regular expression, matched per file (multiline)"},
-              "replacement":{"type":"string"},
-              "preview":{"type":"boolean"}},
-             "required":["glob","pattern","replacement"]}
+              "glob":{"type":"string","description":"Files to change, for example src/**/*.cs or *.yaml"},
+              "old_string":{"type":"string"},
+              "new_string":{"type":"string"},
+              "regex":{"type":"boolean"},
+              "path":{"type":"string"},
+              "dry_run":{"type":"boolean"}},
+             "required":["glob","old_string","new_string"]}
             """)!);
 
     public ToolAccess Access => ToolAccess.Write;
 
     public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
+        var oldText = ToolInput.RequiredString(input, "old_string");
+        var newText = ToolInput.String(input, "new_string") ?? "";
         Regex regex;
         try
         {
-            regex = new Regex(ToolInput.RequiredString(input, "pattern"), RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout);
+            regex = new Regex(ToolInput.Bool(input, "regex") ? oldText : Regex.Escape(oldText), RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout);
         }
         catch (ArgumentException e)
         {
             return Task.FromResult(ToolOutcome.Error($"bad pattern: {e.Message}"));
         }
 
-        var replacement = ToolInput.String(input, "replacement") ?? "";
-        var preview = input["preview"]?.ToString() == "true";
-        var glob = Glob.ToRegex(ToolInput.RequiredString(input, "glob"));
-        var targets = files.Files("").Where(p => glob.IsMatch(p)).Order(StringComparer.Ordinal).ToList();
+        // Exact text is put in as given: $ in it is no group reference.
+        var replacement = ToolInput.Bool(input, "regex") ? newText : newText.Replace("$", "$$", StringComparison.Ordinal);
+        var dryRun = ToolInput.Bool(input, "dry_run");
+        var under = files.Normalize(ToolInput.String(input, "path"));
+        if (under.Length > 0 && !files.DirectoryExists(under))
+        {
+            return Task.FromResult(ToolOutcome.Error($"no folder {under}"));
+        }
+
+        var takes = Glob.Matcher(ToolInput.RequiredString(input, "glob"));
+        var targets = files.Files(under).Where(takes).Order(StringComparer.Ordinal).ToList();
         if (targets.Count > MaxFiles)
         {
-            return Task.FromResult(ToolOutcome.Error($"the glob matches {targets.Count} files; at most {MaxFiles}, narrow it"));
+            return Task.FromResult(ToolOutcome.Error($"the glob matches {targets.Count} files; at most {MaxFiles}, narrow it or give a path"));
         }
 
         var report = new StringBuilder();
+        var snippets = new StringBuilder();
         var total = 0;
-        var refused = new List<string>();
-        foreach (var path in targets)
+        var changed = 0;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var content = files.Read(path);
-            if (BinaryContent.Is(content))
+            foreach (var path in targets)
             {
-                continue;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                var content = files.Read(path);
+                if (BinaryContent.Is(content))
+                {
+                    continue;
+                }
 
-            var decoded = text.DecodeText(content);
-            var count = regex.Count(decoded.Text);
-            if (count == 0)
-            {
-                continue;
-            }
+                var decoded = text.DecodeText(content);
+                var matches = regex.Matches(decoded.Text);
+                if (matches.Count == 0)
+                {
+                    continue;
+                }
 
-            if (!preview)
-            {
+                total += matches.Count;
+                changed++;
+                if (dryRun)
+                {
+                    report.Append(path).Append(": ").Append(matches.Count).Append('\n');
+                    continue;
+                }
+
+                var after = regex.Replace(decoded.Text, replacement);
                 try
                 {
-                    files.Write(path, SourceText.Encode(regex.Replace(decoded.Text, replacement), decoded));
+                    files.Write(path, SourceText.Encode(after, decoded));
                 }
                 catch (EncodingMismatchException e)
                 {
-                    refused.Add($"{path}: {e.Message}");
+                    report.Append(path).Append(": not changed, ").Append(e.Message).Append('\n');
+                    changed--;
+                    total -= matches.Count;
                     continue;
                 }
+
+                report.Append(path).Append(": ").Append(matches.Count).Append(EditReport.Check(path, after)).Append('\n');
+                if (changed <= SnippetFiles)
+                {
+                    snippets.Append("--- ").Append(path).Append('\n').Append(EditReport.Snippet(after, Landed(matches, replacement), 1)).Append('\n');
+                }
             }
-
-            total += count;
-            report.Append(path).Append(": ").Append(count).Append('\n');
         }
-
-        foreach (var line in refused)
+        catch (RegexMatchTimeoutException)
         {
-            report.Append("not changed, ").Append(line).Append('\n');
+            return Task.FromResult(ToolOutcome.Error("the regular expression took too long; make it simpler or use exact text"));
         }
 
-        var verb = preview ? "would replace" : "replaced";
-        return Task.FromResult(total == 0 && refused.Count == 0
-            ? ToolOutcome.Ok($"no match in {targets.Count} file(s)")
-            : ToolOutcome.Ok($"{verb} {total} match(es)\n{report}"));
+        if (total == 0)
+        {
+            return Task.FromResult(ToolOutcome.Ok($"old_string occurs in none of the {targets.Count} matching files"));
+        }
+
+        var head = dryRun
+            ? $"dry run: would change {total} occurrences in {changed} of {targets.Count} files\n"
+            : $"changed {total} occurrences in {changed} of {targets.Count} files\n";
+        return Task.FromResult(ToolOutcome.Ok(head + report + (snippets.Length > 0 ? "\n" + snippets : "")));
+    }
+
+    // Where each replacement starts in the new text: matches shift by the length change of those before.
+    private static List<int> Landed(MatchCollection matches, string replacement)
+    {
+        var starts = new List<int>();
+        var shift = 0;
+        foreach (Match match in matches)
+        {
+            starts.Add(match.Index + shift);
+            shift += match.Result(replacement).Length - match.Length;
+        }
+
+        return starts;
     }
 }

@@ -79,7 +79,7 @@ internal static class ToolSets
     private static ITool[] Implementing(ToolContext c, IWorkChanges work) =>
     [
         .. Reading(c),
-        new EditTool(c.Files, c.Text), new ReplaceInFilesTool(c.Files, c.Text), new WriteTool(c.Files, c.Text), new DeleteTool(c.Files), new RenameTool(c.Files),
+        new EditTool(c.Files, c.Text), new ReplaceInFilesTool(c.Files, c.Text), new WriteTool(c.Files, c.Text, p => work.BaseContent(p) is not null), new DeleteTool(c.Files), new RenameTool(c.Files),
         new RestoreTool(c.Files, work), new ChangesTool(work), new SnapshotTool(work),
     ];
 
