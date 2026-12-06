@@ -87,18 +87,72 @@ public sealed class BenchTests : IDisposable
         Assert.Equal("", repo.Git("status", "--porcelain", "--", "shop"));
     }
 
+    [Fact]
+    public async Task An_ab_runs_every_task_on_every_arm_and_packs_the_runs_blind()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write(File, Discount("> 10"));
+        repo.Commit();
+        var baseRevision = repo.Git("rev-parse", "HEAD").Trim();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".vise", "bench"));
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": ["do-not-touch"], "review": {"rounds": 3}}""");
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "bench", "brief.md"), "Ten items get the discount too.\n");
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "bench", "ab.json"), new JsonObject
+        {
+            ["tasks"] = new JsonArray(new JsonObject { ["name"] = "bound", ["base"] = baseRevision, ["brief"] = "brief.md" }),
+            ["arms"] = new JsonArray(
+                new JsonObject { ["name"] = "quick", ["provider"] = "quick" },
+                new JsonObject { ["name"] = "careful", ["provider"] = "careful", ["config"] = new JsonObject { ["gates"] = new JsonArray() } }),
+            ["repeats"] = 1,
+        }.ToJsonString());
+
+        JsonObject Fix(string id) => ScriptedModelServer.ToolCall(id, "edit", new JsonObject { ["path"] = File, ["old_string"] = "> 10", ["new_string"] = ">= 10" });
+        using var quick = new ScriptedModelServer([Fix("q1"), ScriptedModelServer.Text("STATUS: done")]);
+        using var careful = new ScriptedModelServer(
+            [ScriptedModelServer.ToolCall("c0", "read", new JsonObject { ["path"] = File }), Fix("c1"), ScriptedModelServer.Text("STATUS: done")]);
+        Providers(("quick", quick.Url), ("careful", careful.Url));
+
+        Assert.Equal(0, await Vise(["bench", "ab", "--plan", Path.Combine(repo.Root, ".vise", "bench", "ab.json"), "--label", "ab1", "--workspace", repo.Root]));
+
+        var folder = Path.Combine(repo.Root, ".vise", "cache", "bench", "ab1", "ab");
+        var clone = Path.Combine(folder, "bound-careful-1");
+        Assert.Contains("[]", System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "vise.json")), StringComparison.Ordinal);
+        Assert.Contains("\"rounds\":3", System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "vise.json")), StringComparison.Ordinal);
+        Assert.Equal(3, careful.Requests.Count);
+        Assert.Equal(2, quick.Requests.Count);
+
+        Assert.Equal(0, await Vise(["bench", "blind", "--label", "ab1", "--workspace", repo.Root]));
+        var grading = Directory.GetFiles(Path.Combine(folder, "grading-blind")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(6, grading.Count);
+        Assert.All(grading, f => Assert.Matches(@"^R\d{3}\.(diff|final\.md|tests\.txt)$", f));
+        var diffs = Directory.GetFiles(Path.Combine(folder, "grading-blind"), "*.diff").Select(System.IO.File.ReadAllText).ToList();
+        Assert.All(diffs, d => Assert.Contains("+    return 0.1 if quantity >= 10 else 0.0", d, StringComparison.Ordinal));
+        Assert.All(Directory.GetFiles(Path.Combine(folder, "grading-blind")).Select(System.IO.File.ReadAllText),
+            text => Assert.DoesNotContain("careful", text, StringComparison.Ordinal));
+        var key = System.IO.File.ReadAllText(Path.Combine(folder, "key-not-for-grader", "key.md"));
+        Assert.Contains("| bound-careful-1 |", key, StringComparison.Ordinal);
+        Assert.Contains("| bound-quick-1 |", key, StringComparison.Ordinal);
+        Assert.Equal(baseRevision, repo.Git("rev-parse", "HEAD").Trim());
+    }
+
     // Eight lines, the rule on the last one.
     private static string Discount(string bound) =>
         $"# Bulk discount: more than ten items get 10% off.\n#\n#\n#\n#\n\ndef bulk_discount(quantity):\n    return 0.1 if quantity {bound} else 0.0\n";
 
-    private void Providers(string url)
+    private void Providers(string url) => Providers(("scripted-review", url));
+
+    private void Providers(params (string Name, string Url)[] providers)
     {
         System.IO.File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
         {
-            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted-review", ["api"] = "openAi", ["url"] = url, ["model"] = "scripted" }),
+            ["providers"] = new JsonArray([.. providers.Select(p => (JsonNode)new JsonObject { ["name"] = p.Name, ["api"] = "openAi", ["url"] = p.Url, ["model"] = "scripted" })]),
+            ["pool"] = new JsonObject { ["switchAfter"] = 0 },
         }.ToJsonString());
         Directory.CreateDirectory(Path.Combine(home, "keys"));
-        System.IO.File.WriteAllText(Path.Combine(home, "keys", "scripted-review"), "test-key");
+        foreach (var (name, _) in providers)
+        {
+            System.IO.File.WriteAllText(Path.Combine(home, "keys", name), "test-key");
+        }
     }
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);

@@ -78,7 +78,8 @@ internal static class BenchReview
         }
 
         var cloneVcs = await ProjectSetup.EnsureAsync(clone, cancellationToken);
-        var baseRevision = await cloneVcs.ResolveAsync(entry.Base!, cancellationToken);
+        // Names of the project's branches are not the clone's: the revision is resolved where it was written.
+        var baseRevision = await vcs.ResolveAsync(entry.Base!, cancellationToken);
         SessionFile.Save(clone.SessionDir(Zone), new SessionInfo(Zone, "review", cloneVcs.Name, clone.Root, entry.Base!, baseRevision, DateTimeOffset.UtcNow));
         var changes = await vcs.ChangesAsync(entry.Base!, entry.Work!, cancellationToken);
 

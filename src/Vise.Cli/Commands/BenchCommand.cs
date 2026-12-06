@@ -16,6 +16,55 @@ internal static class BenchCommand
         var command = new Command("bench", "Measure reviewers and implementers on the project's own bench.");
         command.Subcommands.Add(Review());
         command.Subcommands.Add(Score());
+        command.Subcommands.Add(Ab());
+        command.Subcommands.Add(Metrics());
+        command.Subcommands.Add(Blind());
+        return command;
+    }
+
+    private static Option<string> Label() => new("--label") { Description = "Name of the A/B (a folder under .vise/cache/bench).", Required = true };
+
+    private static Command Ab()
+    {
+        var plan = new Option<FileInfo>("--plan") { Description = "The A/B plan: tasks, arms and repeats.", Required = true };
+        var label = Label();
+        var parallel = new Option<int>("--parallel") { Description = "Runs at once.", DefaultValueFactory = _ => 2 };
+        var workspace = CommonOptions.Workspace();
+        var command = new Command("ab", "Run every task of the plan on every arm, each in a workspace of its own, then print the numbers.")
+            { plan, label, parallel, workspace };
+        command.SetAction((result, cancellationToken) => CommandErrors.GuardAsync(async () =>
+        {
+            Console.Write(await BenchAb.RunAsync(new ProjectPaths(result.WorkspaceOrCurrent(workspace).FullName), result.GetValue(plan)!,
+                result.GetValue(label)!, result.GetValue(parallel), Console.WriteLine, cancellationToken));
+            return 0;
+        }));
+        return command;
+    }
+
+    private static Command Metrics()
+    {
+        var label = Label();
+        var workspace = CommonOptions.Workspace();
+        var command = new Command("metrics", "The numbers of an A/B from its journals: steps, calls a step, first edit, tests, cost, time.") { label, workspace };
+        command.SetAction((result, _) => CommandErrors.GuardAsync(() =>
+        {
+            Console.Write(BenchAb.Metrics(new ProjectPaths(result.WorkspaceOrCurrent(workspace).FullName), result.GetValue(label)!));
+            return Task.FromResult(0);
+        }));
+        return command;
+    }
+
+    private static Command Blind()
+    {
+        var label = Label();
+        var workspace = CommonOptions.Workspace();
+        var command = new Command("blind", "Write the blind grading pack of an A/B: diffs, reports and tests under random ids, the key apart.") { label, workspace };
+        command.SetAction((result, _) => CommandErrors.GuardAsync(() =>
+        {
+            var grading = BenchAb.Blind(new ProjectPaths(result.WorkspaceOrCurrent(workspace).FullName), result.GetValue(label)!, Random.Shared);
+            Console.WriteLine($"BLIND PACK: {grading} (the key is in {Path.Combine(Path.GetDirectoryName(grading)!, Vise.Bench.Ab.BlindPack.KeyFolder)})");
+            return Task.FromResult(0);
+        }));
         return command;
     }
 
