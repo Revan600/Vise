@@ -41,25 +41,45 @@ public static partial class UnifiedDiffReader
                 Flush();
                 inHunk = false;
                 var b = raw.LastIndexOf(" b/", StringComparison.Ordinal);
-                path = b >= 0 ? raw[(b + 3)..] : null;
+                var quoted = raw.LastIndexOf(" \"b/", StringComparison.Ordinal);
+                path = quoted >= 0 ? Unquote(raw[(quoted + 1)..])[2..] : b >= 0 ? raw[(b + 3)..] : null;
+            }
+            else if (!inHunk && raw.StartsWith("new file mode", StringComparison.Ordinal))
+            {
+                added = true;
+            }
+            else if (!inHunk && raw.StartsWith("deleted file mode", StringComparison.Ordinal))
+            {
+                deleted = true;
+            }
+            else if (!inHunk && raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                path = Unquote(raw["rename to ".Length..]);
+            }
+            else if (!inHunk && raw.StartsWith("Binary files ", StringComparison.Ordinal))
+            {
+                // Binary files a/x and /dev/null differ: no hunks follow, the header says what happened.
+                added |= raw.StartsWith("Binary files /dev/null ", StringComparison.Ordinal);
+                deleted |= raw.EndsWith(" /dev/null differ", StringComparison.Ordinal);
             }
             else if (!inHunk && raw.StartsWith("--- ", StringComparison.Ordinal))
             {
-                added = raw == "--- /dev/null";
+                added |= raw == "--- /dev/null";
             }
             else if (!inHunk && raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
-                deleted = raw == "+++ /dev/null";
-                if (!deleted && raw.StartsWith("+++ b/", StringComparison.Ordinal))
+                deleted |= raw == "+++ /dev/null";
+                var target = Unquote(raw[4..]);
+                if (raw != "+++ /dev/null" && target.StartsWith("b/", StringComparison.Ordinal))
                 {
-                    path = raw[6..];
+                    path = target[2..];
                 }
             }
             else if (HunkHeader().Match(raw) is { Success: true } hunk)
             {
                 inHunk = true;
-                oldLine = int.Parse(hunk.Groups[1].Value, CultureInfo.InvariantCulture);
-                newLine = int.Parse(hunk.Groups[2].Value, CultureInfo.InvariantCulture);
+                oldLine = Number(hunk.Groups[1].Value);
+                newLine = Number(hunk.Groups[2].Value);
             }
             else if (path is not null && raw.Length > 0 && raw[0] is '-' or '+' or ' ')
             {
@@ -80,6 +100,40 @@ public static partial class UnifiedDiffReader
 
         Flush();
         return files;
+    }
+
+    private static int Number(string digits) =>
+        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
+
+    // git puts a path with spaces or other bytes in quotes, with C escapes and octal bytes of UTF-8.
+    private static string Unquote(string text)
+    {
+        if (text.Length < 2 || text[0] != '"' || text[^1] != '"')
+        {
+            return text;
+        }
+
+        var bytes = new List<byte>();
+        for (var i = 1; i < text.Length - 1; i++)
+        {
+            if (text[i] != '\\' || i + 1 >= text.Length - 1)
+            {
+                bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(text[i].ToString()));
+                continue;
+            }
+
+            var c = text[++i];
+            if (c is >= '0' and <= '7' && i + 2 < text.Length - 1)
+            {
+                bytes.Add(Convert.ToByte(text.Substring(i, 3), 8));
+                i += 2;
+                continue;
+            }
+
+            bytes.Add((byte)(c switch { 't' => '\t', 'n' => '\n', 'r' => '\r', 'a' => '\a', 'b' => '\b', 'f' => '\f', 'v' => '\v', _ => c }));
+        }
+
+        return System.Text.Encoding.UTF8.GetString([.. bytes]);
     }
 
     [GeneratedRegex(@"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")]

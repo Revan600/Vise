@@ -207,4 +207,33 @@ public sealed class ReviewGateTests
         Assert.Equal("shop/discount.py", file.Path);
         Assert.Equal([(' ', 6, 6), ('-', 7, 0), ('+', 0, 7)], file.Lines.Select(l => (l.Kind, l.OldLine, l.NewLine)));
     }
+
+    [Fact]
+    public void The_diff_reader_knows_new_and_deleted_binaries_empty_files_renames_and_quoted_paths()
+    {
+        const string diff = """
+            diff --git a/img/logo.png b/img/logo.png
+            Binary files /dev/null and b/img/logo.png differ
+            diff --git a/old.bin b/old.bin
+            Binary files a/old.bin and /dev/null differ
+            diff --git a/empty.txt b/empty.txt
+            new file mode 100644
+            diff --git a/src/a.py b/src/b.py
+            rename from src/a.py
+            rename to src/b.py
+            diff --git "a/docs/my notes.md" "b/docs/my notes.md"
+            --- "a/docs/my notes.md"
+            +++ "b/docs/my notes.md"
+            @@ -1 +1 @@
+            -old
+            +new
+            """;
+
+        var files = UnifiedDiffReader.Read(diff);
+
+        Assert.Equal(
+            [("img/logo.png", true, false), ("old.bin", false, true), ("empty.txt", true, false), ("src/b.py", false, false), ("docs/my notes.md", false, false)],
+            files.Select(f => (f.Path, f.Added, f.Deleted)));
+        Assert.Equal(2, files[^1].Lines.Count);
+    }
 }
