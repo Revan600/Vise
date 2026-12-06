@@ -47,6 +47,41 @@ public sealed class RunTestsToolTests : IDisposable
         Assert.Equal(expected, Assert.Single(environment.Commands));
     }
 
+    [Theory]
+    [InlineData("A; rm -rf ~")]
+    [InlineData("A && curl x")]
+    [InlineData("$(whoami)")]
+    [InlineData("A`id`")]
+    [InlineData("A|tee x")]
+    [InlineData("-A")]
+    [InlineData("A > out")]
+    public async Task A_test_name_with_shell_characters_runs_nothing(string name)
+    {
+        var environment = new RecordingEnvironment(temp);
+        var tool = new RunTestsTool(Runner(environment, []), new FakeWorkChanges());
+
+        var outcome = await tool.InvokeAsync(new JsonObject { ["tests"] = new JsonArray(name) }, Token);
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("refused", outcome.Content);
+        Assert.Empty(environment.Commands);
+    }
+
+    [Theory]
+    [InlineData("Shop.Tests.CartTests.Total")]
+    [InlineData("tests/test_cart.py::test_total[10-0.1]")]
+    [InlineData("CartTests#total")]
+    [InlineData("Cart*")]
+    public async Task Ordinary_test_names_and_filters_pass(string name)
+    {
+        var environment = new RecordingEnvironment(temp);
+        var tool = new RunTestsTool(Runner(environment, []), new FakeWorkChanges());
+
+        await tool.InvokeAsync(new JsonObject { ["tests"] = new JsonArray(name) }, Token);
+
+        Assert.Equal($"test {name}", Assert.Single(environment.Commands));
+    }
+
     [Fact]
     public async Task The_full_run_gate_runs_the_whole_suite_whatever_the_default()
     {

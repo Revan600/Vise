@@ -215,6 +215,14 @@ public sealed record SelectionConfig
     public string Item { get; set; } = "{name}";
 
     public string Separator { get; set; } = " ";
+
+    /// <summary>
+    /// What a test name may look like: names the agent gives go into a shell command, so anything else (spaces, quotes,
+    /// $, ;, |, &amp;, redirections) is refused. The default allows letters, digits and _ . : / - [ ] = , * + @ # ~.
+    /// </summary>
+    public string NamePattern { get; set; } = SafeName;
+
+    public const string SafeName = @"^[\p{L}\p{N}_][\p{L}\p{N}_.:/\-\[\]=,*+@#~]{0,299}$";
 }
 
 public sealed record ResultsConfig

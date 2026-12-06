@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Vise.Abstractions.Env;
 using Vise.Abstractions.Testing;
 using Vise.Config.Project;
@@ -35,6 +36,14 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
         if (config.Tests is not { } tests)
         {
             return new TestRun(TestRunState.Error, TestOutcomes.None, null, "the project configures no test command (.vise/vise.json, tests)");
+        }
+
+        var pattern = new Regex(tests.Selection?.NamePattern ?? SelectionConfig.SafeName, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        if (selection.Where(n => !pattern.IsMatch(n)).ToList() is { Count: > 0 } refused)
+        {
+            return new TestRun(TestRunState.Error, TestOutcomes.None, null,
+                $"test names go into a command line and may hold only letters, digits and _ . : / - [ ] = , * + @ # ~ (no spaces, quotes or shell "
+                + $"characters); refused: {string.Join(", ", refused.Take(5).Select(n => $"'{n}'"))}");
         }
 
         var results = Path.Combine(resultsRoot, Guid.NewGuid().ToString("N"));
