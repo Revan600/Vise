@@ -4,14 +4,36 @@ namespace Vise.Architecture.Tests;
 
 public class ProjectReferenceRules
 {
-    // What each layer may reference among the Vise projects; a project not listed has no limit here.
+    // What each project may reference among the Vise projects. Every project of src is here: a new one says its place.
     private static readonly Dictionary<string, string[]> Allowed = new()
     {
         ["Vise.Contracts"] = [],
+        ["Vise.CodeIntel"] = [],
         ["Vise.Abstractions"] = ["Vise.Contracts"],
         ["Vise.Core"] = ["Vise.Abstractions"],
-        ["Vise.CodeIntel"] = [],
+        ["Vise.Config"] = ["Vise.Abstractions"],
+        ["Vise.Events"] = ["Vise.Abstractions"],
+        ["Vise.Vcs"] = ["Vise.Abstractions"],
+        ["Vise.Workspace"] = ["Vise.Abstractions"],
+        ["Vise.Prompts"] = ["Vise.CodeIntel"],
+        ["Vise.Review"] = ["Vise.Abstractions", "Vise.CodeIntel"],
+        ["Vise.Providers"] = ["Vise.Abstractions", "Vise.Config"],
+        ["Vise.Env"] = ["Vise.Abstractions", "Vise.Workspace"],
+        ["Vise.Snapshots"] = ["Vise.Abstractions", "Vise.Workspace"],
+        ["Vise.Tools"] = ["Vise.Abstractions", "Vise.Workspace", "Vise.CodeIntel"],
+        ["Vise.Testing"] = ["Vise.Abstractions", "Vise.Config", "Vise.Tools"],
+        ["Vise.Cli"] =
+        [
+            "Vise.Abstractions", "Vise.Config", "Vise.Core", "Vise.Env", "Vise.Events", "Vise.Prompts", "Vise.Providers", "Vise.Review",
+            "Vise.Snapshots", "Vise.Testing", "Vise.Tools", "Vise.Vcs", "Vise.Workspace",
+        ],
     };
+
+    [Fact]
+    public void EveryProjectHasItsPlace()
+    {
+        Assert.Equal(Allowed.Keys.Order(StringComparer.Ordinal), SourceProjects().Select(p => p.Name).Order(StringComparer.Ordinal));
+    }
 
     // The command line library belongs to the composition root only.
     private const string CommandLinePackage = "System.CommandLine";
@@ -20,7 +42,7 @@ public class ProjectReferenceRules
     [Fact]
     public void LayersReferenceOnlyWhatTheyMay()
     {
-        foreach (var project in SourceProjects().Where(p => Allowed.ContainsKey(p.Name)))
+        foreach (var project in SourceProjects())
         {
             Assert.All(project.ProjectReferences, reference => Assert.Contains(reference, Allowed[project.Name]));
         }
