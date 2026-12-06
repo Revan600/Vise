@@ -66,7 +66,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
         var output = new StringBuilder();
         var left = new List<string>();
-        var failed = 0;
+        int shown = 0, failed = 0;
+        byName = null;
         foreach (var (target, i) in targets.Select((t, i) => (t, i)))
         {
             if (i >= MaxTargets)
@@ -76,11 +77,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             }
 
             var part = new StringBuilder();
-            if (!ReadOne(target, part))
-            {
-                failed++;
-            }
-
+            var read = ReadOne(target, part);
             if (output.Length > 0 && output.Length + part.Length > ToolOutcome.MaxChars)
             {
                 left.Add(Label(target));
@@ -88,6 +85,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             }
 
             output.Append(output.Length > 0 ? "\n" : "").Append(part);
+            shown++;
+            failed += read ? 0 : 1;
         }
 
         if (left.Count > 0)
@@ -95,7 +94,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append($"\n[not done in this call (at most {MaxTargets} files and one answer's size): {string.Join("; ", left)}; ask for them in another call]\n");
         }
 
-        return Task.FromResult(failed == targets.Count ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()));
+        // Every file this call answered for failed: that is an error, whatever was left for another call.
+        return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()));
     }
 
     private bool ReadOne(JsonObject target, StringBuilder output)
@@ -132,7 +132,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         var lines = TextFiles.Lines(decoded.Text);
         output.Append($"{path} ({lines.Length} lines, {content.Length} bytes{(decoded.IsUtf8 ? "" : $", {decoded.EncodingName}; edits keep it so")})\n");
         var ranged = target["start_line"] is not null || target["end_line"] is not null;
-        if (!ranged && outlineOver > 0 && content.Length > outlineOver)
+        if (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver)
         {
             var outline = Outline(path, decoded.Text, lines);
             output.Append($"[too big to read whole: its outline with line numbers follows; read the ranges you need with start_line and end_line, at most {MaxLines} lines a file]\n");

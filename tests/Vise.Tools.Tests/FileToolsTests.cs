@@ -23,6 +23,21 @@ public class FileToolsTests
     }
 
     [Fact]
+    public async Task A_call_whose_tried_files_all_fail_is_an_error_and_a_new_file_is_found_by_name()
+    {
+        using var workspace = new TempWorkspace().With("a.txt", "a");
+        var tool = new ReadTool(Sandbox(workspace));
+        var missing = new JsonArray([.. Enumerable.Range(0, ReadTool.MaxTargets).Select(n => (JsonNode)new JsonObject { ["path"] = $"none{n}.txt" })]);
+
+        var failed = await tool.InvokeAsync(new JsonObject { ["path"] = "gone.txt", ["more"] = missing }, TestContext.Current.CancellationToken);
+        File.WriteAllText(Path.Combine(workspace.Root, "late.txt"), "late");
+        var found = await tool.InvokeAsync(new JsonObject { ["path"] = "src/late.txt" }, TestContext.Current.CancellationToken);
+
+        Assert.True(failed.IsError);
+        Assert.StartsWith("[src/late.txt does not exist; this is late.txt]", found.Content);
+    }
+
+    [Fact]
     public async Task A_wrong_folder_reads_the_one_file_of_that_name_and_a_folder_points_to_files()
     {
         using var workspace = new TempWorkspace().With("src/deep/Prices.cs", "class Prices {}\n").With("src/Other.cs", "x\n");
