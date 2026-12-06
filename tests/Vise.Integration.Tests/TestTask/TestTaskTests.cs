@@ -1,0 +1,150 @@
+using System.Text.Json.Nodes;
+using Vise.Cli;
+using Vise.Env.Ssh;
+using Vise.TestSupport;
+
+namespace Vise.Integration.Tests.TestTask;
+
+/// <summary>
+/// The test task through the real command line with a scripted model: <c>vise init</c>, <c>vise run</c> (search, read,
+/// a failing <c>run_tests</c>, the fix, a passing one, done through the gates), <c>vise publish</c>. Every environment
+/// kind must give the same outcome and leave the repository as it was.
+/// </summary>
+public sealed class TestTaskTests : IDisposable
+{
+    private const string Provider = "scripted";
+    private readonly string home = Directory.CreateTempSubdirectory("vise-home-").FullName;
+    private readonly string? previousHome = Environment.GetEnvironmentVariable("VISE_HOME");
+
+    public TestTaskTests() => Environment.SetEnvironmentVariable("VISE_HOME", home);
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("VISE_HOME", previousHome);
+        Directory.Delete(home, recursive: true);
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static string Python
+    {
+        get
+        {
+            Assert.SkipWhen(ShopRepository.LocalPython is null, "no Python on this machine");
+            return ShopRepository.LocalPython!;
+        }
+    }
+
+    private static readonly JsonObject[] Agent =
+    [
+        ScriptedModelServer.ToolCall("c1", "grep", new JsonObject { ["pattern"] = "def bulk_discount", ["glob"] = "**/*.py" }),
+        ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = ShopRepository.DefectiveFile }),
+        ScriptedModelServer.ToolCall("c3", "run_tests", new JsonObject { ["tests"] = new JsonArray("test_discount") }),
+        ScriptedModelServer.ToolCall("c4", "edit", new JsonObject
+        {
+            ["path"] = ShopRepository.DefectiveFile, ["old_string"] = ShopRepository.Defect, ["new_string"] = ShopRepository.Fix,
+        }),
+        ScriptedModelServer.ToolCall("c5", "run_tests", new JsonObject { ["tests"] = new JsonArray("test_discount") }),
+        ScriptedModelServer.Text($"CAUSE: {ShopRepository.DefectiveFile}:7 compares with > where the rule says 'or more'.\nSTATUS: done"),
+    ];
+
+    [Fact]
+    public Task Local_environment() => RunTestTask(new JsonObject { ["tests"] = ShopRepository.Tests(Python) });
+
+    [Fact]
+    public Task Script_environment() => RunTestTask(
+        new JsonObject
+        {
+            ["environment"] = "copy",
+            ["environments"] = new JsonObject { ["copy"] = new JsonObject { ["kind"] = "script", ["script"] = $"{Python} .vise/envs/copy_area.py" } },
+            ["tests"] = ShopRepository.Tests(Python),
+        },
+        new Dictionary<string, string> { [".vise/envs/copy_area.py"] = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "copy_area.py")) });
+
+    [Fact]
+    public async Task Ssh_environment()
+    {
+        var target = SshTarget.FromEnvironment();
+        Assert.SkipWhen(target is null, $"set {SshTarget.Variable} to run against a machine");
+        var settings = new SshSettings(target!.Host, target.Port, target.User, target.KeyFile, target.HostKey, target.Folder);
+        var config = new JsonObject
+        {
+            ["environment"] = "remote",
+            ["environments"] = new JsonObject
+            {
+                ["remote"] = new JsonObject
+                {
+                    ["kind"] = "ssh", ["host"] = target.Host, ["port"] = target.Port, ["user"] = target.User,
+                    ["keyFile"] = target.KeyFile, ["hostKey"] = target.HostKey, ["buildArea"] = target.Folder,
+                },
+            },
+            ["tests"] = ShopRepository.Tests("python3"),
+        };
+        try
+        {
+            await RunTestTask(config, seed: shop =>
+            {
+                using var connection = SshConnection.Open(settings);
+                foreach (var (path, content) in shop.SourceFiles())
+                {
+                    SftpTree.Upload(connection.Files, SftpTree.Join(connection.Area, path), content);
+                }
+            });
+        }
+        finally
+        {
+            using var connection = SshConnection.Open(settings);
+            SftpTree.DeleteTree(connection.Files, connection.Area);
+        }
+    }
+
+    /// <summary>Writes the test task for a run with a live model: <c>VISE_TEST_TASK_DIR</c> names an empty folder.</summary>
+    [Fact(Explicit = true)]
+    public async Task Write_the_test_task_for_a_live_run()
+    {
+        var target = Environment.GetEnvironmentVariable("VISE_TEST_TASK_DIR") ?? throw new InvalidOperationException("set VISE_TEST_TASK_DIR");
+        using var shop = ShopRepository.Create(new JsonObject { ["tests"] = ShopRepository.Tests(Python) });
+        Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
+        shop.Repo.Commit();
+        shop.Repo.Git("clone", "-q", shop.Root, target);
+    }
+
+    private async Task RunTestTask(JsonObject config, IReadOnlyDictionary<string, string>? extraFiles = null, Action<ShopRepository>? seed = null)
+    {
+        using var shop = ShopRepository.Create(config, extraFiles);
+        Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
+        shop.Repo.Commit();
+        var baseRevision = shop.Repo.Git("rev-parse", "HEAD").Trim();
+        seed?.Invoke(shop);
+        using var model = new ScriptedModelServer(Agent);
+        Providers(model.Url);
+
+        var exit = await Vise(["run", "--zone", "task", "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider, "--workspace", shop.Root]);
+
+        var requests = model.Requests;
+        Assert.True(exit == 0, $"vise run exited {exit}; the model saw:\n{(requests.Count > 0 ? requests[^1][^Math.Min(3000, requests[^1].Length)..] : "nothing")}");
+        Assert.Equal(Agent.Length, requests.Count);
+        Assert.Contains(ShopRepository.DefectiveFile, requests[1], StringComparison.Ordinal);
+        Assert.Contains("RESULT: fail", requests[3], StringComparison.Ordinal);
+        Assert.Contains("test_the_bulk_quantity_gets_the_discount", requests[3], StringComparison.Ordinal);
+        Assert.Contains("RESULT: pass", requests[5], StringComparison.Ordinal);
+        Assert.Equal("", shop.Repo.Git("status", "--porcelain"));
+
+        Assert.Equal(0, await Vise(["publish", "--zone", "task", "--branch", "vise/fix", "--workspace", shop.Root]));
+        Assert.Equal(ShopRepository.DefectiveFile, shop.Repo.Git("diff", "--name-only", baseRevision, "vise/fix").Trim());
+        Assert.Contains($"+    return BULK_RATE if {ShopRepository.Fix} else 0.0", shop.Repo.Git("diff", baseRevision, "vise/fix"), StringComparison.Ordinal);
+    }
+
+    private void Providers(string url)
+    {
+        File.WriteAllText(Path.Combine(home, "providers.json"),
+            new JsonObject
+            {
+                ["providers"] = new JsonArray(new JsonObject { ["name"] = Provider, ["api"] = "openAi", ["url"] = url, ["model"] = "scripted-model" }),
+            }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", Provider), "test-key");
+    }
+
+    private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);
+}

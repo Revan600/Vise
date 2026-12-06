@@ -2,19 +2,16 @@ using System.Text;
 using Vise.Abstractions.Env;
 using Vise.Env.Commands;
 using Vise.Env.Ssh;
+using Vise.TestSupport;
 using Vise.Workspace;
 
 namespace Vise.Env.Tests;
 
-/// <summary>
-/// Needs a POSIX machine: <c>VISE_TEST_SSH=user@host[:port]|keyFile|SHA256:hostKey|folder</c>. Each test works in a
-/// fresh subfolder of that folder and removes it.
-/// </summary>
+/// <summary>Needs a POSIX machine (<see cref="SshTarget"/>); each test works in a fresh subfolder and removes it.</summary>
 public sealed class SshEnvironmentTests : IDisposable
 {
-    private const string Variable = "VISE_TEST_SSH";
     private readonly string state = Directory.CreateTempSubdirectory("vise-ssh-state-").FullName;
-    private readonly SshSettings? settings = Parse(System.Environment.GetEnvironmentVariable(Variable));
+    private readonly SshSettings? settings = SshTarget.FromEnvironment() is { } t ? new SshSettings(t.Host, t.Port, t.User, t.KeyFile, t.HostKey, t.Folder) : null;
 
     public void Dispose()
     {
@@ -33,7 +30,7 @@ public sealed class SshEnvironmentTests : IDisposable
     {
         get
         {
-            Assert.SkipWhen(settings is null, $"set {Variable} to run against a machine");
+            Assert.SkipWhen(settings is null, $"set {SshTarget.Variable} to run against a machine");
             return settings!;
         }
     }
@@ -125,19 +122,5 @@ public sealed class SshEnvironmentTests : IDisposable
         await Task.Delay(TimeSpan.FromSeconds(2.5), Token);
         using var taken = waiting.TryAcquire();
         Assert.NotNull(taken);
-    }
-
-    private static SshSettings? Parse(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        var parts = value.Split('|');
-        var (user, address) = (parts[0][..parts[0].IndexOf('@')], parts[0][(parts[0].IndexOf('@') + 1)..]);
-        var colon = address.LastIndexOf(':');
-        var (host, port) = colon < 0 ? (address, 22) : (address[..colon], int.Parse(address[(colon + 1)..], System.Globalization.CultureInfo.InvariantCulture));
-        return new SshSettings(host, port, user, parts[1], parts[2], $"{parts[3].TrimEnd('/')}/{Guid.NewGuid():N}");
     }
 }
