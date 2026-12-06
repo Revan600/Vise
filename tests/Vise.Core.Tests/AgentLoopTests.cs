@@ -131,6 +131,27 @@ public class AgentLoopTests
         Assert.Equal(3, read.Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task After_the_context_is_trimmed_a_repeated_lookup_is_answered_in_full(bool trims)
+    {
+        var read = new ScriptedTool("look", ToolAccess.Read, input => $"{input["path"]} " + new string('x', 6000));
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("1", "look", new JsonObject { ["path"] = "a" })),
+            new ModelResponse([new ToolUseBlock("2", "look", new JsonObject { ["path"] = "b" })], StopReason.ToolUse, new TokenUsage(5000, 0, 0, 1, 0), 0.01, null, null),
+            Calls(new ToolUseBlock("3", "look", new JsonObject { ["path"] = "a" })),
+            Says("done"));
+        var journal = new Journal();
+        var trimmer = trims ? new ContextTrimmer(new TrimSettings(1000, 1000), _ => true) : null;
+
+        await new AgentLoop(model, new Tools(read), journal, TimeProvider.System, trimmer: trimmer).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        // Trimmed, the first answer is a stub above: a pointer to it would point at nothing.
+        Assert.Equal(trims, journal.Events.Any(e => e is ContextTrimmed));
+        Assert.Equal(trims, Assert.Single(Results(model, 3)).Content.StartsWith("a xxx", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_short_answer_is_never_a_pointer_and_an_error_never_repeats()
     {
