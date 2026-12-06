@@ -128,6 +128,29 @@ public class FileToolsTests
     [InlineData("src/*.cs", "src/x/a.cs", false)]
     [InlineData("**/*.md", "readme.md", true)]
     [InlineData("a?.txt", "ab.txt", true)]
+    [InlineData("src/{a,b}.cs", "src/b.cs", true)]
+    [InlineData("src/{a.cs", "src/{a.cs", true)]
+    [InlineData("src/a}.cs", "src/a}.cs", true)]
     public void Glob_matches_folders_names_and_characters(string pattern, string path, bool matches) =>
         Assert.Equal(matches, Glob.ToRegex(pattern).IsMatch(path));
+
+    [Fact]
+    public void A_glob_of_many_stars_over_a_long_path_takes_no_time_to_fail()
+    {
+        var glob = Glob.ToRegex(string.Concat(Enumerable.Repeat("*a", 30)) + "b");
+        var path = new string('a', 5_000);
+
+        Assert.DoesNotMatch(glob, path);
+    }
+
+    [Fact]
+    public async Task A_pattern_that_backtracks_without_end_is_an_error_not_a_hang()
+    {
+        using var workspace = new TempWorkspace().With("a.txt", new string('a', 40) + "!");
+
+        var outcome = await new GrepTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["pattern"] = "^(a+)+$" }, TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("took too long", outcome.Content);
+    }
 }

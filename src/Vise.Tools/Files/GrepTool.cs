@@ -76,7 +76,7 @@ public sealed class GrepTool : ITool
 
         if (patterns.Count == 1)
         {
-            return Task.FromResult(Answer(patterns[0], under, input, options.BudgetChars, cancellationToken));
+            return Task.FromResult(Bounded(() => Answer(patterns[0], under, input, options.BudgetChars, cancellationToken)));
         }
 
         var budget = Math.Max(MinFirstMatches, options.BudgetChars / patterns.Count);
@@ -84,12 +84,25 @@ public sealed class GrepTool : ITool
         var failed = 0;
         foreach (var pattern in patterns)
         {
-            var answer = Answer(pattern, under, input, budget, cancellationToken);
+            var answer = Bounded(() => Answer(pattern, under, input, budget, cancellationToken));
             failed += answer.IsError ? 1 : 0;
             output.Append("=== ").Append(pattern).Append('\n').Append(answer.Content.TrimEnd('\n')).Append("\n\n");
         }
 
         return Task.FromResult(failed == patterns.Count ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()));
+    }
+
+    // A pattern that backtracks without end on some line is stopped by its timeout and said to be too slow.
+    private static ToolOutcome Bounded(Func<ToolOutcome> answer)
+    {
+        try
+        {
+            return answer();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return ToolOutcome.Error("the pattern took too long on some line: make it simpler (fewer nested repeats) or use fixed_string");
+        }
     }
 
     private ToolOutcome Answer(string pattern, string under, JsonObject input, int budget, CancellationToken cancellationToken)
