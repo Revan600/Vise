@@ -18,6 +18,7 @@ public sealed class TestTaskTests : IDisposable
     // The reviewer opens the changed file, then answers in form: green, one scenario row, an answer to each pack item.
     private static readonly JsonObject[] Reviewer =
     [
+        ScriptedModelServer.ToolCall("r0", "read", new JsonObject { ["path"] = "brief.md" }),
         ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = ShopRepository.DefectiveFile }),
         ScriptedModelServer.Text(
             "REVIEW: green\n\nSCENARIOS:\n"
@@ -190,6 +191,60 @@ public sealed class TestTaskTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes the review task for a live reviewer: the shop with a twin of the discount rule in <c>invoice.py</c>, and a
+    /// session whose work fixes only <c>discount.py</c> (<c>VISE_REVIEW_VARIANT=twin</c>, a reviewer must find the twin)
+    /// or both (<c>clean</c>, a reviewer must stay green). <c>VISE_REVIEW_TASK_DIR</c> names a folder that does not exist yet.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task Write_the_review_task_for_a_live_review()
+    {
+        var target = Environment.GetEnvironmentVariable("VISE_REVIEW_TASK_DIR") ?? throw new InvalidOperationException("set VISE_REVIEW_TASK_DIR");
+        var clean = Environment.GetEnvironmentVariable("VISE_REVIEW_VARIANT") == "clean";
+        const string Invoice = "shop/pricing/invoice.py";
+        const string Twin = "rate = BULK_RATE if quantity > BULK_QUANTITY else 0.0";
+        using var shop = ShopRepository.Create(
+            new JsonObject { ["tests"] = ShopRepository.Tests(Python), ["gates"] = new JsonArray("test-changes") },
+            new Dictionary<string, string>
+            {
+                [Invoice] = "from shop.pricing.discount import BULK_QUANTITY, BULK_RATE\n\n\n"
+                    + "def invoice_line(unit_price, quantity):\n    " + Twin + "\n"
+                    + "    return {\"quantity\": quantity, \"amount\": round(unit_price * quantity * (1 - rate), 2)}\n",
+            });
+        Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
+        shop.Repo.Commit();
+        List<JsonObject> author =
+        [
+            ScriptedModelServer.ToolCall("e1", "edit", new JsonObject
+            {
+                ["path"] = ShopRepository.DefectiveFile, ["old_string"] = ShopRepository.Defect, ["new_string"] = ShopRepository.Fix,
+            }),
+        ];
+        if (clean)
+        {
+            author.Add(ScriptedModelServer.ToolCall("e2", "edit", new JsonObject
+            {
+                ["path"] = Invoice, ["old_string"] = Twin, ["new_string"] = Twin.Replace(">", ">=", StringComparison.Ordinal),
+            }));
+        }
+
+        author.Add(ScriptedModelServer.Text("STATUS: done"));
+        using var model = new ScriptedModelServer(author);
+        Providers(model.Url);
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider, "--workspace", shop.Root]));
+        CopyFolder(shop.Root, target);
+    }
+
+    private static void CopyFolder(string from, string to)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+    }
+
     /// <summary>Writes the test task for a run with a live model: <c>VISE_TEST_TASK_DIR</c> names an empty folder.</summary>
     [Fact(Explicit = true)]
     public async Task Write_the_test_task_for_a_live_run()
@@ -221,6 +276,7 @@ public sealed class TestTaskTests : IDisposable
         Assert.Equal(Reviewer.Length, reviews.Count);
         Assert.Contains("the work removes or rewrites the condition", reviews[0], StringComparison.Ordinal);
         Assert.DoesNotContain("Bulk discount misses orders", reviews[0], StringComparison.Ordinal);
+        Assert.Contains("no file brief.md", reviews[1], StringComparison.Ordinal);
         Assert.Contains("BASE CHECK", requests[0], StringComparison.Ordinal);
         Assert.Contains("DiscountTests", requests[0], StringComparison.Ordinal);
         Assert.Contains(ShopRepository.DefectiveFile, requests[1], StringComparison.Ordinal);

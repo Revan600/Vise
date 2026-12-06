@@ -58,10 +58,13 @@ internal static class ImplementRun
         var config = ProjectConfigLoader.Load(project.ViseDir);
         var opened = SessionContext.Open(project, config, sessionDir, vcs, revision, runner, cancellationToken);
         var session = opened.Session;
-        if (info is null)
+        info ??= new SessionInfo(request.Zone, "implement", vcs.Name, project.Root, request.BaseReference, revision, DateTimeOffset.UtcNow);
+        if (Inside(project, request.Brief) is { } briefPath && !info.Briefs.Contains(briefPath))
         {
-            SessionFile.Save(sessionDir, new SessionInfo(request.Zone, "implement", vcs.Name, project.Root, request.BaseReference, revision, DateTimeOffset.UtcNow));
+            info.Briefs.Add(briefPath);
         }
+
+        SessionFile.Save(sessionDir, info);
 
         var environment = Environments.Create(project, config, sessionDir, runner.Warn);
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
@@ -69,7 +72,7 @@ internal static class ImplementRun
         var code = opened.Code;
         ITool[] tools = [.. ToolSets.Implement(context, session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
         var prompts = new ProjectPrompts(project, config, runner);
-        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts);
+        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs);
 
         if (tests is null)
         {
@@ -134,6 +137,12 @@ internal static class ImplementRun
 
         await runner.FinishAsync(status, result, lines, cancellationToken);
         return status switch { "ok" => 0, Unreviewed => UnreviewedExit, _ => 1 };
+    }
+
+    private static string? Inside(ProjectPaths project, FileInfo file)
+    {
+        var relative = Path.GetRelativePath(project.Root, file.FullName);
+        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? null : relative.Replace('\\', '/');
     }
 
     // The saved conversation is above the task: the agent knows its work, and checks it once more before done.

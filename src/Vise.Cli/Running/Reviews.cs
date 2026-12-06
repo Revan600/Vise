@@ -4,6 +4,7 @@ using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Review;
 using Vise.Tools.Files;
+using Vise.Workspace;
 
 namespace Vise.Cli.Running;
 
@@ -14,14 +15,17 @@ internal static class Reviews
 
     /// <summary>The gate, or null when no reviewer provider is set: then the work ends unreviewed.</summary>
     public static ReviewGate? Create(
-        ProjectConfig config, string zone, string sessionDir, string? provider, ToolContext tools, IWorkChanges work, ProjectPrompts prompts, int? rounds = null)
+        ProjectConfig config, string zone, string sessionDir, string? provider, ToolContext tools, IWorkChanges work, ProjectPrompts prompts,
+        IReadOnlyList<string> hidden, int? rounds = null)
     {
         if ((provider ?? config.Review.Provider) is not { Length: > 0 } reviewerProvider)
         {
             return null;
         }
 
-        var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(tools, work));
+        // The reviewer is blind to the task: briefs that live in the workspace are out of its sight.
+        var seen = hidden.Count == 0 ? tools : tools with { Files = new HiddenFiles(tools.Files, hidden.ToHashSet(StringComparer.Ordinal)) };
+        var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(seen, work));
         var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
         var pack = new FactPack(tools.Code, testFiles, assertion);

@@ -36,7 +36,7 @@ internal static class ReviewCommand
         var config = ProjectConfigLoader.Load(project.ViseDir);
         using var host = new AgentRunner(provider, Path.Combine(sessionDir, "review"));
         var opened = SessionContext.Open(project, config, sessionDir, vcs, info.BaseRevision, host, cancellationToken);
-        var gate = Reviews.Create(config, zone, sessionDir, provider, opened.Tools, opened.Session, new ProjectPrompts(project, config, host), rounds: 1)!;
+        var gate = Reviews.Create(config, zone, sessionDir, provider, opened.Tools, opened.Session, new ProjectPrompts(project, config, host), info.Briefs, rounds: 1)!;
 
         await gate.CheckAsync("", cancellationToken);
         foreach (var line in gate.Lines)
