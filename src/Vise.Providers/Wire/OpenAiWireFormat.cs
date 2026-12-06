@@ -13,12 +13,16 @@ internal sealed class OpenAiWireFormat : IWireFormat
     internal const string ReasoningDetailsKey = "reasoning_details";
     internal const string ExtraContentKey = "extra_content";
 
+    // Gemini's documented stand-in for the thought signature of a call another model made.
+    internal const string SkipSignature = "skip_thought_signature_validator";
+
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
         var messages = new JsonArray((JsonNode)new JsonObject { ["role"] = "system", ["content"] = request.System });
+        var standIn = settings.Thinking == ThinkingStyle.ReasoningEffort ? SkipSignature : null;
         foreach (var message in request.Messages)
         {
-            foreach (var wire in Messages(message))
+            foreach (var wire in Messages(message, standIn))
             {
                 messages.Add((JsonNode)wire);
             }
@@ -29,7 +33,12 @@ internal sealed class OpenAiWireFormat : IWireFormat
             ["model"] = settings.Model,
             ["max_tokens"] = settings.MaxTokens,
             ["messages"] = messages,
-            ["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode)new JsonObject
+            ["stream"] = false,
+        };
+        // OpenAI refuses an empty tools list; none is the same request.
+        if (request.Tools.Count > 0)
+        {
+            body["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode)new JsonObject
             {
                 ["type"] = "function",
                 ["function"] = new JsonObject
@@ -38,9 +47,8 @@ internal sealed class OpenAiWireFormat : IWireFormat
                     ["description"] = t.Description,
                     ["parameters"] = t.InputSchema.DeepClone(),
                 },
-            }).ToArray()),
-            ["stream"] = false,
-        };
+            }).ToArray());
+        }
         ApplyReasoning(body, settings);
         return body;
     }
@@ -109,11 +117,11 @@ internal sealed class OpenAiWireFormat : IWireFormat
             body["id"]?.ToString());
     }
 
-    private static IEnumerable<JsonObject> Messages(ChatMessage message)
+    private static IEnumerable<JsonObject> Messages(ChatMessage message, string? standIn)
     {
         if (message.Role == ChatRole.Assistant)
         {
-            yield return AssistantMessage(message);
+            yield return AssistantMessage(message, standIn);
             yield break;
         }
 
@@ -123,7 +131,12 @@ internal sealed class OpenAiWireFormat : IWireFormat
             switch (block)
             {
                 case ToolResultBlock result:
-                    yield return new JsonObject { ["role"] = "tool", ["tool_call_id"] = result.ToolUseId, ["content"] = result.Content };
+                    // The format has no error flag: the text says it.
+                    yield return new JsonObject
+                    {
+                        ["role"] = "tool", ["tool_call_id"] = result.ToolUseId,
+                        ["content"] = result.IsError && !result.Content.StartsWith(ErrorPrefix, StringComparison.Ordinal) ? ErrorPrefix + result.Content : result.Content,
+                    };
                     break;
                 case TextBlock t:
                     text += t.Text;
@@ -137,7 +150,9 @@ internal sealed class OpenAiWireFormat : IWireFormat
         }
     }
 
-    private static JsonObject AssistantMessage(ChatMessage message)
+    internal const string ErrorPrefix = "Error: ";
+
+    private static JsonObject AssistantMessage(ChatMessage message, string? standIn)
     {
         var text = string.Concat(message.Content.OfType<TextBlock>().Select(t => t.Text));
         var wire = new JsonObject { ["role"] = "assistant", ["content"] = text.Length > 0 ? text : null };
@@ -170,6 +185,10 @@ internal sealed class OpenAiWireFormat : IWireFormat
             if (u.ProviderData is { } data)
             {
                 call[ExtraContentKey] = data.DeepClone();
+            }
+            else if (standIn is not null)
+            {
+                call[ExtraContentKey] = new JsonObject { ["google"] = new JsonObject { ["thought_signature"] = standIn } };
             }
 
             return (JsonNode)call;
@@ -225,21 +244,30 @@ internal sealed class OpenAiWireFormat : IWireFormat
         return 0;
     }
 
+    // None asks for nothing: a plain chat model refuses reasoning fields. Effort and Budget, meant for Anthropic-style
+    // servers, ask an OpenAI-style one to reason deeper at high effort (OpenCode Go's GLM and DeepSeek).
     private static void ApplyReasoning(JsonObject body, ProviderSettings settings)
     {
+        // Routing is the project's explicit wish for OpenRouter's upstream, whatever the reasoning style.
+        if (settings.Routing is not null)
+        {
+            body["provider"] = settings.Routing.DeepClone();
+        }
+
+        if (settings.Thinking == ThinkingStyle.OpenRouter || settings.Routing is not null)
+        {
+            body["usage"] = new JsonObject { ["include"] = true };
+        }
+
         switch (settings.Thinking)
         {
+            case ThinkingStyle.None:
+                break;
             case ThinkingStyle.OpenRouter:
                 body["reasoning"] = new JsonObject
                 {
                     ["effort"] = settings.Effort switch { "off" => "none", "low" => "low", "medium" => "medium", "max" => "xhigh", _ => "high" },
                 };
-                if (settings.Routing is not null)
-                {
-                    body["provider"] = settings.Routing.DeepClone();
-                }
-
-                body["usage"] = new JsonObject { ["include"] = true };
                 break;
             case ThinkingStyle.ReasoningEffort:
                 body["reasoning_effort"] = settings.Effort switch { "max" => "xhigh", "high" => "high", "off" or "low" => "low", _ => "medium" };

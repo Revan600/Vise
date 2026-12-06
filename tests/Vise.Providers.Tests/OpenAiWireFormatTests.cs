@@ -103,4 +103,54 @@ public class OpenAiWireFormatTests
 
         Assert.Equal("{broken", call.Input["unparsed_arguments"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void No_reasoning_field_without_a_reasoning_style_and_no_empty_tools()
+    {
+        var body = wire.BuildRequest(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), Settings.OpenAi(ThinkingStyle.None, "high"));
+        var effort = wire.BuildRequest(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), Settings.OpenAi(ThinkingStyle.Effort, "high"));
+
+        Assert.Null(body["reasoning_effort"]);
+        Assert.Null(body["reasoning"]);
+        Assert.Null(body["tools"]);
+        Assert.Equal("high", effort["reasoning_effort"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Routing_goes_out_whatever_the_reasoning_style()
+    {
+        var settings = Settings.OpenAi(ThinkingStyle.None) with { Routing = new JsonObject { ["order"] = new JsonArray("a") } };
+
+        var body = wire.BuildRequest(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), settings);
+
+        Assert.Equal("a", body["provider"]!["order"]![0]!.GetValue<string>());
+        Assert.True(body["usage"]!["include"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void A_failed_tool_result_says_so_in_its_text()
+    {
+        var request = new ModelRequest("sys", [],
+        [
+            ChatMessage.UserText("q"),
+            new ChatMessage(ChatRole.Assistant, [new ToolUseBlock("c1", "read", [])]),
+            new ChatMessage(ChatRole.User, [new ToolResultBlock("c1", "no file a.cs", true)]),
+        ]);
+
+        var tool = wire.BuildRequest(request, Settings.OpenAi())["messages"]![3]!;
+
+        Assert.Equal("Error: no file a.cs", tool["content"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void A_call_another_model_made_gets_the_signature_stand_in_where_reasoning_effort_is_used()
+    {
+        var request = new ModelRequest("sys", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [new ToolUseBlock("c1", "read", [])])]);
+
+        var gemini = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.ReasoningEffort))["messages"]![2]!["tool_calls"]![0]!;
+        var other = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.OpenRouter))["messages"]![2]!["tool_calls"]![0]!;
+
+        Assert.Equal(OpenAiWireFormat.SkipSignature, gemini[OpenAiWireFormat.ExtraContentKey]!["google"]!["thought_signature"]!.GetValue<string>());
+        Assert.Null(other[OpenAiWireFormat.ExtraContentKey]);
+    }
 }
