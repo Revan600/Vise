@@ -17,7 +17,7 @@ internal static class Gates
     /// <param name="doNotTouch">The check of what the brief says not to touch, or null without a brief.</param>
     public static IReadOnlyList<IDoneGate> Create(
         ProjectPaths project, ProjectConfig config, TestRunner? runner, IWorkChanges work, string baseKey, Review.ReviewGate? review = null,
-        Review.DoNotTouchGate? doNotTouch = null)
+        Review.DoNotTouchGate? doNotTouch = null, TestRunMemory? testRuns = null)
     {
         var gates = new List<IDoneGate>();
         foreach (var name in config.Gates)
@@ -36,6 +36,11 @@ internal static class Gates
                     break;
                 case "test-changes":
                     break;
+                case RedTestsGate.GateName when testRuns is not null:
+                    gates.Add(new RedTestsGate(work, testRuns));
+                    break;
+                case RedTestsGate.GateName:
+                    break;
                 case DoNotTouch when doNotTouch is not null:
                     gates.Add(doNotTouch);
                     break;
@@ -47,7 +52,7 @@ internal static class Gates
                 case Reviews.GateName:
                     break;
                 default:
-                    throw new ConfigException($"unknown gate '{name}' in .vise/vise.json; known: full-run, test-changes, {DoNotTouch}, {Reviews.GateName}");
+                    throw new ConfigException($"unknown gate '{name}' in .vise/vise.json; known: full-run, test-changes, {RedTestsGate.GateName}, {DoNotTouch}, {Reviews.GateName}");
             }
         }
 

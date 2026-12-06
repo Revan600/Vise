@@ -74,7 +74,8 @@ internal static class ImplementRun
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
         var context = opened.Tools;
         var code = opened.Code;
-        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session));
+        var testRuns = new TestRunMemory();
+        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns));
         var prompts = new ProjectPrompts(project, config, runner);
         var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
 
@@ -98,7 +99,7 @@ internal static class ImplementRun
 
         var brief = prompts.Brief(request.Brief);
         var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
-            new DoNotTouchGate(brief, session, code));
+            new DoNotTouchGate(brief, session, code), testRuns);
         var task = !request.Continuing ? brief
             : history.Count > 0 ? Rework(brief)
             : GoOn(brief, session.Files.Changes().Keys);

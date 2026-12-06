@@ -87,6 +87,27 @@ public sealed class GateTests : IDisposable
         Assert.Equal(0, environment.Runs);
     }
 
+    [Fact]
+    public async Task Done_on_the_work_of_a_red_test_run_is_sent_back_once_and_a_changed_work_is_not()
+    {
+        var work = new FakeWorkChanges().Change("src/Calc.cs", "a\n", "b\n");
+        var memory = new TestRunMemory();
+        var tool = new RunTestsTool(new TestRunner(Config, new ScriptedTests(temp, "FAIL CalcTests.Avg: off by one", "FAIL CalcTests.Avg: off by one"), Path.Combine(temp.Root, "r")), work, memory);
+        var gate = new RedTestsGate(work, memory);
+
+        await tool.InvokeAsync([], Token);
+        var first = await gate.CheckAsync("STATUS: done", Token);
+        var again = await gate.CheckAsync("STATUS: done", Token);
+        await tool.InvokeAsync([], Token);
+        work.Change("src/Calc.cs", "a\n", "c\n");
+        var changed = await new RedTestsGate(work, memory).CheckAsync("STATUS: done", Token);
+
+        Assert.False(first.Passed);
+        Assert.Contains("CalcTests.Avg", first.Feedback);
+        Assert.True(again.Passed);
+        Assert.True(changed.Passed);
+    }
+
     private static TestChangesGate TestChanges(FakeWorkChanges work, string glob = "tests/**") => new(work, new TestConfig { Command = "x", Files = [glob] });
 
     [Fact]
