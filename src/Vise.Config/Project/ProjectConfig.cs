@@ -182,6 +182,24 @@ public sealed record TestConfig
 
     /// <summary>What an assertion line looks like in the project's tests.</summary>
     public string AssertionPattern { get; set; } = @"\b(Assert|assert|expect|Expect|require|Require|Should|should|EXPECT|ASSERT)\w*\b";
+
+    /// <summary>A line that turns a test off; one the work adds to an existing test file needs the same explanation as a changed assertion.</summary>
+    public string SkipPattern { get; set; } =
+        @"\bSkip\s*=|\bExplicit\b|@(Disabled|Ignore)\b|\bpytest\.mark\.(skip|xfail)|\b(it|describe|test)\.skip\(|\bx(it|describe)\(|\bt\.Skip\(|#\[ignore\]";
+
+    /// <summary>
+    /// Pairs of regular expressions that say opposite things in an assertion: a changed assertion that trades one for the
+    /// other (with mostly the same names) expects the opposite of what it did, and is sent back once even when explained.
+    /// </summary>
+    public List<List<string>> OppositePairs { get; set; } =
+    [
+        [" > ", " < "], [" > ", " <= "], [" >= ", " < "], [" >= ", " <= "], [" == ", " != "], [@"\btrue\b", @"\bfalse\b"],
+        [@"\bTrue\b", @"\bFalse\b"], [@"\bEqual\b", @"\bNotEqual\b"], [@"\bEmpty\b", @"\bNotEmpty\b"], [@"\bNull\b", @"\bNotNull\b"],
+        [@"\bContains\b", @"\bDoesNotContain\b"], [@"\bSame\b", @"\bNotSame\b"], [@"\bInRange\b", @"\bNotInRange\b"],
+        [@"\bBe\(", @"\bNotBe\("], [@"\bBeGreaterThan\b", @"\bBeLessThan\b"], [@"\bassertTrue\b", @"\bassertFalse\b"],
+        [@"\bassertEqual\b", @"\bassertNotEqual\b"], [@"\bassertIn\b", @"\bassertNotIn\b"], [@"\.toBe\(", @"\.not\.toBe\("],
+        [@"\.toEqual\(", @"\.not\.toEqual\("], [@"\bassert_eq!", @"\bassert_ne!"], [@"\bassert\s+(?!not\b)", @"\bassert\s+not\b"],
+    ];
 }
 
 /// <summary>How a set of test names becomes a command-line selection.</summary>

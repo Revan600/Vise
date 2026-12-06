@@ -32,7 +32,7 @@ internal static class Gates
                 case "full-run":
                     break;
                 case "test-changes" when config.Tests is { } tests:
-                    gates.Add(new TestChangesGate(work, tests.Files, tests.AssertionPattern));
+                    gates.Add(new TestChangesGate(work, tests));
                     break;
                 case "test-changes":
                     break;

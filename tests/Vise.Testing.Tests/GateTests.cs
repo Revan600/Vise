@@ -87,7 +87,61 @@ public sealed class GateTests : IDisposable
         Assert.Equal(0, environment.Runs);
     }
 
-    private static TestChangesGate TestChanges(FakeWorkChanges work) => new(work, ["tests/**"], new TestConfig { Command = "x" }.AssertionPattern);
+    private static TestChangesGate TestChanges(FakeWorkChanges work, string glob = "tests/**") => new(work, new TestConfig { Command = "x", Files = [glob] });
+
+    [Fact]
+    public async Task Only_the_tests_changed_section_and_the_exact_path_explain_a_change()
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", "Assert.Equal(2, Calc.Avg());\n", "Assert.Equal(0, Calc.Avg());\n");
+
+        var inNotes = await TestChanges(work).CheckAsync("STATUS: done\nTESTS CHANGED: none\nNOTES: tests/CalcTests.cs was hard to read", Token);
+        var otherFile = await TestChanges(work).CheckAsync("STATUS: done\nTESTS CHANGED: tests/CalcTests.cs.orig - 2 -> 0, see the brief", Token);
+
+        Assert.False(inNotes.Passed);
+        Assert.False(otherFile.Passed);
+    }
+
+    [Fact]
+    public async Task A_removed_copy_of_a_repeated_assertion_and_a_test_turned_off_need_an_explanation()
+    {
+        var work = new FakeWorkChanges()
+            .Change("tests/a/CalcTests.cs", "Assert.True(ok);\nAssert.True(ok);\n", "Assert.True(ok);\n")
+            .Change("tests/a/MoreTests.cs", "[Fact]\npublic void Sums() {}\n", "[Fact(Skip = \"later\")]\npublic void Sums() {}\n");
+
+        var verdict = await TestChanges(work, "*Tests.cs").CheckAsync("STATUS: done", Token);
+
+        Assert.False(verdict.Passed);
+        Assert.Contains("tests/a/CalcTests.cs: Assert.True(ok);", verdict.Feedback);
+        Assert.Contains("tests/a/MoreTests.cs: turns a test off: [Fact(Skip = \"later\")]", verdict.Feedback);
+    }
+
+    [Theory]
+    [InlineData("Assert.True(cart.HasBulkRate);", "Assert.False(cart.HasBulkRate);", "True -> False")]
+    [InlineData("Assert.True(hungryShare > 0.5);", "Assert.True(fedShare < 0.5);", "bound 0.5: above -> below")]
+    [InlineData("assert total == 10", "assert total != 10", "== -> !=")]
+    public async Task An_inverted_assertion_is_sent_back_once_even_when_explained(string before, string after, string how)
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", before + "\n", after + "\n");
+        var gate = TestChanges(work);
+        const string Report = "STATUS: done\nTESTS CHANGED: tests/CalcTests.cs - the brief says so";
+
+        var first = await gate.CheckAsync(Report, Token);
+        var second = await gate.CheckAsync(Report, Token);
+
+        Assert.False(first.Passed);
+        Assert.Contains($"FLIPPED ({how})", first.Feedback);
+        Assert.True(second.Passed);
+    }
+
+    [Fact]
+    public async Task A_changed_value_is_not_an_inversion()
+    {
+        var work = new FakeWorkChanges().Change("tests/CalcTests.cs", "Assert.Equal(2, Calc.Avg());\n", "Assert.Equal(3, Calc.Avg());\n");
+
+        var verdict = await TestChanges(work).CheckAsync("STATUS: done\nTESTS CHANGED: tests/CalcTests.cs - 2 -> 3, the brief's new rate", Token);
+
+        Assert.True(verdict.Passed);
+    }
 
     [Fact]
     public async Task A_removed_assertion_needs_an_explanation()
