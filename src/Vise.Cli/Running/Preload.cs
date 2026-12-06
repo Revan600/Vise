@@ -36,8 +36,8 @@ internal static partial class Preload
         foreach (Match m in Named().Matches(brief))
         {
             var named = m.Groups["path"].Value;
-            var path = Existing(tools, named);
-            if (path is null)
+            var (path, refused) = Existing(tools, named);
+            if (path is null && !refused)
             {
                 byName ??= tools.Files.Files("").GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.Ordinal)
                     .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
@@ -67,7 +67,8 @@ internal static partial class Preload
             if (start is { } s)
             {
                 var from = Math.Max(1, s - Around);
-                var to = Math.Min((end ?? s) + Around, from + MaxRangeLines - 1);
+                // In long: a line number near int.MaxValue plus the margin would turn negative.
+                var to = (int)Math.Min(Math.Max(end ?? s, s) + (long)Around, from + MaxRangeLines - 1L);
                 input["start_line"] = from;
                 input["end_line"] = to;
                 label = $"{path}:{from}-{to}";
@@ -104,16 +105,17 @@ internal static partial class Preload
     [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]
     private static partial Regex Named();
 
-    // A path the brief names that the tools may not read (a hidden folder, outside the workspace) is no file to preload.
-    private static string? Existing(ToolContext tools, string named)
+    // A path the brief names that the tools may not read (a hidden folder, outside the workspace) is no file to preload,
+    // and no file of the same name elsewhere stands in for it.
+    private static (string? Path, bool Refused) Existing(ToolContext tools, string named)
     {
         try
         {
-            return tools.Files.FileExists(named) ? tools.Files.Normalize(named) : null;
+            return (tools.Files.FileExists(named) ? tools.Files.Normalize(named) : null, false);
         }
         catch (ToolInputException)
         {
-            return null;
+            return (null, true);
         }
     }
 

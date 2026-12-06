@@ -71,6 +71,7 @@ public sealed class PreloadTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
         repo.Write("shop/discount.py", "rate = 1\n");
+        repo.Write("shop/vise.json", "{ \"marker\": \"zq_stand_in\" }\n");
         File.WriteAllText(Path.Combine(repo.Root, "brief.md"),
             "See `.vise/vise.json`, `bin/out.cs`, `../outside.cs` and `shop/discount.py:99999999999`.\n");
         Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
@@ -88,6 +89,7 @@ public sealed class PreloadTests : IDisposable
 
         var task = JsonNode.Parse(model.Requests[0])!["messages"]![1]!.ToJsonString(Relaxed);
         Assert.Contains("rate = 1", task, StringComparison.Ordinal);
+        Assert.DoesNotContain("zq_stand_in", task, StringComparison.Ordinal);
     }
 
     private static readonly JsonSerializerOptions Relaxed =new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
