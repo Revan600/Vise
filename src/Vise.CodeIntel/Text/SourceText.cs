@@ -2,13 +2,38 @@ using System.Text;
 
 namespace Vise.CodeIntel.Text;
 
+public enum LineEndings
+{
+    Lf,
+    CrLf,
+
+    /// <summary>Both kinds in one file: the text keeps them as they are.</summary>
+    Mixed,
+}
+
+/// <summary>
+/// Text decoded from a file, with what it takes to write it back the same way: encoding, byte order mark, line endings.
+/// Unless the file mixes line endings, <see cref="Text"/> ends its lines with a bare line feed.
+/// </summary>
+public readonly record struct DecodedText(string Text, Encoding Encoding, bool Bom, LineEndings LineEndings = LineEndings.Lf)
+{
+    public string EncodingName => Encoding.WebName;
+
+    public bool IsUtf8 => Encoding is UTF8Encoding;
+}
+
+public sealed class EncodingMismatchException(string message) : Exception(message);
+
 /// <summary>
 /// Source bytes as text: a byte order mark wins, then strict UTF-8, then the project's fallback encodings in order
-/// (GB18030 for sources with Chinese comments), then Latin-1, which takes any bytes.
+/// (<c>code.fallbackEncodings</c>, such as <c>gb18030</c>), then Latin-1, which takes any bytes.
 /// </summary>
 public sealed class SourceText
 {
+    private const string CrLf = "\r\n";
+    private const string Lf = "\n";
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictLatin1 = Encoding.GetEncoding("iso-8859-1", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     private readonly IReadOnlyList<Encoding> fallbacks;
 
     static SourceText() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -23,32 +48,97 @@ public sealed class SourceText
 
     public (string Text, string Encoding) Decode(ReadOnlySpan<byte> bytes)
     {
+        var decoded = DecodeText(bytes);
+        return (decoded.Text, decoded.EncodingName);
+    }
+
+    public DecodedText DecodeText(ReadOnlySpan<byte> bytes)
+    {
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
         {
-            return (Encoding.UTF8.GetString(bytes[3..]), "utf-8");
+            return Normalize(StrictUtf8.GetString(bytes[3..]), StrictUtf8, true);
         }
 
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
         {
-            return (Encoding.Unicode.GetString(bytes[2..]), "utf-16le");
+            return Normalize(Encoding.Unicode.GetString(bytes[2..]), Encoding.Unicode, true);
         }
 
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
         {
-            return (Encoding.BigEndianUnicode.GetString(bytes[2..]), "utf-16be");
+            return Normalize(Encoding.BigEndianUnicode.GetString(bytes[2..]), Encoding.BigEndianUnicode, true);
         }
 
         foreach (var encoding in (IEnumerable<Encoding>)[StrictUtf8, .. fallbacks])
         {
             try
             {
-                return (encoding.GetString(bytes), encoding.WebName);
+                return Normalize(encoding.GetString(bytes), encoding, false);
             }
             catch (DecoderFallbackException)
             {
             }
         }
 
-        return (Encoding.Latin1.GetString(bytes), "iso-8859-1");
+        return Normalize(Encoding.Latin1.GetString(bytes), StrictLatin1, false);
+    }
+
+    /// <summary>
+    /// The text with the line endings, in the encoding and with the byte order mark the file had; refuses characters that
+    /// encoding cannot hold.
+    /// </summary>
+    public static byte[] Encode(string text, DecodedText original)
+    {
+        text = original.LineEndings switch
+        {
+            LineEndings.CrLf => text.Replace(CrLf, Lf, StringComparison.Ordinal).Replace(Lf, CrLf, StringComparison.Ordinal),
+            LineEndings.Lf => text.Replace(CrLf, Lf, StringComparison.Ordinal),
+            _ => text,
+        };
+        byte[] body;
+        try
+        {
+            body = original.Encoding.GetBytes(text);
+        }
+        catch (EncoderFallbackException e)
+        {
+            var character = e.CharUnknownHigh != default ? $"{e.CharUnknownHigh}{e.CharUnknownLow}" : e.CharUnknown.ToString();
+            throw new EncodingMismatchException($"the file is {original.EncodingName}, which cannot hold '{character}'");
+        }
+
+        if (!original.Bom)
+        {
+            return body;
+        }
+
+        // The decoders run without byte order marks, so the mark comes from the encoding's kind.
+        byte[] mark = original.Encoding switch
+        {
+            UTF8Encoding => [0xEF, 0xBB, 0xBF],
+            UnicodeEncoding { CodePage: 1201 } => [0xFE, 0xFF],
+            UnicodeEncoding => [0xFF, 0xFE],
+            _ => [],
+        };
+        return [.. mark, .. body];
+    }
+
+    public static byte[] Utf8(string text) => new UTF8Encoding(false).GetBytes(text);
+
+    private static DecodedText Normalize(string raw, Encoding encoding, bool bom)
+    {
+        var crlf = 0;
+        var lf = 0;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '\n')
+            {
+                lf++;
+                crlf += i > 0 && raw[i - 1] == '\r' ? 1 : 0;
+            }
+        }
+
+        return crlf == 0 ? new DecodedText(raw, encoding, bom, LineEndings.Lf)
+            : crlf == lf ? new DecodedText(raw.Replace(CrLf, Lf, StringComparison.Ordinal), encoding, bom, LineEndings.CrLf)
+            : new DecodedText(raw, encoding, bom, LineEndings.Mixed);
     }
 }

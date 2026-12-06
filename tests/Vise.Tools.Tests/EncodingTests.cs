@@ -1,0 +1,100 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Vise.CodeIntel.Text;
+using Vise.TestSupport;
+using Vise.Tools.Edit;
+using Vise.Tools.Files;
+using Vise.Workspace;
+
+namespace Vise.Tools.Tests;
+
+public sealed class EncodingTests : IDisposable
+{
+    private static readonly Encoding Gb18030 = CodePagesEncodingProvider.Instance.GetEncoding("gb18030")!;
+    private readonly TempWorkspace workspace = new();
+    private readonly SourceText text = new(["gb18030"]);
+
+    public void Dispose() => workspace.Dispose();
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private DirectoryFiles Files => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
+
+    private string Full(string path) => Path.Combine(workspace.Root, path);
+
+    [Fact]
+    public async Task A_file_in_a_fallback_encoding_is_read_and_edited_in_that_encoding()
+    {
+        File.WriteAllBytes(Full("npc.cpp"), Gb18030.GetBytes("// 怪物的血量\nint hp = 10;\n"));
+
+        var read = await new ReadTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "npc.cpp" }, Token);
+        var edit = await new EditTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "npc.cpp", ["old_string"] = "hp = 10;", ["new_string"] = "hp = 20; // 加倍" }, Token);
+
+        Assert.Contains("1\t// 怪物的血量", read.Content);
+        Assert.Contains("is gb18030", read.Content);
+        Assert.False(edit.IsError, edit.Content);
+        Assert.Equal("// 怪物的血量\nint hp = 20; // 加倍\n", Gb18030.GetString(File.ReadAllBytes(Full("npc.cpp"))));
+    }
+
+    [Fact]
+    public async Task Grep_finds_text_in_a_fallback_encoding()
+    {
+        File.WriteAllBytes(Full("npc.cpp"), Gb18030.GetBytes("// 怪物的血量\n"));
+
+        var found = await new GrepTool(Files, text).InvokeAsync(new JsonObject { ["pattern"] = "血量" }, Token);
+
+        Assert.Contains("npc.cpp:1", found.Content);
+    }
+
+    [Fact]
+    public async Task A_byte_order_mark_and_line_ends_survive_an_edit_and_a_rewrite()
+    {
+        File.WriteAllBytes(Full("a.cs"), [0xEF, 0xBB, 0xBF, .. "int a = 1;\r\nint b = 2;\r\n"u8]);
+
+        await new EditTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "a.cs", ["old_string"] = "a = 1;\nint b", ["new_string"] = "a = 3;\nint b" }, Token);
+        Assert.Equal([0xEF, 0xBB, 0xBF, .. "int a = 3;\r\nint b = 2;\r\n"u8], File.ReadAllBytes(Full("a.cs")));
+
+        await new WriteTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "a.cs", ["content"] = "int c;\nint d;\n" }, Token);
+        Assert.Equal([0xEF, 0xBB, 0xBF, .. "int c;\r\nint d;\r\n"u8], File.ReadAllBytes(Full("a.cs")));
+    }
+
+    [Fact]
+    public async Task A_file_with_mixed_line_endings_keeps_every_line_as_it_was()
+    {
+        File.WriteAllBytes(Full("m.txt"), "a\r\nb\nc\r\n"u8.ToArray());
+
+        await new EditTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "m.txt", ["old_string"] = "b", ["new_string"] = "B" }, Token);
+
+        Assert.Equal("a\r\nB\nc\r\n"u8.ToArray(), File.ReadAllBytes(Full("m.txt")));
+    }
+
+    [Fact]
+    public async Task Text_the_file_s_encoding_cannot_hold_is_refused_and_the_file_kept()
+    {
+        var latin = new byte[] { (byte)'c', (byte)'a', (byte)'f', 0xE9, (byte)'\n' };
+        File.WriteAllBytes(Full("old.txt"), latin);
+
+        var outcome = await new EditTool(Files, SourceText.Utf8Only).InvokeAsync(new JsonObject { ["path"] = "old.txt", ["old_string"] = "caf", ["new_string"] = "茶" }, Token);
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("iso-8859-1", outcome.Content);
+        Assert.Equal(latin, File.ReadAllBytes(Full("old.txt")));
+    }
+
+    [Fact]
+    public async Task Read_takes_several_targets_in_one_call()
+    {
+        workspace.With("a.txt", "a1\na2\na3\n").With("b.txt", "b1\nb2\n");
+
+        var outcome = await new ReadTool(Files).InvokeAsync(new JsonObject
+        {
+            ["targets"] = new JsonArray(
+                new JsonObject { ["path"] = "a.txt", ["start_line"] = 2, ["end_line"] = 3 },
+                new JsonObject { ["path"] = "missing.txt" },
+                new JsonObject { ["path"] = "b.txt" }),
+        }, Token);
+
+        Assert.False(outcome.IsError);
+        Assert.Equal("=== a.txt\n2\ta2\n3\ta3\n=== missing.txt\nno file missing.txt\n=== b.txt\n1\tb1\n2\tb2\n", outcome.Content);
+    }
+}

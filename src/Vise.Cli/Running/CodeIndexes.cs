@@ -18,11 +18,11 @@ internal static class CodeIndexes
     /// <param name="changes">The work's changed files: path to content, or null for a deleted file.</param>
     /// <param name="journal">Changes another run applied to the live folder for a build; the index reads the originals.</param>
     public static CodeIndex Create(
-        ProjectPaths project, ProjectConfig config, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read,
+        ProjectPaths project, ProjectConfig config, SourceText text, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read,
         AppliedChanges? journal, AgentRunner runner, CancellationToken cancellationToken)
     {
         var catalog = LanguageCatalog.Load(Path.Combine(project.ViseDir, "languages"));
-        var builder = new IndexBuilder(catalog, new SourceText(config.Code.FallbackEncodings));
+        var builder = new IndexBuilder(catalog, text);
         TreeIndex Base()
         {
             var store = new IndexStore(Path.Combine(project.ViseDir, "cache", "index"), config.Code.CacheLimitMegabytes * Megabyte);

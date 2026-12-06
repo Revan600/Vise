@@ -1,6 +1,7 @@
 using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 using Vise.CodeIntel;
+using Vise.CodeIntel.Text;
 using Vise.Tools.Code;
 using Vise.Tools.Edit;
 using Vise.Tools.Files;
@@ -11,16 +12,16 @@ namespace Vise.Cli.Running;
 /// <summary>The built-in tools, grouped by what a mode needs.</summary>
 internal static class ToolSets
 {
-    public static ITool[] Read(IWorkspaceFiles files, CodeIndex code) =>
+    public static ITool[] Read(IWorkspaceFiles files, CodeIndex code, SourceText text) =>
     [
-        new ReadTool(files), new GrepTool(files), new FilesTool(files),
+        new ReadTool(files, text), new GrepTool(files, text), new FilesTool(files),
         new SymbolsTool(files, code), new FindTool(code), new RefsTool(files, code),
     ];
 
-    public static ITool[] Implement(IWorkspaceFiles files, IWorkChanges work, CodeIndex code) =>
+    public static ITool[] Implement(IWorkspaceFiles files, IWorkChanges work, CodeIndex code, SourceText text) =>
     [
-        .. Read(files, code),
-        new EditTool(files), new WriteTool(files), new DeleteTool(files), new RenameTool(files),
+        .. Read(files, code, text),
+        new EditTool(files, text), new WriteTool(files, text), new DeleteTool(files), new RenameTool(files),
         new ChangesTool(work), new SnapshotTool(work),
     ];
 }

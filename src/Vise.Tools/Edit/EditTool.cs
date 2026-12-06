@@ -1,12 +1,15 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
+using Vise.CodeIntel.Text;
 using Vise.Tools.Files;
 
 namespace Vise.Tools.Edit;
 
-public sealed class EditTool(IWorkspaceFiles files) : ITool
+public sealed class EditTool(IWorkspaceFiles files, SourceText? decoder = null) : ITool
 {
+    private readonly SourceText text = decoder ?? SourceText.Utf8Only;
+
     public ToolSchema Schema { get; } = new(
         "edit",
         "Replace text in a file. old_string must occur exactly once unless replace_all is true; include enough surrounding lines to make it unique.",
@@ -29,11 +32,11 @@ public sealed class EditTool(IWorkspaceFiles files) : ITool
             return Task.FromResult(ToolOutcome.Error($"no file {path}; create it with write"));
         }
 
-        var content = TextFiles.Decode(files.Read(path));
-        // The model writes \n; a file with \r\n keeps its own line endings.
-        var crlf = content.Contains("\r\n", StringComparison.Ordinal);
-        var oldText = Eol(ToolInput.RequiredString(input, "old_string"), crlf);
-        var newText = Eol(ToolInput.String(input, "new_string") ?? "", crlf);
+        var decoded = text.DecodeText(files.Read(path));
+        var content = decoded.Text;
+        // The decoded text has bare line feeds unless the file mixes endings; encoding puts the file's own endings back.
+        var oldText = Eol(ToolInput.RequiredString(input, "old_string"), decoded.LineEndings);
+        var newText = Eol(ToolInput.String(input, "new_string") ?? "", decoded.LineEndings);
         var count = Count(content, oldText);
         if (count == 0)
         {
@@ -46,12 +49,20 @@ public sealed class EditTool(IWorkspaceFiles files) : ITool
             return Task.FromResult(ToolOutcome.Error($"old_string occurs {count} times in {path}; add surrounding lines or set replace_all"));
         }
 
-        files.Write(path, TextFiles.Encode(all ? content.Replace(oldText, newText, StringComparison.Ordinal) : ReplaceOnce(content, oldText, newText)));
+        try
+        {
+            files.Write(path, SourceText.Encode(all ? content.Replace(oldText, newText, StringComparison.Ordinal) : ReplaceOnce(content, oldText, newText), decoded));
+        }
+        catch (EncodingMismatchException e)
+        {
+            return Task.FromResult(ToolOutcome.Error($"{path} was not changed: {e.Message}"));
+        }
+
         return Task.FromResult(ToolOutcome.Ok($"edited {path} ({count} replacement{(count == 1 ? "" : "s")})"));
     }
 
-    private static string Eol(string text, bool crlf) =>
-        crlf ? text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal) : text;
+    private static string Eol(string text, LineEndings endings) =>
+        endings == LineEndings.Mixed ? text : text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static int Count(string text, string part)
     {

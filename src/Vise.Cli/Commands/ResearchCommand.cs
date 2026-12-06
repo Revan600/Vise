@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Vise.Abstractions.Tools;
 using Vise.Cli.Running;
+using Vise.CodeIntel.Text;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
@@ -36,11 +37,12 @@ internal static class ResearchCommand
         using var runner = new AgentRunner(provider, project.SessionDir(zone));
         var config = ProjectConfigLoader.Load(project.ViseDir);
         var files = new DirectoryFiles(project.Root, WorkSessions.Paths);
-        var code = CodeIndexes.Create(project, config, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
+        var text = new SourceText(config.Code.FallbackEncodings);
+        var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
             journal: null, runner, cancellationToken);
         var prompts = new ProjectPrompts(project, config, runner);
         var result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
-            ToolSets.Read(files, code), ToolAccess.Read, cancellationToken);
+            ToolSets.Read(files, code, text), ToolAccess.Read, cancellationToken);
         var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
         await runner.FinishAsync(status, result, [], cancellationToken);
         return status == "ok" ? 0 : 1;

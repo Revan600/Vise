@@ -3,12 +3,15 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
+using Vise.CodeIntel.Text;
 using Vise.Workspace;
 
 namespace Vise.Tools.Files;
 
-public sealed class GrepTool(IWorkspaceFiles files) : ITool
+public sealed class GrepTool(IWorkspaceFiles files, SourceText? decoder = null) : ITool
 {
+    private readonly SourceText text = decoder ?? SourceText.Utf8Only;
+
     public const int MaxMatches = 200;
     private const int MaxLineChars = 300;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
@@ -59,7 +62,7 @@ public sealed class GrepTool(IWorkspaceFiles files) : ITool
                 continue;
             }
 
-            var lines = TextFiles.Lines(TextFiles.Decode(content));
+            var lines = TextFiles.Lines(text.DecodeText(content).Text);
             for (var i = 0; i < lines.Length; i++)
             {
                 if (!regex.IsMatch(lines[i]))
