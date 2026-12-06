@@ -191,7 +191,7 @@ public class AgentLoopTests
     [Fact]
     public async Task Lines_shown_before_with_the_same_text_are_a_pointer_and_lines_that_changed_are_shown_again()
     {
-        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n} of a file, long enough for a pointer to be shorter");
         var model = new ScriptedModel(
             Calls(Read("1", 1, 10)),
             Calls(Read("2", 3, 5), Read("3", 8, 12)),
@@ -210,9 +210,20 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Lines_shorter_than_a_pointer_to_them_are_shown_again()
+    {
+        var file = new Dictionary<int, string> { [1] = "x", [2] = "line two of a file long enough for a pointer to be shorter than it is" };
+        var model = new ScriptedModel(Calls(Read("1", 1, 2)), Calls(Read("2", 1, 1), Read("3", 2, 2)), Says("done"));
+
+        await new AgentLoop(model, new Tools(new LinesTool(file)), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(["1\tx\n", "Nothing new: a.cs lines 2-2 are above already with this same text."], Results(model, 2).Select(r => r.Content));
+    }
+
+    [Fact]
     public async Task Lines_shown_before_with_something_else_to_say_are_not_a_pointer()
     {
-        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n} of a file, long enough for a pointer to be shorter");
         var model = new ScriptedModel(
             Calls(Read("1", 1, 10)),
             Calls(new ToolUseBlock("2", "read", new JsonObject { ["from"] = 3, ["to"] = 5, ["note"] = "no file missing.cs" })),
@@ -226,11 +237,11 @@ public class AgentLoopTests
     [Fact]
     public async Task Lines_the_task_shows_already_are_a_pointer_from_the_first_step()
     {
-        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n} of a file, long enough for a pointer to be shorter");
         var model = new ScriptedModel(Calls(Read("1", 5, 7), Read("2", 15, 16)), Says("done"));
 
         await new AgentLoop(model, new Tools(new LinesTool(file)), new Journal(), TimeProvider.System).RunAsync("sys", "task with lines 1-10",
-            TestContext.Current.CancellationToken, shown: [new ShownLines("a.cs", 1, [.. Enumerable.Range(1, 10).Select(n => $"line {n}")])]);
+            TestContext.Current.CancellationToken, shown: [new ShownLines("a.cs", 1, [.. Enumerable.Range(1, 10).Select(n => $"line {n} of a file, long enough for a pointer to be shorter")])]);
 
         var results = Results(model, 1);
         Assert.Equal("Nothing new: a.cs lines 5-7 are above already with this same text.", results[0].Content);

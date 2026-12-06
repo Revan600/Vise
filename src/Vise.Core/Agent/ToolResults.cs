@@ -88,15 +88,22 @@ public sealed class ResultMemory
         if (outcome.Lines.Count > 0)
         {
             // A pointer to the lines would drop whatever else the result says: an error of another file, a hint.
-            return outcome.LinesOnly && outcome.Lines.All(Shown)
-                ? "Nothing new: " + string.Join("; ", outcome.Lines.Select(l => $"{l.Path} lines {l.First}-{l.First + l.Lines.Count - 1}"))
-                    + " are above already with this same text."
-                : null;
+            if (!outcome.LinesOnly || !outcome.Lines.All(Shown))
+            {
+                return null;
+            }
+
+            var lines = "Nothing new: " + string.Join("; ", outcome.Lines.Select(l => $"{l.Path} lines {l.First}-{l.First + l.Lines.Count - 1}"))
+                + " are above already with this same text.";
+            return Shorter(lines, outcome);
         }
 
         var pointer = $"Nothing new: an earlier {tool} call above returned exactly this.";
-        return pointer.Length < outcome.Content.Length && results.Contains(Key(tool, outcome.Content)) ? pointer : null;
+        return results.Contains(Key(tool, outcome.Content)) ? Shorter(pointer, outcome) : null;
     }
+
+    // A pointer saves nothing on a result shorter than itself: one short line of a file, a one-word answer.
+    private static string? Shorter(string pointer, ToolOutcome outcome) => pointer.Length < outcome.Content.Length ? pointer : null;
 
     public void Remember(string tool, ToolOutcome outcome)
     {
