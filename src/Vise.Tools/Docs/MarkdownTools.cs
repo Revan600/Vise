@@ -87,6 +87,6 @@ public sealed class MarkdownSectionTool(IWorkspaceFiles files, SourceText? decod
         var shown = string.Join('\n', lines.Take(MaxLines));
         return Task.FromResult(ToolOutcome.Ok(lines.Length > MaxLines
             ? $"{shown}\n[{lines.Length - MaxLines} more lines; read the file by line ranges]\n"
-            : shown + "\n"));
+            : shown + "\n") with { Shown = [path] });
     }
 }

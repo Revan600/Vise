@@ -67,6 +67,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         var output = new StringBuilder();
         var left = new List<string>();
         int shown = 0, failed = 0;
+        var texts = new List<string>();
         byName = null;
         foreach (var (target, i) in targets.Select((t, i) => (t, i)))
         {
@@ -77,7 +78,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             }
 
             var part = new StringBuilder();
-            var read = ReadOne(target, part);
+            var read = ReadOne(target, part, out var text);
             if (output.Length > 0 && output.Length + part.Length > ToolOutcome.MaxChars)
             {
                 left.Add(Label(target));
@@ -87,6 +88,10 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append(output.Length > 0 ? "\n" : "").Append(part);
             shown++;
             failed += read ? 0 : 1;
+            if (text is not null)
+            {
+                texts.Add(text);
+            }
         }
 
         if (left.Count > 0)
@@ -95,11 +100,13 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         }
 
         // Every file this call answered for failed: that is an error, whatever was left for another call.
-        return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()));
+        return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()) with { Shown = texts });
     }
 
-    private bool ReadOne(JsonObject target, StringBuilder output)
+    /// <param name="shown">The file whose lines the output shows; null for an outline or a failure.</param>
+    private bool ReadOne(JsonObject target, StringBuilder output, out string? shown)
     {
+        shown = null;
         var asked = files.Normalize(ToolInput.RequiredString(target, "path"));
         if (files.DirectoryExists(asked) && !files.FileExists(asked))
         {
@@ -168,6 +175,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append($"[stopped at line {end}; read on with start_line {end + 1}]\n");
         }
 
+        shown = path;
         return true;
     }
 

@@ -178,31 +178,30 @@ public sealed class ReviewGateTests
 
         public Vise.Abstractions.Tools.ToolAccess Access => Vise.Abstractions.Tools.ToolAccess.Read;
 
+        // Shows the text of the files it names, the way a read does; "changes" names them and shows none.
         public Task<Vise.Abstractions.Tools.ToolOutcome> InvokeAsync(System.Text.Json.Nodes.JsonObject input, CancellationToken cancellationToken) =>
             Task.FromResult(input["path"]?.ToString() == "missing.py"
-                ? Vise.Abstractions.Tools.ToolOutcome.Error("no file missing.py")
-                : Vise.Abstractions.Tools.ToolOutcome.Ok("text"));
+                ? Vise.Abstractions.Tools.ToolOutcome.Error("no file missing.py") with { Shown = ["missing.py"] }
+                : Vise.Abstractions.Tools.ToolOutcome.Ok("text") with { Shown = name == "changes" ? [] : [input["path"]!.ToString()] });
     }
 
-    private sealed class OneTool(Vise.Abstractions.Tools.ITool tool) : Vise.Abstractions.Tools.IToolSet
+    private sealed class Tools(params Vise.Abstractions.Tools.ITool[] tools) : Vise.Abstractions.Tools.IToolSet
     {
-        public IReadOnlyList<Vise.Abstractions.Tools.ToolSchema> Schemas => [tool.Schema];
+        public IReadOnlyList<Vise.Abstractions.Tools.ToolSchema> Schemas => [.. tools.Select(t => t.Schema)];
 
-        public Vise.Abstractions.Tools.ITool? Find(string name) => name == tool.Schema.Name ? tool : null;
+        public Vise.Abstractions.Tools.ITool? Find(string name) => tools.FirstOrDefault(t => t.Schema.Name == name);
     }
 
     [Fact]
-    public async Task Only_a_read_that_worked_counts_as_opened_in_any_path_form()
+    public async Task Only_text_a_call_that_worked_showed_counts_as_opened_in_any_path_form()
     {
-        var tracker = new ReadTracker(new OneTool(new Echo("read")));
+        var tracker = new ReadTracker(new Tools(new Echo("read"), new Echo("changes")));
         var read = tracker.Find("read")!;
 
         await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["path"] = "missing.py" }, Token);
-        await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject
-        {
-            ["path"] = @".\shop\discount.py",
-            ["more"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["path"] = "./shop/cart.py" }),
-        }, Token);
+        await tracker.Find("changes")!.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["path"] = "shop/order.py" }, Token);
+        await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["path"] = @".\shop\discount.py" }, Token);
+        await read.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["path"] = "./shop/cart.py" }, Token);
 
         Assert.Equal(["shop/cart.py", "shop/discount.py"], tracker.Opened.Order(StringComparer.Ordinal));
     }

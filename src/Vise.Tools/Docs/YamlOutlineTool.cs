@@ -62,6 +62,7 @@ public sealed class YamlOutlineTool(IWorkspaceFiles files, SourceText? decoder =
             output.Append($"[{entries.Count - MaxEntries} more entries; lower the depth or read by line ranges]\n");
         }
 
-        return Task.FromResult(ToolOutcome.Ok(output.Length == 0 ? $"{path} is empty" : output.ToString()));
+        // Keys with their values are most of what a YAML file says.
+        return Task.FromResult(ToolOutcome.Ok(output.Length == 0 ? $"{path} is empty" : output.ToString()) with { Shown = [path] });
     }
 }

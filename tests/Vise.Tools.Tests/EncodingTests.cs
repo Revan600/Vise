@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Vise.Abstractions.Tools;
 using Vise.CodeIntel.Text;
 using Vise.TestSupport;
 using Vise.Tools.Edit;
@@ -82,6 +83,20 @@ public sealed class EncodingTests : IDisposable
     }
 
     [Fact]
+    public async Task An_outline_of_a_big_file_shows_no_text_of_it_and_a_range_does()
+    {
+        workspace.With("big.py", string.Concat(Enumerable.Range(1, 40).Select(n => $"def f{n}():\n    return {n}\n")));
+        var tool = new ReadTool(Files, options: new ReadOptions { OutlineOverChars = 100 });
+
+        var outline = await tool.InvokeAsync(new JsonObject { ["path"] = "big.py" }, Token);
+        var range = await tool.InvokeAsync(new JsonObject { ["path"] = "big.py", ["start_line"] = 1, ["end_line"] = 4 }, Token);
+
+        Assert.Contains("too big to read whole", outline.Content);
+        Assert.Empty(outline.Shown);
+        Assert.Equal(["big.py"], range.Shown);
+    }
+
+    [Fact]
     public async Task Read_takes_several_files_in_one_call_and_says_which_were_left_out()
     {
         workspace.With("a.txt", "a1\na2\na3\n").With("b.txt", "b1\nb2\n");
@@ -99,6 +114,8 @@ public sealed class EncodingTests : IDisposable
 
         Assert.False(outcome.IsError);
         Assert.Equal("a.txt (3 lines, 9 bytes)\n2\ta2\n3\ta3\n\nno file missing.txt\n\nb.txt (2 lines, 6 bytes)\n1\tb1\n2\tb2\n", outcome.Content);
+        Assert.Equal(["a.txt", "b.txt"], outcome.Shown);
+        Assert.Equal(["a.txt", "b.txt"], many.Shown.Distinct());
         Assert.EndsWith("[not done in this call (at most 8 files and one answer's size): b.txt:1-1; ask for them in another call]\n", many.Content);
     }
 }

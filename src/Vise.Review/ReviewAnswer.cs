@@ -206,15 +206,19 @@ public static partial class ReviewAnswer
         }
 
         var evidence = f.GetValueOrDefault("EVIDENCE", "");
-        if (evidence.Trim().Length > 0 && !EvidencePlace().IsMatch(evidence))
-        {
-            problems.Add($"FINDING {id}: EVIDENCE names no path:line you read");
-        }
-
+        var places = 0;
         foreach (Match cited in EvidencePlace().Matches(evidence))
         {
             var (path, line) = (cited.Groups[1].Value.Replace('\\', '/'), Number(cited.Groups[2].Value));
-            if (fileLines(path) is not { } lines)
+            var lines = fileLines(path);
+            // "order.total:0" or "10:30" is no place; a name with a folder that is no file is one made up.
+            if (lines is null && !path.Contains('/', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            places++;
+            if (lines is null)
             {
                 problems.Add($"FINDING {id}: EVIDENCE names {path}, which is not a file of the workspace");
             }
@@ -222,6 +226,11 @@ public static partial class ReviewAnswer
             {
                 problems.Add($"FINDING {id}: EVIDENCE names line {line} of {path}, which has lines 1 to {lines}");
             }
+        }
+
+        if (evidence.Trim().Length > 0 && places == 0)
+        {
+            problems.Add($"FINDING {id}: EVIDENCE names no path:line you read");
         }
 
         var verdict = f.GetValueOrDefault("VERDICT", "").Trim().ToUpperInvariant();
@@ -250,6 +259,11 @@ public static partial class ReviewAnswer
         foreach (var duplicate in findings.GroupBy(f => f.Id).Where(g => g.Count() > 1))
         {
             problems.Add($"FINDING {duplicate.Key} appears {duplicate.Count()} times: number each finding once");
+        }
+
+        foreach (var duplicate in rulings.GroupBy(r => r.Id).Where(g => g.Count() > 1))
+        {
+            problems.Add($"RULING {duplicate.Key} appears {duplicate.Count()} times: rule on each finding once");
         }
 
         foreach (var id in mustRule.Where(id => rulings.All(r => r.Id != id)))
@@ -332,7 +346,8 @@ public static partial class ReviewAnswer
     [GeneratedRegex(@"^([^\s:]+):(\d+)")]
     private static partial Regex Place();
 
-    [GeneratedRegex(@"([\w./-]+\.\w+):(\d+)")]
+    // A path with or without an extension, either slash; not the host and port of a URL.
+    [GeneratedRegex(@"(?<![\w./\\:-])([\w.\\/-]*\w):(\d+)")]
     private static partial Regex EvidencePlace();
 
     [GeneratedRegex(@"^S\d+\s*:")]

@@ -15,11 +15,12 @@ public interface IReviewer
     Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, CancellationToken cancellationToken);
 }
 
-/// <summary>Wraps a reviewer's tools to note every file it opens, for the check that it read what the work changed.</summary>
+/// <summary>
+/// Wraps a reviewer's tools to note every file whose text a result showed, for the check that it read what the work
+/// changed. A diff, an outline, a listing or a history shows no file's text: the tools say what they showed.
+/// </summary>
 public sealed class ReadTracker(IToolSet inner) : IToolSet
 {
-    private static readonly HashSet<string> Opening = ["read", "symbols", "why", "md_outline", "md_section", "yaml_outline", "changes"];
-    private static readonly string[] Further = ["more", "targets"];
     private readonly HashSet<string> opened = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
@@ -36,18 +37,15 @@ public sealed class ReadTracker(IToolSet inner) : IToolSet
 
     public IReadOnlyList<ToolSchema> Schemas => inner.Schemas;
 
-    public ITool? Find(string name) => inner.Find(name) is { } tool && Opening.Contains(name) ? new Noting(tool, this) : inner.Find(name);
+    public ITool? Find(string name) => inner.Find(name) is { } tool ? new Noting(tool, this) : null;
 
-    private void Note(JsonObject input)
+    private void Note(IReadOnlyList<string> shown)
     {
         lock (gate)
         {
-            foreach (var target in Further.SelectMany(k => (input[k] as JsonArray)?.OfType<JsonObject>() ?? []).Prepend(input))
+            foreach (var path in shown)
             {
-                if (target["path"]?.ToString() is { Length: > 0 } path)
-                {
-                    opened.Add(Plain(path));
-                }
+                opened.Add(Plain(path));
             }
         }
     }
@@ -64,11 +62,11 @@ public sealed class ReadTracker(IToolSet inner) : IToolSet
 
         public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
         {
-            // Only a call that worked opened anything: a read of a missing file proves no reading.
+            // A failed call showed nothing, whatever its result says.
             var outcome = await tool.InvokeAsync(input, cancellationToken);
             if (!outcome.IsError)
             {
-                tracker.Note(input);
+                tracker.Note(outcome.Shown);
             }
 
             return outcome;
