@@ -22,6 +22,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     private const int SampleChars = 140;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
     private readonly int outlineOver = (options ?? new ReadOptions()).OutlineOverChars;
+    private readonly int outlineLine = (options ?? new ReadOptions()).OutlineLineChars;
     private Dictionary<string, List<string>>? byName;
 
     public ToolSchema Schema { get; } = new(
@@ -200,12 +201,12 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     {
         if (code?.File(path) is { Definitions.Count: > 0 } file)
         {
-            return [.. file.Definitions.Select(d => $"{d.Line}-{d.EndLine} {d.Kind} {d.Qualified}")];
+            return Outlines.Code(file.Definitions, outlineLine);
         }
 
         if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && MarkdownSections.Outline(content) is { Count: > 0 } headings)
         {
-            return [.. headings.Select(h => $"{h.Line}\t{new string('#', h.Level)} {h.Title}")];
+            return [.. headings.Select(h => Outlines.Heading(h, outlineLine))];
         }
 
         if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))

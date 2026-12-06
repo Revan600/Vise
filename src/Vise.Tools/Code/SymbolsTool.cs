@@ -7,13 +7,15 @@ using Vise.Tools.Files;
 
 namespace Vise.Tools.Code;
 
-public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index) : ITool
+public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index, ReadOptions? options = null) : ITool
 {
     public const int MaxLines = 400;
+    private readonly int lineChars = (options ?? new ReadOptions()).OutlineLineChars;
 
     public ToolSchema Schema { get; } = new(
         "symbols",
-        $"Outline of a source file: every definition with its kind, qualified name and lines; at most {MaxLines}. start_line/end_line "
+        $"Outline of a source file: every definition with its lines, kind and signature, indented under what holds it, and the first "
+        + $"sentence of its doc comment after //; at most {MaxLines}. start_line/end_line "
         + "limit it to the definitions that reach into that range (for a big file whose outline is cut).",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
@@ -48,9 +50,9 @@ public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index) : ITool
         }
 
         var text = new StringBuilder();
-        foreach (var d in shown.Take(MaxLines))
+        foreach (var line in Outlines.Code(file.Definitions, lineChars, from, to).Take(MaxLines))
         {
-            text.Append(d.Line).Append('-').Append(d.EndLine).Append(' ').Append(d.Kind).Append(' ').Append(d.Qualified).Append('\n');
+            text.Append(line).Append('\n');
         }
 
         if (shown.Count > MaxLines)

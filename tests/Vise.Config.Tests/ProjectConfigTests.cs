@@ -52,7 +52,7 @@ public class ProjectConfigTests
         using var project = new TempWorkspace().With("vise.json", """
             { "tools": {
                 "grep": { "maxPerFile": 5, "annotate": [ { "glob": "trees/*.yaml", "keys": ["label"], "label": "branch", "sections": { "tests": "test" } } ] },
-                "read": { "outlineOverChars": 0 },
+                "read": { "outlineOverChars": 0, "outlineLineChars": 120 },
                 "describe": { "why": { "note": "Read the brief first." } },
                 "disable": ["writers"] } }
             """);
@@ -65,6 +65,8 @@ public class ProjectConfigTests
         Assert.Equal(8_000, tools.Grep.BudgetChars);
         Assert.Equal("test", Assert.Single(tools.Grep.Annotate).Sections["tests"]);
         Assert.Equal(0, tools.Read.OutlineOverChars);
+        Assert.Equal(120, tools.Read.OutlineLineChars);
+        Assert.Equal(180, defaults.Read.OutlineLineChars);
         Assert.Equal("Read the brief first.", tools.Describe["why"].Note);
         Assert.Equal(["writers"], tools.Disable);
         Assert.Equal("*.{yaml,yml}", Assert.Single(defaults.Grep.Annotate).Glob);

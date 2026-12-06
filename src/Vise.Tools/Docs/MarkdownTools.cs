@@ -7,14 +7,15 @@ using Vise.Tools.Files;
 
 namespace Vise.Tools.Docs;
 
-public sealed class MarkdownOutlineTool(IWorkspaceFiles files, SourceText? decoder = null) : ITool
+public sealed class MarkdownOutlineTool(IWorkspaceFiles files, SourceText? decoder = null, ReadOptions? options = null) : ITool
 {
     public const int MaxHeadings = 300;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
+    private readonly int lineChars = (options ?? new ReadOptions()).OutlineLineChars;
 
     public ToolSchema Schema { get; } = new(
         "md_outline",
-        $"Headings of a Markdown file with their lines, outside code blocks; at most {MaxHeadings}.",
+        $"Headings of a Markdown file outside code blocks, each with the lines and size of its section; at most {MaxHeadings}.",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}
             """)!);
@@ -38,7 +39,7 @@ public sealed class MarkdownOutlineTool(IWorkspaceFiles files, SourceText? decod
         var output = new StringBuilder();
         foreach (var h in headings.Take(MaxHeadings))
         {
-            output.Append(h.Line).Append('\t').Append(new string('#', h.Level)).Append(' ').Append(h.Title).Append('\n');
+            output.Append(Outlines.Heading(h, lineChars)).Append('\n');
         }
 
         if (headings.Count > MaxHeadings)

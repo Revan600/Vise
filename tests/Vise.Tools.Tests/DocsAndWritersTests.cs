@@ -30,7 +30,7 @@ public sealed class DocsAndWritersTests : IDisposable
         var section = await new MarkdownSectionTool(Files).InvokeAsync(new JsonObject { ["path"] = "README.md", ["heading"] = "## Pricing" }, Token);
         var missing = await new MarkdownSectionTool(Files).InvokeAsync(new JsonObject { ["path"] = "README.md", ["heading"] = "Nope" }, Token);
 
-        Assert.Equal("1\t# Shop\n3\t## Pricing\n5\t### Bulk\n7\t## Other\n", outline.Content);
+        Assert.Equal("1-8 (0.1 KB)  # Shop\n3-6 (0.1 KB)  ## Pricing\n5-6 (0.1 KB)  ### Bulk\n7-8 (0.1 KB)  ## Other\n", outline.Content);
         Assert.Equal("## Pricing\nrule\n### Bulk\nten\n", section.Content);
         Assert.True(missing.IsError);
         Assert.Contains("Shop | Pricing | Bulk | Other", missing.Content);

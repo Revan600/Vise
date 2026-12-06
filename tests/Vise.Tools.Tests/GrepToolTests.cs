@@ -212,6 +212,38 @@ public sealed class GrepToolTests : IDisposable
 
         var part = await new Vise.Tools.Code.SymbolsTool(Files, Index()).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = 4, ["end_line"] = 4 }, Token);
 
-        Assert.Equal("1-6 class Cart\n4-4 method Cart.B\n", part.Content);
+        Assert.Equal("1-6  class Cart\n4-4    method int B()\n", part.Content);
+    }
+
+    [Fact]
+    public async Task Symbols_show_signatures_nested_under_their_types_and_summaries_as_far_as_they_fit()
+    {
+        workspace.With("src/Cart.cs", """
+            namespace Shop
+            {
+                /// <summary>A cart of items.</summary>
+                public sealed class Cart
+                {
+                    /// <summary>Sums the prices of every item in the cart and rounds the total down.</summary>
+                    public decimal Total(IReadOnlyList<Item> items, int round = 2) => 0;
+                }
+            }
+            """);
+        Task<ToolOutcome> Symbols(int lineChars) =>
+            new Vise.Tools.Code.SymbolsTool(Files, Index(), new ReadOptions { OutlineLineChars = lineChars }).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs" }, Token);
+
+        var whole = await Symbols(0);
+        var narrow = await Symbols(110);
+        var tight = await Symbols(40);
+
+        Assert.Equal(
+            "1-9  namespace Shop\n"
+            + "4-8    public sealed class Cart  // A cart of items.\n"
+            + "7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every item in the cart and rounds the total down.\n",
+            whole.Content);
+        Assert.Contains("7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every\u2026\n", narrow.Content);
+        Assert.Contains("4-8    public sealed class Cart  // A\u2026\n", tight.Content);
+        Assert.Contains("7-7      method public decimal Total(IR\u2026\n", tight.Content);
+        Assert.All(tight.Content.Split('\n'), line => Assert.True(line.Length <= 40, line));
     }
 }

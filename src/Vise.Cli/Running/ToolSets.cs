@@ -85,8 +85,8 @@ internal static class ToolSets
     private static ITool[] Reading(ToolContext c) =>
     [
         new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files, c.Trees),
-        new MarkdownOutlineTool(c.Files, c.Text), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
-        new SymbolsTool(c.Files, c.Code), new FindTool(c.Code), new RefsTool(c.Files, c.Code), new WritersTool(c.Files, c.Code),
+        new MarkdownOutlineTool(c.Files, c.Text, c.Settings.Read), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
+        new SymbolsTool(c.Files, c.Code, c.Settings.Read), new FindTool(c.Code), new RefsTool(c.Files, c.Code), new WritersTool(c.Files, c.Code),
         new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision),
     ];
 
