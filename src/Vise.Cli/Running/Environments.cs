@@ -1,4 +1,5 @@
 using Vise.Abstractions.Env;
+using Vise.Abstractions.Vcs;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
@@ -7,6 +8,7 @@ using Vise.Env.Commands;
 using Vise.Env.Local;
 using Vise.Env.Script;
 using Vise.Env.Ssh;
+using Vise.Tools.Files;
 using Vise.Workspace;
 
 namespace Vise.Cli.Running;
@@ -35,7 +37,7 @@ internal static class Environments
             ? Journal(project, config)
             : null;
 
-    public static IEnvironment Create(ProjectPaths project, ProjectConfig config, string sessionDir, Action<string> notify)
+    public static IEnvironment Create(ProjectPaths project, ProjectConfig config, IVcs vcs, string sessionDir, Action<string> notify)
     {
         var settings = Config(config);
         var commands = Path.Combine(sessionDir, "commands");
@@ -44,8 +46,11 @@ internal static class Environments
             case LocalKind:
                 var area = new BuildArea(new LocalAreaFiles(BuildAreaRoot(project, config)), new FileLock(Path.Combine(StateDirectory(project, config), "lock")),
                     Journal(project, config), WorkSessions.Objects(project));
+                var excluded = settings.IgnoreWritten.Select(Glob.Matcher).ToList();
                 var sources = settings.WatchSources
-                    ? new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "sources.bin"))
+                    ? new SourceWatch(
+                        new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "sources.bin")),
+                        vcs.IgnoredAsync, path => excluded.Any(e => e(path)))
                     : null;
                 return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify, sources);
             case ScriptKind:

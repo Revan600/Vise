@@ -21,15 +21,59 @@ public sealed class LocalEnvironmentTests : IDisposable
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private LocalEnvironment Environment(List<string> notes, bool watch = true)
+    private LocalEnvironment Environment(
+        List<string> notes, bool watch = true, Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlySet<string>>>? ignored = null,
+        Func<string, bool>? excluded = null)
     {
         var objects = new ObjectStore(Path.Combine(state, "objects"));
         var buildArea = new BuildArea(new LocalAreaFiles(area.Root), new FileLock(Path.Combine(state, "lock")), new AppliedChanges(Path.Combine(state, "journal.json"), objects), objects);
-        var sources = watch ? new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(state, "sources.bin")) : null;
+        var sources = watch ? new SourceWatch(new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(state, "sources.bin")), ignored, excluded) : null;
         return new LocalEnvironment("local", buildArea, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add, sources);
     }
 
     private static CommandSpec Python(string code) => new($"python -c \"{code}\"", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+
+    [Fact]
+    public async Task Build_output_the_version_control_ignores_the_project_excludes_or_binaries_stay_out_of_the_work()
+    {
+        area.With("src/a.py", "x = 1").With("src/__pycache__/b.pyc", "\0from an earlier run");
+        var notes = new List<string>();
+        Task<IReadOnlySet<string>> Ignored(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlySet<string>>(paths.Where(p => p.StartsWith(".pytest_cache/", StringComparison.Ordinal)).ToHashSet());
+
+        var run = await Environment(notes, ignored: Ignored, excluded: p => p.StartsWith("reports/", StringComparison.Ordinal)).RunAsync(
+            new Dictionary<string, byte[]?>(),
+            [Python("import os; [os.makedirs(d, exist_ok=True) for d in ('src/__pycache__', '.pytest_cache', 'reports', 'gen')]; "
+                + "open('src/__pycache__/a.pyc','wb').write(bytes([0,1,2,3])); open('src/__pycache__/b.pyc','wb').write(bytes([0,9])); open('.pytest_cache/v','w').write('1'); "
+                + "open('reports/r.txt','w').write('r'); open('gen/made.py','w').write('y = 2')")],
+            Path.Combine(state, "results"), Token);
+
+        Assert.Equal(["gen/made.py"], run.Written.Keys);
+        Assert.Contains(notes, n => n.Contains("4 file(s) the work leaves out", StringComparison.Ordinal));
+        Assert.False(File.Exists(Path.Combine(area.Root, "gen/made.py")));
+        Assert.False(File.Exists(Path.Combine(area.Root, "src/__pycache__/a.pyc")));
+        Assert.False(File.Exists(Path.Combine(area.Root, "reports/r.txt")));
+        Assert.True(File.Exists(Path.Combine(area.Root, ".pytest_cache/v")));
+        Assert.True(File.Exists(Path.Combine(area.Root, "src/__pycache__/b.pyc")));
+    }
+
+    [Fact]
+    public async Task Files_a_stopped_build_made_are_removed_from_the_area()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var made = Path.Combine(area.Root, "gen", "made.py");
+        var command = Python("import os, time; os.makedirs('gen', exist_ok=True); open('gen/made.py','w').write('y'); time.sleep(60)");
+        var running = Environment([]).RunAsync(new Dictionary<string, byte[]?>(), [command], Path.Combine(state, "results"), stop.Token);
+        for (var i = 0; i < 200 && !File.Exists(made); i++)
+        {
+            await Task.Delay(50, Token);
+        }
+
+        await stop.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        Assert.False(File.Exists(made));
+    }
 
     [Fact]
     public async Task Source_files_a_build_writes_come_back_and_new_ones_leave_the_area()

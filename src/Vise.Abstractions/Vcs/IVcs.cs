@@ -53,6 +53,9 @@ public interface IVcs
 
     /// <summary>Branches, remote ones included, whose history has the commit.</summary>
     Task<IReadOnlyList<string>> BranchesWithAsync(string revision, CancellationToken cancellationToken);
+
+    /// <summary>The paths, relative to the repository root, that its ignore rules leave out, whether they exist or not.</summary>
+    Task<IReadOnlySet<string>> IgnoredAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
 }
 
 public sealed class VcsException(string message) : Exception(message);

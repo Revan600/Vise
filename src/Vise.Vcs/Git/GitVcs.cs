@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Formats.Tar;
+using System.Text;
 using Vise.Abstractions.Vcs;
 
 namespace Vise.Vcs.Git;
@@ -204,6 +205,20 @@ public sealed class GitVcs(string repository) : IVcs
     {
         var output = await git.RunAsync(["branch", "--all", "--contains", revision, "--format=%(refname:short)"], cancellationToken);
         return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(b => b.Trim()).Where(b => !b.EndsWith("/HEAD", StringComparison.Ordinal))];
+    }
+
+    public async Task<IReadOnlySet<string>> IgnoredAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        if (paths.Count == 0)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        using var output = new MemoryStream();
+        // Exit 1: none of them is ignored. --no-index: the rules decide, not whether a file is tracked.
+        await git.RunAcceptingAsync(["check-ignore", "--no-index", "-z", "--stdin"], output, [0, 1], cancellationToken,
+            Encoding.UTF8.GetBytes(string.Join('\0', paths) + "\0"));
+        return Encoding.UTF8.GetString(output.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
     }
 
     // "3<tab>1<tab>path" is three lines added and one removed; a binary file has "-" for both.

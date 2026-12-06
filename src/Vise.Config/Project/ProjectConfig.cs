@@ -117,6 +117,12 @@ public sealed record EnvironmentConfig
     public bool WatchSources { get; set; } = true;
 
     /// <summary>
+    /// For <c>local</c>: globs of files a build writes that the work never takes, besides those the version control
+    /// ignores and new binary files (caches and build output without an ignore rule).
+    /// </summary>
+    public List<string> IgnoreWritten { get; set; } = [];
+
+    /// <summary>
     /// For <c>script</c>: how to start the environment script, run from the project root; <c>{session}</c>,
     /// <c>{environment}</c>, <c>{project}</c>, <c>{run}</c>, <c>{changes}</c> and <c>{results}</c> become this run's values.
     /// </summary>

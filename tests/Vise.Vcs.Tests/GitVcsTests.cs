@@ -36,6 +36,35 @@ public sealed class GitVcsTests : IDisposable
     }
 
     [Fact]
+    public async Task Ignored_paths_follow_the_ignore_rules_whether_they_exist_or_not()
+    {
+        repo.Write(".gitignore", "__pycache__/\n*.log\n");
+        repo.Write("kept.log", "tracked anyway");
+        repo.Git("add", "-f", "kept.log");
+        repo.Commit();
+        var vcs = new GitVcs(repo.Root);
+
+        var ignored = await vcs.IgnoredAsync(["src/__pycache__/a.pyc", "kept.log", "build.log", "src/a.py"], Token);
+        var none = await vcs.IgnoredAsync(["src/a.py"], Token);
+
+        Assert.Equal(["build.log", "kept.log", "src/__pycache__/a.pyc"], ignored.Order(StringComparer.Ordinal));
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public async Task A_large_input_and_output_at_once_do_not_block_git()
+    {
+        var text = string.Concat(Enumerable.Range(0, 40_000).Select(n => $"line {n} of a file larger than any pipe buffer\n"));
+        repo.Write("big.txt", text);
+        repo.Commit();
+        var head = repo.Git("rev-parse", "HEAD").Trim();
+
+        var blame = await new GitVcs(repo.Root).BlameAsync(head, "big.txt", System.Text.Encoding.UTF8.GetBytes(text), 1, 40_000, Token);
+
+        Assert.Equal(40_000, blame.Count);
+    }
+
+    [Fact]
     public async Task Resolve_of_an_unknown_reference_fails() =>
         await Assert.ThrowsAsync<VcsException>(() => new GitVcs(repo.Root).ResolveAsync("no-such-branch", Token));
 

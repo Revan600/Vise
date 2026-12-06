@@ -70,7 +70,7 @@ internal static class ImplementRun
 
         SessionFile.Save(sessionDir, info);
 
-        var environment = Environments.Create(project, config, sessionDir, runner.Warn);
+        var environment = Environments.Create(project, config, vcs, sessionDir, runner.Warn);
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
         var context = opened.Tools;
         var code = opened.Code;
