@@ -15,7 +15,7 @@ public class ProjectConfigTests
         Assert.NotNull(config.Environments);
         Assert.Equal("local", config.Environment);
         Assert.Equal(".", config.Environments["local"].BuildArea);
-        Assert.Equal(["full-run", "test-changes"], config.Gates);
+        Assert.Equal(["full-run", "test-changes", "review"], config.Gates);
         Assert.Equal("exit-code", config.Tests!.Results.Format);
     }
 

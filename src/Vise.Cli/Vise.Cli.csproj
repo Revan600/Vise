@@ -9,6 +9,7 @@
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Vise.Review\Vise.Review.csproj" />
     <ProjectReference Include="..\Vise.Abstractions\Vise.Abstractions.csproj" />
     <ProjectReference Include="..\Vise.Config\Vise.Config.csproj" />
     <ProjectReference Include="..\Vise.Core\Vise.Core.csproj" />

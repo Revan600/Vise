@@ -1,0 +1,79 @@
+namespace Vise.Review.Tests;
+
+public sealed class ReviewAnswerTests
+{
+    private static int? Lines(string path) => path == "shop/discount.py" ? 10 : null;
+
+    private const string Findings = """
+        **REVIEW: findings**
+
+        ### FINDING 1
+        CLASS: b
+        WHERE: shop/discount.py:7
+        WHAT: an order of exactly ten pays full price.
+        SCENARIO: quantity 10 -> bulk_discount returns 0.0
+        EVIDENCE: shop/discount.py:7 - compares with >; shop/discount.py:1 - the rule says "or more"
+        VERDICT: CONFIRMED
+
+        SCENARIOS:
+        S1: an order of 10 | base: full price | work: full price | WRONG - FINDING 1
+        S2: an order of 11 | base: discount | work: discount | right (shop/discount.py:7)
+
+        PACK:
+        P1: ok - read shop/discount.py:7, the only caller
+        """;
+
+    [Fact]
+    public void A_well_formed_reply_is_read_into_its_parts()
+    {
+        var parsed = ReviewAnswer.Parse(Findings, [], Lines, packItems: 1);
+
+        Assert.Empty(parsed.Problems);
+        Assert.Equal("findings", parsed.Verdict);
+        var finding = Assert.Single(parsed.Findings);
+        Assert.Equal((1, "b", "shop/discount.py:7", "CONFIRMED"), (finding.Id, finding.Class, finding.Where, finding.Verdict));
+        Assert.Equal(2, parsed.Scenarios.Count);
+        Assert.False(parsed.Green);
+    }
+
+    [Theory]
+    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/other.py:7", "not a file of the workspace")]
+    [InlineData("WHERE: shop/discount.py:7", "WHERE: shop/discount.py:70", "which has 10 lines")]
+    [InlineData("VERDICT: CONFIRMED", "VERDICT: PLAUSIBLE", "PLAUSIBLE is not an answer")]
+    [InlineData("SCENARIO: quantity 10 -> bulk_discount returns 0.0", "SCENARIO: ten items", "input or state -> wrong behaviour")]
+    [InlineData("CLASS: b", "CLASS: bug", "CLASS is one letter")]
+    [InlineData("S1: an order of 10 | base: full price | work: full price | WRONG - FINDING 1", "S1: an order of 10 | right", "no SCENARIOS row ends in 'WRONG - FINDING 1'")]
+    [InlineData("P1: ok - read shop/discount.py:7, the only caller", "", "no answer to P1")]
+    [InlineData("**REVIEW: findings**", "**REVIEW: green**", "'REVIEW: green' with a finding")]
+    public void A_reply_out_of_form_is_sent_back_with_what_is_wrong(string good, string bad, string problem)
+    {
+        var parsed = ReviewAnswer.Parse(Findings.Replace(good, bad, StringComparison.Ordinal), [], Lines, packItems: 1);
+
+        Assert.Contains(parsed.Problems, p => p.Contains(problem, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_later_round_rules_on_every_open_finding()
+    {
+        const string reply = """
+            REVIEW: green
+            RULING 1: FIXED - shop/discount.py:7 now compares with >=
+            SCENARIOS:
+            S1: an order of 10 | base: full price | work: discount | right (shop/discount.py:1)
+            """;
+
+        var parsed = ReviewAnswer.Parse(reply, [1], Lines);
+        var missing = ReviewAnswer.Parse(reply.Replace("RULING 1", "RULING 2", StringComparison.Ordinal), [1], Lines);
+
+        Assert.Empty(parsed.Problems);
+        Assert.True(parsed.Green);
+        Assert.Contains(missing.Problems, p => p.Contains("no 'RULING 1", StringComparison.Ordinal));
+        Assert.Contains(missing.Problems, p => p.Contains("there is no open finding 2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_green_reply_still_needs_its_scenarios()
+    {
+        Assert.Contains(ReviewAnswer.Parse("REVIEW: green", [], Lines).Problems, p => p.Contains("no SCENARIOS rows", StringComparison.Ordinal));
+    }
+}

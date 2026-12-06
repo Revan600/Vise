@@ -11,21 +11,30 @@ namespace Vise.Cli.Running;
 internal sealed class ProjectPrompts(ProjectPaths project, ProjectConfig config, AgentRunner runner)
 {
     private const string RulesFile = "rules.md";
+    private const string ReviewFile = "review.md";
 
     private readonly MarkdownIncludes includes = new(
         [project.Root, UserPaths.FromEnvironment().Home, .. config.Prompts.IncludeRoots.Select(r => Path.Combine(project.Root, UserPaths.FromEnvironment().Expand(r)))],
         config.Prompts.MaxDepth, config.Prompts.MaxChars);
 
-    public string System(string mode, string core)
+    /// <summary>The reviewer's prompt: the core, the project's rules, and the project's part for reviewers (<c>.vise/review.md</c>).</summary>
+    public string Review() => System("review", PromptLibrary.Review, (ReviewFile, "# The project's part"));
+
+    public string System(string mode, string core) => System(mode, core, null);
+
+    private string System(string mode, string core, (string File, string Heading)? part)
     {
         var files = new List<PromptFile> { new($"core:{mode}", Hash(core), Encoding.UTF8.GetByteCount(core)) };
-        var rules = Path.Combine(project.ViseDir, RulesFile);
         var text = core;
-        if (File.Exists(rules))
+        foreach (var (file, heading) in (IEnumerable<(string, string)>)[(RulesFile, "# Project rules"), .. part is { } p ? [p] : Array.Empty<(string, string)>()])
         {
-            var expanded = includes.ExpandFile(rules);
-            files.AddRange(expanded.Files.Select(f => new PromptFile(f.Path, f.Hash, f.Bytes)));
-            text = $"{core}\n\n# Project rules\n\n{expanded.Text.Trim()}";
+            var path = Path.Combine(project.ViseDir, file);
+            if (File.Exists(path))
+            {
+                var expanded = includes.ExpandFile(path);
+                files.AddRange(expanded.Files.Select(f => new PromptFile(f.Path, f.Hash, f.Bytes)));
+                text = $"{text}\n\n{heading}\n\n{expanded.Text.Trim()}";
+            }
         }
 
         if (ReferenceTrees.Describe(project, config) is { Length: > 0 } trees)

@@ -13,7 +13,9 @@ public sealed record ProjectConfig
     public TestConfig? Tests { get; init; }
 
     /// <summary>Order of the checks a "done" report must pass; names of built-in or configured gates.</summary>
-    public List<string> Gates { get; set; } = ["full-run", "test-changes"];
+    public List<string> Gates { get; set; } = ["full-run", "test-changes", "review"];
+
+    public ReviewConfig Review { get; set; } = new();
 
     public CodeConfig Code { get; set; } = new();
 
@@ -21,6 +23,16 @@ public sealed record ProjectConfig
     public Dictionary<string, string> Trees { get; set; } = [];
 
     public PromptsConfig Prompts { get; set; } = new();
+}
+
+/// <summary>The blind review before "done" is accepted.</summary>
+public sealed record ReviewConfig
+{
+    /// <summary>The reviewer's provider, from providers.json; without one the work ends unreviewed.</summary>
+    public string? Provider { get; init; }
+
+    /// <summary>Review rounds before findings still open end the run blocked.</summary>
+    public int Rounds { get; set; } = 3;
 }
 
 /// <summary>How prompt Markdown is assembled (<c>@path</c> includes).</summary>

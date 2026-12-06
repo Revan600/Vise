@@ -1,0 +1,97 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Vise.Abstractions.Agent;
+using Vise.Abstractions.Work;
+
+namespace Vise.Review;
+
+public enum ReviewState
+{
+    NotRun,
+    Green,
+    Open,
+
+    /// <summary>The reviewer gave no usable review: the work stays unreviewed.</summary>
+    Unusable,
+}
+
+/// <summary>
+/// The blind review as a gate before "done" is accepted. The reviewer sees the diff, the existing tests it changed and a
+/// pack of facts, never the task or the author's report. Confirmed findings go back to the author; the next round rules on
+/// each from the code alone. Findings still open after the last round end the run blocked.
+/// </summary>
+public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds)
+    : IDoneGate
+{
+    private readonly List<ReviewFinding> open = [];
+    private readonly List<string> lines = [];
+    private int round;
+
+    public string Name => "review";
+
+    public ReviewState State { get; private set; } = ReviewState.NotRun;
+
+    public double CostUsd { get; private set; }
+
+    /// <summary>The summary lines of the review for the run's report: REVIEW, and OPEN FINDING lines.</summary>
+    public IReadOnlyList<string> Lines => State switch
+    {
+        ReviewState.NotRun => ["REVIEW: not run"],
+        ReviewState.Green => [$"REVIEW: green (round {round})", .. lines],
+        ReviewState.Unusable => [$"REVIEW: unusable (round {round})", .. lines],
+        _ => [$"REVIEW: findings open after round {round}", .. open.Select(f => $"OPEN FINDING {f.Id}: {f.Where} - {f.What}")],
+    };
+
+    public async Task<GateVerdict> CheckAsync(string report, CancellationToken cancellationToken)
+    {
+        round++;
+        var diff = work.Diff();
+        var files = UnifiedDiffReader.Read(diff);
+        var facts = pack.Build(files);
+        var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
+        var mustRule = open.Select(f => f.Id).ToList();
+        var mustOpen = files.Where(f => !f.Deleted).Select(f => f.Path).ToList();
+
+        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open), (text, opened) =>
+        {
+            var problems = ReviewAnswer.Parse(text, mustRule, fileLines, facts.Count).Problems.ToList();
+            problems.AddRange(mustOpen.Where(p => !opened.Contains(p)).Select(p => $"you never opened {p}, which the work changes: read it before you judge it"));
+            return problems;
+        }, cancellationToken);
+        CostUsd += reply.CostUsd;
+
+        var parsed = ReviewAnswer.Parse(reply.Text, mustRule, fileLines, facts.Count);
+        if (reply.Unresolved.Count > 0 || parsed.Verdict.Length == 0)
+        {
+            State = ReviewState.Unusable;
+            lines.AddRange(reply.Unresolved.Take(5).Select(p => "REVIEW PROBLEM: " + p));
+            return GateVerdict.Pass("the reviewer gave no usable review; the work is unreviewed");
+        }
+
+        var stillOpen = open.Where(f => parsed.Rulings.Any(r => r.Id == f.Id && r.Decision == "OPEN")).ToList();
+        open.Clear();
+        open.AddRange(stillOpen);
+        open.AddRange(parsed.Findings);
+        if (open.Count == 0)
+        {
+            State = ReviewState.Green;
+            return GateVerdict.Pass($"the review is green in round {round}");
+        }
+
+        State = ReviewState.Open;
+        if (round >= rounds)
+        {
+            return GateVerdict.Stop(string.Concat(Lines.Select(l => l + "\n")));
+        }
+
+        var text = new StringBuilder(
+            "A reviewer who sees only your diff found these defects. Fix each one. If you are sure a finding is wrong, change nothing "
+            + "for it and say why in your report; the reviewer will look at the code again, not at your report. Then report done again.\n\n");
+        foreach (var finding in open)
+        {
+            text.Append(ReviewTask.Describe(finding)).Append('\n');
+        }
+
+        return GateVerdict.Refuse(text.ToString());
+    }
+}

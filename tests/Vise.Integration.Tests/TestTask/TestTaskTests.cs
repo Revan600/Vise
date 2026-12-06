@@ -13,6 +13,19 @@ namespace Vise.Integration.Tests.TestTask;
 public sealed class TestTaskTests : IDisposable
 {
     private const string Provider = "scripted";
+    private const string ReviewProvider = "scripted-review";
+
+    // The reviewer opens the changed file, then answers in form: green, one scenario row, an answer to each pack item.
+    private static readonly JsonObject[] Reviewer =
+    [
+        ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = ShopRepository.DefectiveFile }),
+        ScriptedModelServer.Text(
+            "REVIEW: green\n\nSCENARIOS:\n"
+            + "S1: an order of exactly ten | base: full price | work: the bulk rate | right (shop/pricing/discount.py:1 - \"or more\")\n\n"
+            + "PACK:\n"
+            + "P1: ok - read shop/pricing/discount.py:7, >= now covers the bulk quantity itself\n"
+            + "P2: ok - read shop/pricing/order.py:5, total passes the quantity through unchanged\n"),
+    ];
     private readonly string home = Directory.CreateTempSubdirectory("vise-home-").FullName;
     private readonly string? previousHome = Environment.GetEnvironmentVariable("VISE_HOME");
 
@@ -148,13 +161,19 @@ public sealed class TestTaskTests : IDisposable
         shop.Repo.Commit();
         var baseRevision = shop.Repo.Git("rev-parse", "HEAD").Trim();
         using var model = new ScriptedModelServer(Agent);
-        Providers(model.Url);
+        using var reviewer = new ScriptedModelServer(Reviewer);
+        Providers(model.Url, reviewer.Url);
 
-        var exit = await Vise(["run", "--zone", "task", "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider, "--workspace", shop.Root]);
+        var exit = await Vise(["run", "--zone", "task", "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider,
+            "--review-provider", ReviewProvider, "--workspace", shop.Root]);
 
         var requests = model.Requests;
-        Assert.True(exit == 0, $"vise run exited {exit}; the model saw:\n{(requests.Count > 0 ? requests[^1][^Math.Min(3000, requests[^1].Length)..] : "nothing")}");
+        var reviews = reviewer.Requests;
+        Assert.True(exit == 0, $"vise run exited {exit}; the reviewer saw:\n{(reviews.Count > 0 ? reviews[^1][^Math.Min(3000, reviews[^1].Length)..] : "nothing")}");
         Assert.Equal(Agent.Length, requests.Count);
+        Assert.Equal(Reviewer.Length, reviews.Count);
+        Assert.Contains("the work removes or rewrites the condition", reviews[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Bulk discount misses orders", reviews[0], StringComparison.Ordinal);
         Assert.Contains("BASE CHECK", requests[0], StringComparison.Ordinal);
         Assert.Contains("DiscountTests", requests[0], StringComparison.Ordinal);
         Assert.Contains(ShopRepository.DefectiveFile, requests[1], StringComparison.Ordinal);
@@ -168,15 +187,18 @@ public sealed class TestTaskTests : IDisposable
         Assert.Contains($"+    return BULK_RATE if {ShopRepository.Fix} else 0.0", shop.Repo.Git("diff", baseRevision, "vise/fix"), StringComparison.Ordinal);
     }
 
-    private void Providers(string url)
+    private void Providers(string url, string? reviewUrl = null)
     {
-        File.WriteAllText(Path.Combine(home, "providers.json"),
-            new JsonObject
-            {
-                ["providers"] = new JsonArray(new JsonObject { ["name"] = Provider, ["api"] = "openAi", ["url"] = url, ["model"] = "scripted-model" }),
-            }.ToJsonString());
+        var providers = new JsonArray(new JsonObject { ["name"] = Provider, ["api"] = "openAi", ["url"] = url, ["model"] = "scripted-model" });
+        if (reviewUrl is not null)
+        {
+            providers.Add(new JsonObject { ["name"] = ReviewProvider, ["api"] = "openAi", ["url"] = reviewUrl, ["model"] = "scripted-reviewer" });
+        }
+
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject { ["providers"] = providers }.ToJsonString());
         Directory.CreateDirectory(Path.Combine(home, "keys"));
         File.WriteAllText(Path.Combine(home, "keys", Provider), "test-key");
+        File.WriteAllText(Path.Combine(home, "keys", ReviewProvider), "test-key");
     }
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);

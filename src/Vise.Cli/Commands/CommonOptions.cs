@@ -11,6 +11,8 @@ internal static class CommonOptions
 
     public static Option<string> Provider() => new("--provider") { Description = "Provider name from providers.json.", Required = true };
 
+    public static Option<string?> ReviewProvider() => new("--review-provider") { Description = "The reviewer's provider; default review.provider of .vise/vise.json." };
+
     public static Option<DirectoryInfo> Workspace() => new("--workspace") { Description = "Project root; default the current folder." };
 
     public static DirectoryInfo WorkspaceOrCurrent(this ParseResult result, Option<DirectoryInfo> option) =>

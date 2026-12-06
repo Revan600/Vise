@@ -34,15 +34,21 @@ internal sealed class AgentRunner : IDisposable
         started = time.GetTimestamp();
     }
 
-    public async Task<AgentResult> RunAsync(
+    public Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
-        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null)
+        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null) =>
+        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates);
+
+    /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
+    public async Task<AgentResult> RunAsync(
+        string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
+        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false)
     {
         var model = new ModelClientFactory(http, new RetryPolicy(), Warn).Create(settings, apiKey);
         events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, settings.Name, settings.Model));
         try
         {
-            return await new AgentLoop(model, new ToolRegistry(tools, access), events, time, gates).RunAsync(system, task, cancellationToken);
+            return await new AgentLoop(model, tools, events, time, gates, gateEveryAnswer).RunAsync(system, task, cancellationToken);
         }
         catch (Abstractions.Models.ProviderException e)
         {
@@ -58,12 +64,19 @@ internal sealed class AgentRunner : IDisposable
         Console.Error.WriteLine(text);
     }
 
-    /// <summary>Ends the journal, writes the report and prints the summary.</summary>
-    public async Task FinishAsync(string status, AgentResult result, IEnumerable<string> extraLines, CancellationToken cancellationToken)
+    /// <summary>Ends the journal and writes the report, printing nothing: a run inside another one (a reviewer).</summary>
+    public async Task<string> CloseAsync(string status, AgentResult result, CancellationToken cancellationToken)
     {
         events.Write(new RunnerEnd(time.GetUtcNow(), status, (long)time.GetElapsedTime(started).TotalMilliseconds, result.CostUsd));
         var report = Path.Combine(sessionDir, $"{stamp}.md");
         await File.WriteAllTextAsync(report, result.Text, cancellationToken);
+        return report;
+    }
+
+    /// <summary>Ends the journal, writes the report and prints the summary.</summary>
+    public async Task FinishAsync(string status, AgentResult result, IEnumerable<string> extraLines, CancellationToken cancellationToken)
+    {
+        var report = await CloseAsync(status, result, cancellationToken);
         var u = result.Usage;
         Console.WriteLine($"VISE STATUS: {status}");
         Console.WriteLine($"STEPS: {result.Steps}");

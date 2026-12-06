@@ -1,0 +1,36 @@
+using System.Text.RegularExpressions;
+using Vise.Abstractions.Work;
+using Vise.Config.Paths;
+using Vise.Config.Project;
+using Vise.Review;
+using Vise.Tools.Files;
+
+namespace Vise.Cli.Running;
+
+/// <summary>The review gate of a run: its reviewer, the pack of facts and the checks its replies get.</summary>
+internal static class Reviews
+{
+    public const string GateName = "review";
+
+    /// <summary>The gate, or null when no reviewer provider is set: then the work ends unreviewed.</summary>
+    public static ReviewGate? Create(
+        ProjectConfig config, string zone, string sessionDir, string? provider, ToolContext tools, IWorkChanges work, ProjectPrompts prompts, int? rounds = null)
+    {
+        if ((provider ?? config.Review.Provider) is not { Length: > 0 } reviewerProvider)
+        {
+            return null;
+        }
+
+        var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(tools, work));
+        var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
+        var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
+        var pack = new FactPack(tools.Code, testFiles, assertion);
+        return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(tools.Files, path), rounds ?? config.Review.Rounds);
+    }
+
+    private static int? LineCount(IWorkspaceFiles files, string path)
+    {
+        var normalized = path.Replace('\\', '/').TrimStart('/');
+        return files.FileExists(normalized) ? TextFiles.Lines(TextFiles.Decode(files.Read(normalized))).Length : null;
+    }
+}

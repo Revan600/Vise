@@ -10,9 +10,11 @@ namespace Vise.Core.Agent;
 
 /// <summary>
 /// Asks the model, runs the tools it calls, and stops at the first reply that calls none - unless that reply reports
-/// done and a gate refuses it: then the refusal goes back to the model and the work goes on.
+/// done (or, with <paramref name="gateEveryAnswer"/>, is any answer) and a gate refuses it: then the refusal goes back to
+/// the model and the work goes on. A gate that stops the run ends it blocked.
 /// </summary>
-public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null)
+public sealed class AgentLoop(
+    IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false)
 {
     public const int EmptyReplyNudges = 2;
 
@@ -47,10 +49,19 @@ public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink eve
             if (text.Length > 0)
             {
                 events.Write(new FinalAnswer(time.GetUtcNow(), text));
-                if (FinalReport.Status(text) == ReportStatus.Done && await RefusalAsync(text, cancellationToken) is { } refusal)
+                if (gateEveryAnswer || FinalReport.Status(text) == ReportStatus.Done)
                 {
-                    messages.Add(ChatMessage.UserText(refusal));
-                    continue;
+                    var (refusal, stop) = await GatesAsync(text, cancellationToken);
+                    if (stop is not null)
+                    {
+                        return new AgentResult(AgentStatus.Blocked, $"{text}\n\n{stop}", step, usage, cost);
+                    }
+
+                    if (refusal is not null)
+                    {
+                        messages.Add(ChatMessage.UserText(refusal));
+                        continue;
+                    }
                 }
 
                 return new AgentResult(AgentStatus.Ok, text, step, usage, cost);
@@ -66,20 +77,25 @@ public sealed class AgentLoop(IModelClient model, IToolSet tools, IEventSink eve
         }
     }
 
-    // The first gate that refuses the report decides; its feedback is what the agent reads next.
-    private async Task<string?> RefusalAsync(string report, CancellationToken cancellationToken)
+    // The first gate that refuses the report decides; its feedback is what the agent reads next, or what ends the run.
+    private async Task<(string? Refusal, string? Stop)> GatesAsync(string report, CancellationToken cancellationToken)
     {
         foreach (var gate in gates ?? [])
         {
             var verdict = await gate.CheckAsync(report, cancellationToken);
             events.Write(new GateChecked(time.GetUtcNow(), gate.Name, verdict.Passed, verdict.Feedback));
+            if (verdict.Stops)
+            {
+                return (null, $"STOPPED BY {gate.Name}:\n{verdict.Feedback}");
+            }
+
             if (!verdict.Passed)
             {
-                return $"Your report of done is not accepted yet ({gate.Name}).\n{verdict.Feedback}";
+                return ($"Your report is not accepted yet ({gate.Name}).\n{verdict.Feedback}", null);
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     private async Task<List<ContentBlock>> RunToolsAsync(int step, List<ToolUseBlock> calls, CancellationToken cancellationToken)
