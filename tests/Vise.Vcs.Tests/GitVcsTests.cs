@@ -35,6 +35,22 @@ public sealed class GitVcsTests : IDisposable
         Assert.Equal(head, await new GitVcs(repo.Root).ResolveAsync("HEAD", Token));
     }
 
+    [Theory]
+    [InlineData("--output=written.txt")]
+    [InlineData("-p")]
+    [InlineData("")]
+    public async Task A_revision_that_reads_as_an_option_is_refused_and_writes_nothing(string revision)
+    {
+        repo.Write("a.txt", "a");
+        repo.Commit();
+        var vcs = new GitVcs(repo.Root);
+
+        await Assert.ThrowsAsync<VcsException>(() => vcs.CommitAsync(revision, Token));
+        await Assert.ThrowsAsync<VcsException>(() => vcs.LogAsync(revision, null, null, null, 5, Token));
+        await Assert.ThrowsAsync<VcsException>(() => vcs.BranchesWithAsync(revision, Token));
+        Assert.False(File.Exists(Path.Combine(repo.Root, "written.txt")));
+    }
+
     [Fact]
     public async Task Ignored_paths_follow_the_ignore_rules_whether_they_exist_or_not()
     {

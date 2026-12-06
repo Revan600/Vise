@@ -15,7 +15,7 @@ public sealed class GitVcs(string repository) : IVcs
     public string Name => "git";
 
     public async Task<string> ResolveAsync(string reference, CancellationToken cancellationToken) =>
-        (await git.RunAsync(["rev-parse", "--verify", "--quiet", reference + "^{commit}"], cancellationToken)).Trim();
+        (await git.RunAsync(["rev-parse", "--verify", "--quiet", Revision(reference) + "^{commit}"], cancellationToken)).Trim();
 
     public async Task<IReadOnlyList<string>> LocalChangesAsync(CancellationToken cancellationToken)
     {
@@ -27,7 +27,7 @@ public sealed class GitVcs(string repository) : IVcs
     {
         Directory.CreateDirectory(directory);
         using var archive = new MemoryStream();
-        await git.RunAsync(["archive", "--format=tar", revision], archive, cancellationToken);
+        await git.RunAsync(["archive", "--format=tar", Revision(revision)], archive, cancellationToken);
         archive.Position = 0;
         await TarFile.ExtractToDirectoryAsync(archive, directory, overwriteFiles: false, cancellationToken);
     }
@@ -47,7 +47,7 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken)
     {
-        var listing = await git.RunAsync(["diff", "--name-status", "--no-renames", "-z", source, target], cancellationToken);
+        var listing = await git.RunAsync(["diff", "--name-status", "--no-renames", "-z", Revision(source), Revision(target)], cancellationToken);
         var parts = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
         for (var i = 0; i + 1 < parts.Length; i += 2)
@@ -73,7 +73,7 @@ public sealed class GitVcs(string repository) : IVcs
         var environment = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = index };
         try
         {
-            await git.RunAsync(["read-tree", baseRevision], cancellationToken, environment: environment);
+            await git.RunAsync(["read-tree", Revision(baseRevision)], cancellationToken, environment: environment);
             var head = baseRevision;
             foreach (var commit in commits)
             {
@@ -112,7 +112,7 @@ public sealed class GitVcs(string repository) : IVcs
         string porcelain;
         try
         {
-            porcelain = await git.RunAsync(["blame", "--porcelain", "-L", $"{startLine},{endLine}", "--contents", "-", revision, "--", path], cancellationToken, content);
+            porcelain = await git.RunAsync(["blame", "--porcelain", "-L", $"{startLine},{endLine}", "--contents", "-", Revision(revision), "--", path], cancellationToken, content);
         }
         catch (VcsException)
         {
@@ -172,7 +172,7 @@ public sealed class GitVcs(string repository) : IVcs
             args.Add("-S" + changedText);
         }
 
-        args.Add(revision);
+        args.Add(Revision(revision));
         if (path is { Length: > 0 })
         {
             args.AddRange(["--", path]);
@@ -185,16 +185,16 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken)
     {
-        var header = await git.RunAsync(["show", "-s", "--date=short", "--format=%H%x1f%ad%x1f%an%x1f%B", revision], cancellationToken);
+        var header = await git.RunAsync(["show", "-s", "--date=short", "--format=%H%x1f%ad%x1f%an%x1f%B", Revision(revision)], cancellationToken);
         var fields = header.Split('\u001f', 4);
         if (fields.Length < 4)
         {
             throw new VcsException($"no commit {revision}");
         }
 
-        var statuses = (await git.RunAsync(["show", "--format=", "-M", "--name-status", revision], cancellationToken))
+        var statuses = (await git.RunAsync(["show", "--format=", "-M", "--name-status", Revision(revision)], cancellationToken))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var counts = (await git.RunAsync(["show", "--format=", "-M", "--numstat", revision], cancellationToken))
+        var counts = (await git.RunAsync(["show", "--format=", "-M", "--numstat", Revision(revision)], cancellationToken))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
         // Both lists come from the same diff, file for file.
         var files = statuses.Select((l, i) => l.Replace('\t', ' ').Trim() + (counts.Length == statuses.Length ? LineCounts(counts[i]) : ""));
@@ -203,7 +203,7 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<IReadOnlyList<string>> BranchesWithAsync(string revision, CancellationToken cancellationToken)
     {
-        var output = await git.RunAsync(["branch", "--all", "--contains", revision, "--format=%(refname:short)"], cancellationToken);
+        var output = await git.RunAsync(["branch", "--all", "--contains", Revision(revision), "--format=%(refname:short)"], cancellationToken);
         return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(b => b.Trim()).Where(b => !b.EndsWith("/HEAD", StringComparison.Ordinal))];
     }
 
@@ -220,6 +220,12 @@ public sealed class GitVcs(string repository) : IVcs
             Encoding.UTF8.GetBytes(string.Join('\0', paths) + "\0"));
         return Encoding.UTF8.GetString(output.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
     }
+
+    // A revision an agent names is never an option: "--output=x" would make git write a file.
+    private static string Revision(string revision) =>
+        revision.Length > 0 && !revision.StartsWith('-') && !revision.Any(char.IsControl)
+            ? revision
+            : throw new VcsException($"'{revision}' is not a revision");
 
     // "3<tab>1<tab>path" is three lines added and one removed; a binary file has "-" for both.
     private static string LineCounts(string numstat) => numstat.Split('\t') is [var added, var removed, ..] && added != "-"
