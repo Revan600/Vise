@@ -47,6 +47,7 @@ internal static class Environments
                 var area = new BuildArea(new LocalAreaFiles(BuildAreaRoot(project, config)), new FileLock(Path.Combine(StateDirectory(project, config), "lock")),
                     Journal(project, config), WorkSessions.Objects(project));
                 var excluded = settings.IgnoreWritten.Select(Glob.Matcher).ToList();
+                // The area holds the project's files under the same relative paths, so the project's ignore rules judge them.
                 var sources = settings.WatchSources
                     ? new SourceWatch(
                         new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "sources.bin")),
