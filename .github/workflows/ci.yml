@@ -20,16 +20,40 @@ jobs:
             rid: osx-arm64
             exe: vise
     runs-on: ${{ matrix.os }}
+    env:
+      # Tests that run commands need Python; here a missing one fails them instead of skipping them.
+      VISE_TEST_REQUIRE_PYTHON: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Build
         run: dotnet build Vise.slnx -c Release
       - name: Test
         run: dotnet test --solution Vise.slnx -c Release --no-build
       - name: Publish (Native AOT)
         run: dotnet publish src/Vise.Cli -c Release -r ${{ matrix.rid }} -o artifacts/vise
+      # The published binary does a whole run against a stub model: embedded languages, JSON, HTTP and the journal.
       - name: Smoke
-        run: ./artifacts/vise/${{ matrix.exe }} --version
+        run: python tools/ci/aot_smoke.py artifacts/vise/${{ matrix.exe }}
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install
+        working-directory: dashboard
+        run: npm ci
+      # Builds and runs the panel's tests, the contract fixtures written by Vise included.
+      - name: Test
+        working-directory: dashboard
+        run: npm test
