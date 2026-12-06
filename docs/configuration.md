@@ -72,7 +72,7 @@ and one may `extends` another.
 | Key | Default | Meaning |
 |---|---|---|
 | `name`, `api`, `url`, `model` | | The provider: `api` is `anthropic` (Messages) or `openAi` (chat completions). |
-| `thinking` | `none` | How it is asked to reason. `none`: no reasoning field. `budget`: Anthropic's thinking with a token budget from `effort`. `effort`: thinking with `output_config.effort` (DeepSeek); on an OpenAI-style server, `reasoning_effort: high` at high effort. `openRouter`: OpenRouter's `reasoning.effort`. `reasoningEffort`: `reasoning_effort` by `effort` (Gemini). |
+| `thinking` | `none` | How it is asked to reason. `none`: no reasoning field. `budget`: Anthropic's and Z.ai's thinking with a token budget from `effort` (4000, 16000, 32000), kept below `maxTokens`; the one to use with the Anthropic API. `effort`: DeepSeek's thinking with `output_config.effort` (not for the Anthropic API, which refuses it); on an OpenAI-style server, `reasoning_effort: high` at high effort. `openRouter`: OpenRouter's `reasoning.effort`. `reasoningEffort`: `reasoning_effort` by `effort` (OpenAI, Gemini; on Google's API a call another model made gets Google's documented stand-in for its thought signature). With `effort: off` a style asks for no thinking. |
 | `effort` | `high` | `off`, `low`, `medium`, `high` or `max`. |
 | `maxTokens` | `32000` | The most output tokens of one answer. |
 | `promptCache` | `false` | Anthropic: mark the system prompt and the newest message for the prompt cache, which the Anthropic API needs to cache at all. |

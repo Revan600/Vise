@@ -19,7 +19,8 @@ internal sealed class OpenAiWireFormat : IWireFormat
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
         var messages = new JsonArray((JsonNode)new JsonObject { ["role"] = "system", ["content"] = request.System });
-        var standIn = settings.Thinking == ThinkingStyle.ReasoningEffort ? SkipSignature : null;
+        // Google's API only: other servers that take reasoning_effort know no thought signatures and may refuse the field.
+        var standIn = settings.Thinking == ThinkingStyle.ReasoningEffort && IsGoogle(settings.Url) ? SkipSignature : null;
         foreach (var message in request.Messages)
         {
             foreach (var wire in Messages(message, standIn))
@@ -151,6 +152,9 @@ internal sealed class OpenAiWireFormat : IWireFormat
     }
 
     internal const string ErrorPrefix = "Error: ";
+
+    private static bool IsGoogle(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Host == "googleapis.com" || uri.Host.EndsWith(".googleapis.com", StringComparison.OrdinalIgnoreCase));
 
     private static JsonObject AssistantMessage(ChatMessage message, string? standIn)
     {

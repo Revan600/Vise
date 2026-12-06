@@ -143,14 +143,17 @@ public class OpenAiWireFormatTests
     }
 
     [Fact]
-    public void A_call_another_model_made_gets_the_signature_stand_in_where_reasoning_effort_is_used()
+    public void A_call_another_model_made_gets_the_signature_stand_in_on_google_s_api_only()
     {
         var request = new ModelRequest("sys", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [new ToolUseBlock("c1", "read", [])])]);
+        var google = Settings.OpenAi(ThinkingStyle.ReasoningEffort) with { Url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" };
 
-        var gemini = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.ReasoningEffort))["messages"]![2]!["tool_calls"]![0]!;
-        var other = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.OpenRouter))["messages"]![2]!["tool_calls"]![0]!;
+        var gemini = wire.BuildRequest(request, google)["messages"]![2]!["tool_calls"]![0]!;
+        var openAi = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.ReasoningEffort))["messages"]![2]!["tool_calls"]![0]!;
+        var other = wire.BuildRequest(request, Settings.OpenAi(ThinkingStyle.OpenRouter) with { Url = google.Url })["messages"]![2]!["tool_calls"]![0]!;
 
         Assert.Equal(OpenAiWireFormat.SkipSignature, gemini[OpenAiWireFormat.ExtraContentKey]!["google"]!["thought_signature"]!.GetValue<string>());
+        Assert.Null(openAi[OpenAiWireFormat.ExtraContentKey]);
         Assert.Null(other[OpenAiWireFormat.ExtraContentKey]);
     }
 }
