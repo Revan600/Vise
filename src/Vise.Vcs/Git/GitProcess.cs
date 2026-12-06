@@ -46,22 +46,32 @@ internal sealed class GitProcess(string repository)
         // on either side would leave both processes waiting for each other.
         var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
         var copied = process.StandardOutput.BaseStream.CopyToAsync(output, CancellationToken.None);
-        if (input is not null)
+        try
         {
-            try
+            if (input is not null)
             {
-                await process.StandardInput.BaseStream.WriteAsync(input, cancellationToken);
+                try
+                {
+                    await process.StandardInput.BaseStream.WriteAsync(input, cancellationToken);
+                }
+                catch (IOException)
+                {
+                    // git stopped reading; its exit code and message say why.
+                }
             }
-            catch (IOException)
-            {
-                // git stopped reading; its exit code and message say why.
-            }
+
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(CancellationToken.None);
+        }
+        finally
+        {
+            // The readers finish before the process and the caller's stream go away, whatever ended the wait.
+            Kill(process);
+            await Task.WhenAll(copied, error).ContinueWith(static _ => { }, TaskScheduler.Default);
         }
 
-        process.StandardInput.Close();
-        await copied;
-        await process.WaitForExitAsync(CancellationToken.None);
         cancellationToken.ThrowIfCancellationRequested();
+        await copied;
         return accepted.Contains(process.ExitCode)
             ? process.ExitCode
             : throw new VcsException($"git {string.Join(' ', args)} failed: {(await error).Trim()}");
@@ -73,9 +83,9 @@ internal sealed class GitProcess(string repository)
         {
             process.Kill(entireProcessTree: true);
         }
-        catch (InvalidOperationException)
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException or NotSupportedException)
         {
-            // It has exited already.
+            // It has exited already, or part of its tree could not be stopped: the caller's cancellation must not fail for it.
         }
     }
 }
