@@ -47,6 +47,37 @@ public class UnifiedDiffTests
     }
 
     [Fact]
+    public void Texts_that_differ_past_the_search_limit_still_give_a_diff_git_applies_in_bounded_memory()
+    {
+        var before = string.Concat(Enumerable.Range(0, LineDiff.MaxEdits).Select(n => $"old {n}\n"));
+        var after = string.Concat(Enumerable.Range(0, LineDiff.MaxEdits).Select(n => $"new {n}\n"));
+        using var repo = new GitRepo();
+        repo.Write("f.txt", before);
+        repo.Commit();
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var ours = UnifiedDiff.Format("f.txt", "f.txt", TextLines.Parse(before), TextLines.Parse(after));
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        repo.Run(ours, "apply", "-");
+
+        Assert.Equal(after, repo.Read("f.txt"));
+        Assert.True(allocated < 200_000_000, $"{allocated} bytes");
+    }
+
+    [Fact]
+    public void A_large_new_file_is_all_insertions_without_a_search()
+    {
+        var text = string.Concat(Enumerable.Range(0, 20_000).Select(n => $"line {n}\n"));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var edits = LineDiff.Compute([], TextLines.Parse(text).Lines);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        Assert.Equal([new Edit(EditKind.Insert, 0, 0, 20_000)], edits);
+        Assert.True(allocated < 20_000_000, $"{allocated} bytes");
+    }
+
+    [Fact]
     public void Identical_texts_have_no_diff() =>
         Assert.Equal("", UnifiedDiff.Format("f", "f", TextLines.Parse("a\n"), TextLines.Parse("a\n")));
 
