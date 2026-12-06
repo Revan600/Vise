@@ -2,5 +2,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Vise.Abstractions\Vise.Abstractions.csproj" />
     <ProjectReference Include="..\Vise.Workspace\Vise.Workspace.csproj" />
+    <ProjectReference Include="..\Vise.CodeIntel\Vise.CodeIntel.csproj" />
   </ItemGroup>
 </Project>

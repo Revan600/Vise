@@ -120,12 +120,13 @@ public sealed record LanguageDefinition
     /// <summary>Hash of the definition's source text; part of every cache key built from it.</summary>
     public string Hash { get; init; } = "";
 
-    private HashSet<string>.AlternateLookup<ReadOnlySpan<char>>? keywordLookup;
+    private HashSet<string>? keywordSet;
 
+    /// <summary>Thread-safe; looks up a span without allocating.</summary>
     public bool IsKeyword(ReadOnlySpan<char> word)
     {
-        keywordLookup ??= new HashSet<string>(Keywords, StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
-        return keywordLookup.Value.Contains(word);
+        var set = keywordSet ?? Interlocked.CompareExchange(ref keywordSet, new HashSet<string>(Keywords, StringComparer.Ordinal), null) ?? keywordSet!;
+        return set.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word);
     }
 
     public bool MatchesFile(string path)

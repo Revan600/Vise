@@ -14,6 +14,18 @@ public sealed record ProjectConfig
 
     /// <summary>Order of the checks a "done" report must pass; names of built-in or configured gates.</summary>
     public List<string> Gates { get; set; } = ["full-run", "test-changes"];
+
+    public CodeConfig Code { get; set; } = new();
+}
+
+/// <summary>The code index behind the symbols, find and refs tools.</summary>
+public sealed record CodeConfig
+{
+    /// <summary>Encodings tried, in order, for files that are not UTF-8, such as <c>gb18030</c>.</summary>
+    public List<string> FallbackEncodings { get; set; } = [];
+
+    /// <summary>Stored indexes beyond this size go, least recently used first.</summary>
+    public int CacheLimitMegabytes { get; set; } = 1024;
 }
 
 public sealed record EnvironmentConfig

@@ -50,6 +50,8 @@ internal sealed class AgentRunner : IDisposable
         }
     }
 
+    public void Record(RunEvent e) => events.Write(e);
+
     public void Warn(string text)
     {
         events.Write(new RunWarning(time.GetUtcNow(), text));

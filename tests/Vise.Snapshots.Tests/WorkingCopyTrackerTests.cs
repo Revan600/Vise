@@ -8,7 +8,7 @@ public sealed class WorkingCopyTrackerTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
-    private WorkingCopyTracker Tracker() => new(Path.Combine(root, "work"), [], Path.Combine(root, "tracker.json"));
+    private WorkingCopyTracker Tracker() => new(Path.Combine(root, "work"), [], Path.Combine(root, "tracker.bin"));
 
     private string File(string name, string content)
     {

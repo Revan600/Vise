@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Vise.Workspace;
 
 /// <summary>
@@ -43,14 +41,58 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
         return current;
     }
 
-    private Dictionary<string, TrackedFile> Load() =>
-        File.Exists(statePath)
-            ? JsonSerializer.Deserialize(File.ReadAllText(statePath), TrackerJsonContext.Default.DictionaryStringTrackedFile) ?? []
-            : [];
+    private const int FormatVersion = 1;
+    private static readonly byte[] Magic = "VTRK"u8.ToArray();
+
+    // Binary: read and written on every scan of trees with tens of thousands of files.
+    private Dictionary<string, TrackedFile> Load()
+    {
+        var state = new Dictionary<string, TrackedFile>(StringComparer.Ordinal);
+        if (!File.Exists(statePath))
+        {
+            return state;
+        }
+
+        try
+        {
+            using var reader = new BinaryReader(File.OpenRead(statePath));
+            if (!reader.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic) || reader.ReadInt32() != FormatVersion)
+            {
+                return state;
+            }
+
+            for (var count = reader.ReadInt32(); count > 0; count--)
+            {
+                var path = reader.ReadString();
+                state[path] = new TrackedFile(reader.ReadString(), reader.ReadInt64(), new DateTime(reader.ReadInt64(), DateTimeKind.Utc));
+            }
+        }
+        catch (EndOfStreamException)
+        {
+            state.Clear();
+        }
+
+        return state;
+    }
 
     private void Save(Dictionary<string, TrackedFile> state)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-        File.WriteAllText(statePath, JsonSerializer.Serialize(state, TrackerJsonContext.Default.DictionaryStringTrackedFile));
+        var temporary = $"{statePath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
+        using (var writer = new BinaryWriter(File.Create(temporary)))
+        {
+            writer.Write(Magic);
+            writer.Write(FormatVersion);
+            writer.Write(state.Count);
+            foreach (var (path, file) in state)
+            {
+                writer.Write(path);
+                writer.Write(file.Hash);
+                writer.Write(file.Size);
+                writer.Write(file.ModifiedUtc.Ticks);
+            }
+        }
+
+        File.Move(temporary, statePath, overwrite: true);
     }
 }

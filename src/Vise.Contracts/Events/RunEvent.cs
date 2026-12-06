@@ -12,6 +12,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(FinalAnswer), "final")]
 [JsonDerivedType(typeof(GateChecked), "gate")]
 [JsonDerivedType(typeof(RunnerEnd), "runner_end")]
+[JsonDerivedType(typeof(CodeIndexReady), "code_index")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
     public const int SchemaVersion = 1;
@@ -38,6 +39,9 @@ public sealed record ToolCalled(DateTimeOffset Ts, int Step, string Tool, string
 public sealed record ToolReturned(DateTimeOffset Ts, int Step, string Tool, bool IsError, int Chars) : RunEvent(Ts);
 
 public sealed record RunWarning(DateTimeOffset Ts, string Text) : RunEvent(Ts);
+
+/// <param name="Source"><c>cache</c>, <c>built</c>, or <c>waited</c> when another run was building it.</param>
+public sealed record CodeIndexReady(DateTimeOffset Ts, string Source, int Files, int Reused, int Parsed, long Ms, long WaitedMs) : RunEvent(Ts);
 
 public sealed record FinalAnswer(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 
