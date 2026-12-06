@@ -16,6 +16,24 @@ public class WorkspacePathsTests
     public void Paths_are_made_workspace_relative(string? path, string expected) =>
         Assert.Equal(expected, Paths.Normalize(path));
 
+    [Theory]
+    [InlineData("docs/brief.md")]
+    [InlineData("./docs/brief.md")]
+    [InlineData(@"docs\brief.md")]
+    public void A_hidden_file_stays_hidden_however_the_path_is_written(string asked)
+    {
+        using var workspace = new Vise.TestSupport.TempWorkspace().With("docs/brief.md", "the task").With("docs/other.md", "x");
+        var files = new HiddenFiles(new DirectoryFiles(workspace.Root, Paths), new HashSet<string> { "docs/brief.md" });
+
+        Assert.False(files.FileExists(asked));
+        Assert.Throws<FileNotFoundException>(() => files.Read(asked));
+        Assert.Equal(["docs/other.md"], files.Files("docs"));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.False(files.FileExists(asked.ToUpperInvariant()));
+        }
+    }
+
     [Fact]
     public void A_link_inside_the_workspace_is_neither_listed_nor_followed()
     {

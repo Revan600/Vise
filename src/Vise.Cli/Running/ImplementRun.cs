@@ -167,8 +167,9 @@ internal static class ImplementRun
 
     private static string? Inside(ProjectPaths project, FileInfo file)
     {
-        var relative = Path.GetRelativePath(project.Root, file.FullName);
-        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? null : relative.Replace('\\', '/');
+        var relative = Path.GetRelativePath(project.Root, file.FullName).Replace('\\', '/');
+        // "..brief.md" is a file of the root; "../brief.md" is outside it.
+        return relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? null : relative;
     }
 
     // The saved conversation is above the task: the agent knows its work, and checks it once more before done.
