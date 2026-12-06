@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Vise.Testing;
 
@@ -25,10 +26,12 @@ public static class TestRunText
     {
         var text = new StringBuilder();
         var lines = 0;
-        var failed = run.Outcomes.Failed.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+        // Only tests that passed: a failed or skipped one has its own say.
+        var passed = run.Outcomes.Passed.ToHashSet(StringComparer.Ordinal);
+        var patterns = names.Select(Pattern).ToList();
         foreach (var (test, output) in run.Outcomes.Output.OrderBy(o => o.Key, StringComparer.Ordinal))
         {
-            if (failed.Contains(test) || !names.Any(n => Names(test, n)))
+            if (!passed.Contains(test) || !patterns.Any(p => p.IsMatch(test)))
             {
                 continue;
             }
@@ -47,10 +50,23 @@ public static class TestRunText
         return text.Length == 0 ? "[the passing tests of the named classes wrote nothing the results keep]\n" : text.ToString();
     }
 
-    // A test is named by its full name, by its class (Shop.CartTests.Total by CartTests or Shop.CartTests), or by itself.
-    private static bool Names(string test, string name) =>
-        test == name || test.StartsWith(name + ".", StringComparison.Ordinal) || test.Contains("." + name + ".", StringComparison.Ordinal)
-        || test.EndsWith("." + name, StringComparison.Ordinal);
+    // A name stands for whole parts of a test's name, with * and ? as wildcards: Shop.CartTests.Total(n: 1) by CartTests,
+    // Shop.CartTests or Total; tests/test_cart.py::TestCart::test_total[1] by TestCart or the file; CartSpec#total by total.
+    private static Regex Pattern(string name)
+    {
+        var body = new StringBuilder();
+        foreach (var c in name)
+        {
+            body.Append(c switch
+            {
+                '*' => ".*",
+                '?' => ".",
+                _ => Regex.Escape(c.ToString()),
+            });
+        }
+
+        return new Regex($@"(?:^|[.:#/ ]){body}(?:$|[.:#/ (\[])", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    }
 
     public static string Format(TestRun run)
     {

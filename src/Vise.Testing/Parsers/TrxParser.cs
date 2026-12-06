@@ -19,8 +19,11 @@ public sealed class TrxParser(string filesGlob) : ITestResultParser
         foreach (var file in ResultFiles.Find(resultsDirectory, filesGlob))
         {
             var document = XDocument.Load(file);
+            var failedBefore = failed.Count;
             // A data-driven test is a parent with its cases inside: the cases are the tests, the parent only sums them.
-            foreach (var result in document.Descendants(Ns + "UnitTestResult").Where(r => r.Element(Ns + "InnerResults") is null))
+            // A parent whose InnerResults holds no case is a test of its own.
+            foreach (var result in document.Descendants(Ns + "UnitTestResult")
+                .Where(r => r.Element(Ns + "InnerResults") is not { } inner || !inner.Elements(Ns + "UnitTestResult").Any()))
             {
                 var name = (string?)result.Attribute("testName") ?? "";
                 switch ((string?)result.Attribute("outcome"))
@@ -46,8 +49,10 @@ public sealed class TrxParser(string filesGlob) : ITestResultParser
                 problems.Add(((string?)info.Element(Ns + "Text") ?? "the run reports an error").Trim());
             }
 
+            // A failed summary with no failed test failed somewhere the tests do not show.
             if (problems.Count == before && document.Descendants(Ns + "ResultSummary").FirstOrDefault() is { } summary
-                && (string?)summary.Attribute("outcome") is "Aborted" or "Error")
+                && ((string?)summary.Attribute("outcome") is "Aborted" or "Error"
+                    || ((string?)summary.Attribute("outcome") == "Failed" && failed.Count == failedBefore)))
             {
                 problems.Add($"the run's outcome is {(string?)summary.Attribute("outcome")}");
             }

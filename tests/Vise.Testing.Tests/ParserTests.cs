@@ -32,6 +32,40 @@ public class ParserTests
     }
 
     [Fact]
+    public void Trx_takes_a_parent_without_cases_for_a_test_and_a_failed_summary_without_failures_for_a_problem()
+    {
+        using var results = new TempWorkspace().With("run/a.trx", """
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Results>
+                <UnitTestResult testName="Calc.Rows" outcome="Passed"><InnerResults /></UnitTestResult>
+              </Results>
+              <ResultSummary outcome="Failed" />
+            </TestRun>
+            """);
+
+        var outcomes = new TrxParser("**/*.trx").Parse(results.Root, "");
+
+        Assert.Equal(["Calc.Rows"], outcomes.Passed);
+        Assert.Equal(["the run's outcome is Failed"], outcomes.Problems);
+    }
+
+    [Fact]
+    public void JUnit_reads_the_errors_of_a_suite_of_suites()
+    {
+        using var results = new TempWorkspace().With("report.xml", """
+            <testsuites><testsuite name="all">
+              <error message="conftest.py would not import" />
+              <testsuite name="s" tests="1"><testcase classname="calc" name="add" /></testsuite>
+            </testsuite></testsuites>
+            """);
+
+        var outcomes = new JUnitParser("**/*.xml").Parse(results.Root, "");
+
+        Assert.Equal(["calc.add"], outcomes.Passed);
+        Assert.Equal(["suite all: conftest.py would not import"], outcomes.Problems);
+    }
+
+    [Fact]
     public void Xunit_reports_failures_outside_any_test()
     {
         using var results = new TempWorkspace().With("r.xml", """

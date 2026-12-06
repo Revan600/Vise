@@ -30,6 +30,11 @@ public sealed class JUnitParser(string filesGlob) : ITestResultParser
                 var listed = cases.Count(c => Child(c, "failure") is null && Child(c, "error") is null && Child(c, "skipped") is null);
                 unnamed += Math.Max(0, Count(suite, "tests") - Count(suite, "failures") - Count(suite, "errors") - Count(suite, "skipped")
                     - Count(suite, "disabled") - listed);
+            }
+
+            // A suite of suites can fail on its own too: its setup, a module that would not import.
+            foreach (var suite in All(document, "testsuite"))
+            {
                 foreach (var problem in suite.Elements().Where(e => e.Name.LocalName is "error" or "failure"))
                 {
                     problems.Add($"suite {(string?)suite.Attribute("name")}: {Message(problem)}");

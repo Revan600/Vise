@@ -104,6 +104,42 @@ public sealed class RunTestsToolTests : IDisposable
         Assert.Equal("Shop.CartTests.Total: total 12\n[output cut at 1 lines]\n", TestRunText.Written(run, ["CartTests"], 1));
     }
 
+    [Theory]
+    [InlineData("Total")]
+    [InlineData("Shop.CartTests.Total")]
+    [InlineData("Cart*")]
+    [InlineData("TestCart")]
+    [InlineData("tests/test_cart.py")]
+    [InlineData("CartSpec")]
+    public void Output_names_a_case_with_arguments_a_wildcard_or_another_runners_separator(string name)
+    {
+        string[] tests = ["Shop.CartTests.Total(n: 1)", "tests/test_cart.py::TestCart::test_total[1]", "CartSpec#total"];
+        var outcomes = new Vise.Abstractions.Testing.TestOutcomes(tests, [])
+        {
+            Output = tests.Append("Shop.CartTests.Skipped").ToDictionary(t => t, _ => "wrote"),
+        };
+
+        var text = TestRunText.Written(new TestRun(TestRunState.Passed, outcomes, null, "passed"), [name], 80);
+
+        Assert.Contains(": wrote", text);
+        Assert.DoesNotContain("Skipped", text);
+        Assert.DoesNotContain("Shop.TaxTests", text);
+    }
+
+    [Theory]
+    [InlineData("Tot")]
+    [InlineData("CartTest")]
+    [InlineData("test_tot")]
+    public void Output_does_not_take_part_of_a_name_for_the_name(string name)
+    {
+        var outcomes = new Vise.Abstractions.Testing.TestOutcomes(["Shop.CartTests.Total(n: 1)", "tests/test_cart.py::TestCart::test_total[1]"], [])
+        {
+            Output = new Dictionary<string, string> { ["Shop.CartTests.Total(n: 1)"] = "wrote", ["tests/test_cart.py::TestCart::test_total[1]"] = "wrote" },
+        };
+
+        Assert.StartsWith("[the passing tests", TestRunText.Written(new TestRun(TestRunState.Passed, outcomes, null, "passed"), [name], 80));
+    }
+
     [Fact]
     public async Task The_full_run_gate_runs_the_whole_suite_whatever_the_default()
     {
