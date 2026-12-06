@@ -7,8 +7,10 @@ comments:
   block: [["/*", "*/"]]
 strings:
   - { open: '"""', raw: quotes, prefixes: ["", "$", "$$", "$$$"] }
-  - { open: '"', doubled: true, multiline: true, prefixes: ["@", "$@", "@$"], interpolation: ["{", "}"] }
-  - { open: '"', escape: '\', prefixes: ["", "$"], interpolation: ["{", "}"] }
+  - { open: '"', doubled: true, multiline: true, prefixes: ["$@", "@$"], interpolation: ["{", "}"] }
+  - { open: '"', doubled: true, multiline: true, prefixes: ["@"] }
+  - { open: '"', escape: '\', prefixes: ["$"], interpolation: ["{", "}"] }
+  - { open: '"', escape: '\', prefixes: [""] }
   - { open: "'", escape: '\' }
 identifier: { start: "@" }
 operators: ["??=", "??", "?.", "=>", "::", "->", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", "<<", ".."]

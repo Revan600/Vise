@@ -32,6 +32,22 @@ public sealed class LanguagesTests
     }
 
     [Fact]
+    public void A_csharp_brace_in_a_plain_or_verbatim_string_opens_no_hole()
+    {
+        Assert.Equal(
+            ["class Cart 1", "method Cart.Open 3", "method Cart.Hole 4", "method Cart.Verbatim 5", "method Cart.Total 6"],
+            Defs("Cart.cs", """
+                class Cart
+                {
+                    string Open() => "{";
+                    string Hole(int n) => $"{n} and {{";
+                    string Verbatim() => @"{ ""quoted"" ";
+                    int Total() => 1;
+                }
+                """));
+    }
+
+    [Fact]
     public void Kotlin_statements_end_at_line_ends()
     {
         Assert.Equal(
