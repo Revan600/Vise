@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Vise.Abstractions.Models;
@@ -30,7 +31,8 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
                 retryAfter = response.Headers.RetryAfter?.Delta
                     ?? (response.Headers.RetryAfter?.Date is { } at ? at - DateTimeOffset.UtcNow : null);
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            // HttpIOException (a reply cut off while read) is an IOException.
+            catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 GiveUpAfter(attempt, $"{provider}: transport error ({e.Message})");
                 if (++serverErrors > policy.ServerErrorRetries)
@@ -42,13 +44,21 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
                 continue;
             }
 
+            var code = (int)status;
             if (status == HttpStatusCode.OK)
             {
-                return JsonNode.Parse(text) as JsonObject ?? throw new ProviderException($"{provider}: the reply is not a JSON object");
+                switch (Reply(text))
+                {
+                    case (JsonObject body, null):
+                        return body;
+                    case (_, { } embedded):
+                        // Some gateways answer 200 with the upstream's error in the body: it is that error.
+                        code = embedded;
+                        break;
+                }
             }
 
-            var code = (int)status;
-            var label = $"{provider}: HTTP {code} {Truncate(text, 200)}";
+            var label = $"{provider}: HTTP {code}{(status == HttpStatusCode.OK ? " (in a 200 reply)" : "")} {Truncate(text, 200)}";
             if (code is 401 or 402 or 403)
             {
                 throw new ProviderException($"{label} (account refused, not retried)", ProviderFailure.Account);
@@ -84,6 +94,35 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
 
             throw new ProviderException(label);
         }
+    }
+
+    // A 200 reply: its object, or the HTTP code of the error it carries (502 for one cut off or with no code).
+    private static (JsonObject? Body, int? Error) Reply(string text)
+    {
+        JsonObject? body;
+        try
+        {
+            body = JsonNode.Parse(text) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return (null, 502);
+        }
+
+        if (body is null)
+        {
+            return (null, 502);
+        }
+
+        if (body["error"] is not { } error)
+        {
+            return (body, null);
+        }
+
+        var code = error is JsonObject o ? o["code"] : null;
+        return (null, code is JsonValue v && v.TryGetValue<int>(out var n) && n is >= 400 and < 600 ? n
+            : code is JsonValue t && t.TryGetValue<string>(out var c) && int.TryParse(c, out var m) && m is >= 400 and < 600 ? m
+            : 502);
     }
 
     // Every attempt so far failed: it is the count of failures in a row.

@@ -87,4 +87,52 @@ public class ProviderHttpTests
         await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
         Assert.Equal(1, handler.Calls);
     }
+
+    [Theory]
+    [InlineData("""{"error":{"code":502,"message":"upstream down"}}""")]
+    [InlineData("""{"error":{"code":"429","message":"slow down"}}""")]
+    [InlineData("""{"error":"overloaded"}""")]
+    [InlineData("""{"choices":[{"mess""")]
+    public async Task An_error_or_a_cut_reply_inside_a_200_is_retried_like_the_error_it_is(string body)
+    {
+        var (http, handler, _) = Create(() => Reply(HttpStatusCode.OK, body), () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
+
+        var reply = await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
+
+        Assert.True(reply["ok"]!.GetValue<bool>());
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task An_account_error_inside_a_200_is_not_retried()
+    {
+        var (http, handler, _) = Create(() => Reply(HttpStatusCode.OK, """{"error":{"code":402,"message":"no credits"}}"""));
+
+        var error = await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProviderFailure.Account, error.Failure);
+        Assert.Contains("in a 200 reply", error.Message);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_reply_cut_off_while_read_is_a_transport_error()
+    {
+        var (http, handler, _) = Create(
+            () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) },
+            () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
+
+        await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.Calls);
+    }
+
+    private sealed class BrokenStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+    }
 }
