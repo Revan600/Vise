@@ -40,7 +40,13 @@ public sealed class WhyTool(IWorkspaceFiles files, IVcs vcs, string revision) : 
         var content = files.Read(path);
         var start = Math.Max(1, ToolInput.Int(input, "start_line") ?? 1);
         var lines = TextFiles.Lines(TextFiles.Decode(content)).Length;
-        var end = Math.Min(Math.Min(lines, ToolInput.Int(input, "end_line") ?? start), start + MaxLines - 1);
+        var asked = ToolInput.Int(input, "end_line") ?? start;
+        if (asked < start)
+        {
+            return ToolOutcome.Error($"end_line {asked} is before start_line {start}");
+        }
+
+        var end = Math.Min(Math.Min(lines, asked), start + MaxLines - 1);
         if (start > lines)
         {
             return ToolOutcome.Error($"{path} has {lines} lines");
@@ -60,7 +66,7 @@ public sealed class WhyTool(IWorkspaceFiles files, IVcs vcs, string revision) : 
 
             i++;
             text.Append(first.Line == last.Line ? $"{first.Line}" : $"{first.Line}-{last.Line}").Append(": ")
-                .Append(first.Revision is null ? "not in the history yet (the work)" : $"{first.Revision[..10]} {first.Date} {first.Author}: {first.Summary}")
+                .Append(first.Revision is null ? "not in the history yet (the work)" : $"{History.Short(first.Revision)} {first.Date} {first.Author}: {first.Summary}")
                 .Append('\n');
             if (first.Revision is { } commit && !commits.Contains(commit))
             {
@@ -84,7 +90,7 @@ public sealed class WhyTool(IWorkspaceFiles files, IVcs vcs, string revision) : 
             }
 
             var shown = message.Length <= MaxMessageChars ? message : message[..MaxMessageChars] + "...";
-            text.Append($"\n{commit[..10]}:\n  ").Append(shown.Replace("\n", "\n  ", StringComparison.Ordinal)).Append('\n');
+            text.Append($"\n{History.Short(commit)}:\n  ").Append(shown.Replace("\n", "\n  ", StringComparison.Ordinal)).Append('\n');
         }
 
         if (commits.Count > MaxMessages)
@@ -116,7 +122,7 @@ public sealed class LogSearchTool(IVcs vcs, string revision) : ITool
     {
         var limit = Math.Clamp(ToolInput.Int(input, "limit") ?? 20, 1, MaxEntries);
         var entries = await vcs.LogAsync(
-            revision, ToolInput.String(input, "path"), ToolInput.String(input, "pattern"), ToolInput.String(input, "text"), limit, cancellationToken);
+            revision, History.Path(ToolInput.String(input, "path")), ToolInput.String(input, "pattern"), ToolInput.String(input, "text"), limit, cancellationToken);
         return entries.Count == 0 ? ToolOutcome.Ok("no commit matches") : ToolOutcome.Ok(History.Lines(entries));
     }
 }
@@ -187,5 +193,13 @@ public sealed partial class CommitInfoTool(IVcs vcs, string revision) : ITool
 
 internal static class History
 {
-    public static string Lines(IEnumerable<LogEntry> entries) => string.Concat(entries.Select(e => $"{e.Revision[..10]} {e.Date} {e.Author}: {e.Subject}\n"));
+    private const int ShortLength = 10;
+
+    public static string Short(string revision) => revision.Length > ShortLength ? revision[..ShortLength] : revision;
+
+    /// <summary>A path as the history names it: forward slashes, from the root, without <c>./</c>.</summary>
+    public static string? Path(string? path) =>
+        path is null ? null : string.Join('/', path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "."));
+
+    public static string Lines(IEnumerable<LogEntry> entries) => string.Concat(entries.Select(e => $"{Short(e.Revision)} {e.Date} {e.Author}: {e.Subject}\n"));
 }

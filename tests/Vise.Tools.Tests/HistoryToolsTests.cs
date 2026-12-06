@@ -101,4 +101,20 @@ public sealed class HistoryToolsTests : IDisposable
         Assert.EndsWith(": First\n", byBase.Content);
         Assert.Contains("Latest 2 commits of feature:\n", byBranch.Content);
     }
+
+    [Fact]
+    public async Task A_backward_range_is_an_error_and_a_path_is_taken_as_the_history_names_it()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
+        repo.Write("src/a.txt", "one\ntwo\n");
+        var head = Commit("Add a");
+        var files = new DirectoryFiles(repo.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
+        var vcs = new GitVcs(repo.Root);
+
+        var backward = await new WhyTool(files, vcs, head).InvokeAsync(new JsonObject { ["path"] = "src/a.txt", ["start_line"] = 2, ["end_line"] = 1 }, Token);
+        var dotted = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["path"] = @".\src\a.txt" }, Token);
+
+        Assert.True(backward.IsError);
+        Assert.Contains("Add a", dotted.Content);
+    }
 }
