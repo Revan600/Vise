@@ -64,6 +64,7 @@ internal static partial class Preload
         var held = new List<string>();
         var left = new List<string>();
         var shown = new List<ShownLines>();
+        var outlined = new List<string>();
         foreach (var (path, start, end) in targets)
         {
             var input = new JsonObject { ["path"] = path };
@@ -93,6 +94,11 @@ internal static partial class Preload
             text.Append("\n\n").Append(outcome.Content);
             held.Add(label);
             shown.AddRange(outcome.Lines);
+            if (outcome.Lines.Count == 0)
+            {
+                // Too big to read whole: its outline stands for it.
+                outlined.Add(path);
+            }
         }
 
         if (held.Count == 0)
@@ -104,20 +110,23 @@ internal static partial class Preload
             + "(a range with 10 lines around it). The brief's line numbers may be older than the code; these are the current lines. "
             + "They are above you now: do not read them again."
             + (left.Count > 0 ? $" Left out, over the size budget: {string.Join(", ", left)}." : "");
-        return (head + text + Map(tools.Code, shown, config.Prompts, config.Tools.Read.OutlineLineChars), held, shown);
+        return (head + text + Map(tools.Code, shown, outlined, config.Prompts, config.Tools.Read.OutlineLineChars), held, shown);
     }
 
     // Whole files by rank while they fit; one that does not leaves room for smaller ones after it.
-    private static string Map(CodeIndex code, List<ShownLines> shown, PromptsConfig prompts, int lineChars)
+    /// <param name="outlined">Files shown by their outline: its signatures are what the map follows from them, and their definitions are no news.</param>
+    private static string Map(CodeIndex code, List<ShownLines> shown, List<string> outlined, PromptsConfig prompts, int lineChars)
     {
         var budgetChars = prompts.PreloadMapChars;
-        if (budgetChars <= 0 || shown.Count == 0)
+        if (budgetChars <= 0 || shown.Count + outlined.Count == 0)
         {
             return "";
         }
 
-        var sources = shown.GroupBy(s => s.Path, StringComparer.Ordinal).Select(g => (g.Key, string.Join('\n', g.SelectMany(s => s.Lines))));
-        var ranges = shown.Select(s => new ShownRange(s.Path, s.First, s.First + s.Lines.Count - 1)).ToList();
+        var sources = shown.GroupBy(s => s.Path, StringComparer.Ordinal).Select(g => (g.Key, string.Join('\n', g.SelectMany(s => s.Lines))))
+            .Concat(outlined.Select(path => (path, string.Join('\n', code.File(path)?.Definitions.Select(d => d.Signature) ?? []))));
+        var ranges = shown.Select(s => new ShownRange(s.Path, s.First, s.First + s.Lines.Count - 1))
+            .Concat(outlined.Select(path => new ShownRange(path, 1, int.MaxValue))).ToList();
         var map = new StringBuilder();
         foreach (var file in CodeMap.Related(code, sources, ranges, prompts.PreloadMapCommonNames))
         {

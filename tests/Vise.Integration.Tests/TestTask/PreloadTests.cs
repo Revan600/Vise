@@ -153,6 +153,40 @@ public sealed class PreloadTests : IDisposable
         Assert.DoesNotContain("def total(items)  //", task, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Fix `shop/cart.py` and `shop/pricing.py`.")]
+    [InlineData("Fix `shop/pricing.py`.")]
+    public async Task A_file_shown_by_its_outline_feeds_the_map_and_is_not_repeated_in_it(string brief)
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write("shop/money.py", "class Money:\n    \"\"\"An amount of money.\"\"\"\n    pass\n");
+        repo.Write("shop/cart.py", "from shop.pricing import bulk_rate\n\n\ndef total(items):\n    return bulk_rate(len(items))\n");
+        repo.Write("shop/pricing.py", "def bulk_rate(count: int) -> float:\n    return 0.9\n\n\ndef discount(price: Money) -> Money:\n    return price\n"
+            + string.Concat(Enumerable.Range(1, 20).Select(n => $"\n\ndef rule_{n}():\n    return {n}\n")));
+        File.WriteAllText(Path.Combine(repo.Root, "brief.md"), brief + "\n");
+        Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
+        File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"),
+            new JsonObject { ["gates"] = new JsonArray(), ["tools"] = new JsonObject { ["read"] = new JsonObject { ["outlineOverChars"] = 300 } } }.ToJsonString());
+        repo.Commit();
+        using var model = new ScriptedModelServer([ScriptedModelServer.Text("STATUS: done")]);
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted", ["api"] = "openAi", ["url"] = model.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", "scripted"), "test-key");
+
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--provider", "scripted", "--workspace", repo.Root]));
+
+        var task = JsonNode.Parse(model.Requests[0])!["messages"]![1]!["content"]!.GetValue<string>();
+        Assert.Contains("too big to read whole", task, StringComparison.Ordinal);
+        var at = task.IndexOf("# Related code map", StringComparison.Ordinal);
+        Assert.True(at >= 0, task);
+        var map = task[at..];
+        Assert.Contains("\nshop/money.py (3 lines)\n1-3  class Money  // An amount of money.\n", map, StringComparison.Ordinal);
+        Assert.DoesNotContain("shop/pricing.py (", map, StringComparison.Ordinal);
+    }
+
     private static readonly JsonSerializerOptions Relaxed =new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);
