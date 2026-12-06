@@ -30,4 +30,22 @@ public sealed class KnownProjectsTests : IDisposable
 
         Assert.Equal(["C:/work/b", "C:/work/a"], KnownProjects.Read(home));
     }
+
+    [Fact]
+    public void A_reader_is_not_kept_out_while_a_writer_holds_its_turn()
+    {
+        KnownProjects.Add(home, "C:/work/a");
+        using var turn = new FileStream(Path.Combine(home, "projects.json.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        Assert.Equal(["C:/work/a"], KnownProjects.Read(home));
+    }
+
+    [Fact]
+    public void One_folder_in_another_case_is_listed_once_where_case_does_not_matter()
+    {
+        KnownProjects.Add(home, "C:/work/Shop");
+        KnownProjects.Add(home, "C:/work/shop");
+
+        Assert.Equal(OperatingSystem.IsLinux() ? 2 : 1, KnownProjects.Read(home).Count);
+    }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Vise.Abstractions.IO;
 using Vise.Contracts.Host;
 
 namespace Vise.Events.Runs;
@@ -12,6 +13,7 @@ public static class KnownProjects
     /// <summary>
     /// Puts the project first; the file is changed only when it was not first already. A workspace inside another
     /// project's cache (the clone of a branch review) is that project's run, not a project of its own: it is not listed.
+    /// Writers take turns on a lock file next to it and replace the list whole, so a reader never waits or sees a part.
     /// </summary>
     public static void Add(string home, string root)
     {
@@ -28,17 +30,17 @@ public static class KnownProjects
             try
             {
                 Directory.CreateDirectory(home);
-                using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                using var turn = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 // A file of a newer Vise is left alone.
-                if (Read(stream) is not { } projects || (projects.Count > 0 && projects[0] == full))
+                if (ReadFile(path) is not { } projects || (projects.Count > 0 && Same(projects[0], full)))
                 {
                     return;
                 }
 
-                projects.RemoveAll(p => p == full || InCache(p));
+                projects.RemoveAll(p => Same(p, full) || InCache(p));
                 projects.Insert(0, full);
-                stream.SetLength(0);
-                JsonSerializer.Serialize(stream, new ProjectsFile(ProjectsFile.CurrentVersion, [.. projects.Take(MostKept)]), HostJsonContext.Default.ProjectsFile);
+                AtomicFile.WriteText(path, JsonSerializer.Serialize(new ProjectsFile(ProjectsFile.CurrentVersion, [.. projects.Take(MostKept)]),
+                    HostJsonContext.Default.ProjectsFile));
                 return;
             }
             catch (IOException) when (DateTime.UtcNow < deadline)
@@ -50,35 +52,31 @@ public static class KnownProjects
 
     private static bool InCache(string root) => root.Contains("/.vise/cache/", StringComparison.OrdinalIgnoreCase);
 
+    // One folder under two spellings where the file system does not tell case apart.
+    private static bool Same(string a, string b) =>
+        string.Equals(a, b, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     public static IReadOnlyList<string> Read(string home)
     {
-        var path = Path.Combine(home, HostFiles.Projects);
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        return Read(stream) ?? [];
+        return ReadFile(Path.Combine(home, HostFiles.Projects)) ?? [];
     }
 
-    // Null for a file of a newer version; a damaged one reads as empty and is written anew.
-    private static List<string>? Read(FileStream stream)
+    // Null for a file of a newer version; a missing or damaged one reads as empty and is written anew.
+    private static List<string>? ReadFile(string path)
     {
-        if (stream.Length == 0)
-        {
-            return [];
-        }
-
         try
         {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length == 0)
+            {
+                return [];
+            }
+
             var file = JsonSerializer.Deserialize(stream, HostJsonContext.Default.ProjectsFile);
-            stream.Position = 0;
             return file is null ? [] : file.Version > ProjectsFile.CurrentVersion ? null : [.. file.Projects];
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or FileNotFoundException or DirectoryNotFoundException)
         {
-            stream.Position = 0;
             return [];
         }
     }
