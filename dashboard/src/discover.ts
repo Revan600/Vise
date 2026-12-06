@@ -106,17 +106,29 @@ function sessionJournals(root: string, since: Date, out: JournalRef[]): void {
 }
 
 /**
- * The journals of a project started at or after `since`, with those of its reviews of pushed branches (each in a clone
- * under .vise/cache/reviews). Only directory listings; no journal is opened.
+ * The journals of a project started at or after `since`, with those of every workspace Vise made in its cache (the
+ * clone of a branch review, found a few folders down). Only directory listings; no journal is opened.
  */
 export function discover(root: string, since: Date): JournalRef[] {
   const out: JournalRef[] = [];
   sessionJournals(root, since, out);
-  const reviews = path.join(root, '.vise', 'cache', 'reviews');
-  for (const clone of names(reviews)) {
-    if (clone.isDirectory()) sessionJournals(path.join(reviews, clone.name), since, out);
-  }
+  for (const clone of clonesIn(path.join(root, '.vise', 'cache'), CLONE_DEPTH)) sessionJournals(clone, since, out);
   return out;
+}
+
+const CLONE_DEPTH = 4;
+
+// A workspace is a folder with .vise/sessions; its own insides (.git, .vise) are not searched further.
+function clonesIn(dir: string, depth: number): string[] {
+  if (depth === 0) return [];
+  const found: string[] = [];
+  for (const d of names(dir)) {
+    if (!d.isDirectory() || d.name === '.git' || d.name === '.vise') continue;
+    const sub = path.join(dir, d.name);
+    if (fs.existsSync(path.join(sub, '.vise', 'sessions'))) found.push(sub);
+    else found.push(...clonesIn(sub, depth - 1));
+  }
+  return found;
 }
 
 

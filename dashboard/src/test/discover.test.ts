@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { journalRef, ownRoots, ownerOf } from '../discover.js';
+import { discover, journalRef, ownRoots, ownerOf } from '../discover.js';
 
 const root = path.resolve('/work/shop');
 const clone = path.join(root, '.vise', 'cache', 'reviews', 'pushed');
@@ -17,4 +19,25 @@ test('a reviewer journal in the clone of a branch review is a run of the project
   assert.equal(ref.project, root);
   assert.equal(ref.zone, 'pushed');
   assert.equal(ref.round, 1);
+});
+
+test('journals of workspaces in the project cache are found, a few folders down, as the project runs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vise-discover-'));
+  try {
+    const project = path.join(dir, 'shop');
+    const journal = (workspace: string, zone: string) => {
+      const sessions = path.join(workspace, '.vise', 'sessions', zone);
+      fs.mkdirSync(sessions, { recursive: true });
+      fs.writeFileSync(path.join(sessions, '20261206-050000.jsonl'), '{}\n');
+    };
+    journal(project, 'own');
+    journal(path.join(project, '.vise', 'cache', 'reviews', 'pushed'), 'pushed');
+    journal(path.join(project, '.vise', 'cache', 'a', 'b', 'c', 'deep'), 'deep');
+    journal(path.join(project, '.vise', 'cache', 'a', 'b', 'c', 'd', 'too-deep'), 'lost');
+    const found = discover(project, new Date(2000, 0, 1));
+    assert.deepEqual(found.map((r) => r.zone).sort(), ['deep', 'own', 'pushed']);
+    assert.ok(found.every((r) => r.project === project));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

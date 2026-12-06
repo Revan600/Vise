@@ -151,7 +151,13 @@
 "use strict";
 let state = null;
 let providers = null;
-let sort = { key: "start", asc: false };
+// Each table keeps its own order; a header press flips it.
+const sorts = {
+  runs: { key: "start", asc: true },
+  history: { key: "start", asc: false },
+  providers: { key: "cost", asc: false },
+  projects: { key: "last", asc: false },
+};
 let openJournal = null;
 let openSeen = null;
 const ui = { tab: "runs", days: "2", project: "" };
@@ -241,21 +247,36 @@ function grouped(rows) {
   return out;
 }
 
-function table(rows, cols, sortable) {
+// Text sorts up from A, numbers and times sort down from the largest first, as people look for the biggest or newest.
+function sortRows(id, cols, rows) {
+  const st = sorts[id], col = cols[st.key];
+  if (!col) return rows;
+  return rows.slice().sort((a, b) => {
+    const x = col.val(a), y = col.val(b);
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x == null ? "" : x).localeCompare(String(y == null ? "" : y));
+    return st.asc ? c : -c;
+  });
+}
+
+// rowAttr gives a row's own attributes (a run row opens its card).
+function table(id, cols, keys, rows, rowAttr) {
   if (rows.length === 0) return '<div class="empty">none</div>';
+  const st = sorts[id];
   let h = "<table><thead><tr>";
-  for (const c of cols) {
-    const cls = [sortable ? "sortable" : "", sortable && sort.key === c ? "sorted" + (sort.asc ? " asc" : "") : "", COLS[c].n ? "n" : ""].join(" ");
-    h += '<th class="' + cls + '" data-col="' + c + '">' + COLS[c].title + "</th>";
+  for (const k of keys) {
+    const cls = ["sortable", st.key === k ? "sorted" + (st.asc ? " asc" : "") : "", cols[k].n ? "n" : ""].join(" ");
+    h += '<th class="' + cls + '" data-table="' + id + '" data-col="' + k + '">' + cols[k].title + "</th>";
   }
   h += "</tr></thead><tbody>";
   for (const r of rows) {
-    h += '<tr class="click' + (r.child ? " child" : "") + '" data-journal="' + esc(r.journal) + '">';
-    for (const c of cols) h += "<td" + (COLS[c].n ? ' class="n"' : "") + ">" + COLS[c].html(r) + "</td>";
+    h += "<tr" + (rowAttr ? rowAttr(r) : "") + ">";
+    for (const k of keys) h += "<td" + (cols[k].n ? ' class="n"' : cols[k].wrap ? ' style="white-space:normal"' : "") + ">" + cols[k].html(r) + "</td>";
     h += "</tr>";
   }
   return h + "</tbody></table>";
 }
+
+const runRow = (r) => ' class="click' + (r.child ? " child" : "") + '" data-journal="' + esc(r.journal) + '"';
 
 function simpleTable(head, rows) {
   if (rows.length === 0) return '<div class="empty">none</div>';
@@ -310,24 +331,17 @@ function render() {
   $("problems").textContent = state.problems.join("; ");
 
   if (ui.tab === "runs") {
-    const running = state.runs.filter((r) => r.status === "running").sort((a, b) => a.start.localeCompare(b.start));
-    $("running").innerHTML = table(grouped(running), RUNNING_COLS, false);
+    const running = state.runs.filter((r) => r.status === "running");
+    $("running").innerHTML = table("runs", COLS, RUNNING_COLS, grouped(sortRows("runs", COLS, running)), runRow);
   }
   if (ui.tab === "history") {
     const f = $("filter").value, pf = $("providerFilter").value;
-    const col = COLS[sort.key];
-    const rows = state.runs.filter((r) => matches(r, f) && (!pf || r.provider === pf)).sort((a, b) => {
-      const x = col.val(a), y = col.val(b);
-      const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y));
-      return sort.asc ? c : -c;
-    });
-    $("all").innerHTML = table(grouped(rows), ALL_COLS, true);
+    const rows = state.runs.filter((r) => matches(r, f) && (!pf || r.provider === pf));
+    $("all").innerHTML = table("history", COLS, ALL_COLS, grouped(sortRows("history", COLS, rows)), runRow);
   }
   if (ui.tab === "providers") renderProviders();
   if (ui.tab === "projects") {
-    $("projects").innerHTML = simpleTable(["Project", "Path", "#Runs", "#Running", "#Ok", "#Not ok", "#Cost", "Last run"],
-      state.projectRows.map((p) => [td(esc(base(p.root))), td('<span class="path">' + esc(p.root) + "</span>"), tdn(p.runs), tdn(p.running),
-        tdn('<span class="st-ok">' + p.ok + "</span>"), tdn('<span class="st-bad">' + p.notOk + "</span>"), tdn(usd(p.costUsd)), td(esc(time(p.lastRun)))]));
+    $("projects").innerHTML = table("projects", PROJECT_COLS, Object.keys(PROJECT_COLS), sortRows("projects", PROJECT_COLS, state.projectRows));
   }
 }
 
@@ -335,18 +349,35 @@ const use = (u) => u == null ? '<span class="meta">-</span>'
   : (u.limit ? '<span class="' + (u.used >= u.limit ? "st-bad" : u.used >= 0.8 * u.limit ? "st-warn" : "") + '">' + kTok(u.used) + " / " + kTok(u.limit) + "</span>"
     : kTok(u.used) + ' <span class="meta">/ no limit</span>');
 
+const used = (u) => (u == null ? -1 : u.used);
+const PROVIDER_COLS = {
+  name: { title: "Provider", val: (p) => p.name, html: (p) => esc(p.name) + (p.configured ? "" : ' <span class="meta">(not in providers.json)</span>')
+    + (p.enabled ? "" : ' <span class="tag st-bad">off</span>') + (p.reviewOnly ? ' <span class="tag">review only</span>' : "") },
+  seats: { title: "Seats", val: (p) => p.seatsTaken, html: (p) => p.seatsTaken + " / " + (p.maxConcurrent || '<span class="meta">no limit</span>') },
+  rpm: { title: "Rpm", val: (p) => used(p.rpm), html: (p) => (p.rateUnsupported ? '<span class="st-unsupported">unsupported format</span>' : use(p.rpm)) },
+  tpm: { title: "Tpm", val: (p) => used(p.tpm), html: (p) => (p.rateUnsupported ? "" : use(p.tpm)) },
+  rpd: { title: "Today / rpd", val: (p) => used(p.rpd), html: (p) => (p.rateUnsupported ? "" : use(p.rpd)) },
+  cooling: { title: "Cooling until", val: (p) => (p.cooling ? p.cooling.until : ""), html: (p) => (p.cooling ? '<span class="st-warn">' + esc(time(p.cooling.until)) + "</span>" : "") },
+  reason: { title: "Reason", wrap: true, val: (p) => (p.cooling ? p.cooling.reason : ""), html: (p) => esc(p.cooling ? p.cooling.reason : "") },
+  runs: { title: "Runs", n: true, val: (p) => p.runs, html: (p) => p.runs },
+  steps: { title: "Steps", n: true, val: (p) => p.steps, html: (p) => p.steps },
+  cost: { title: "Cost", n: true, val: (p) => p.costUsd, html: (p) => usd(p.costUsd) },
+  cache: { title: "Cache hit", n: true, val: (p) => (p.cacheHit == null ? -1 : p.cacheHit), html: (p) => pct(p.cacheHit) },
+};
+const PROJECT_COLS = {
+  name: { title: "Project", val: (p) => base(p.root), html: (p) => esc(base(p.root)) },
+  path: { title: "Path", val: (p) => p.root, html: (p) => '<span class="path">' + esc(p.root) + "</span>" },
+  runs: { title: "Runs", n: true, val: (p) => p.runs, html: (p) => p.runs },
+  running: { title: "Running", n: true, val: (p) => p.running, html: (p) => p.running },
+  ok: { title: "Ok", n: true, val: (p) => p.ok, html: (p) => '<span class="st-ok">' + p.ok + "</span>" },
+  notOk: { title: "Not ok", n: true, val: (p) => p.notOk, html: (p) => '<span class="st-bad">' + p.notOk + "</span>" },
+  cost: { title: "Cost", n: true, val: (p) => p.costUsd, html: (p) => usd(p.costUsd) },
+  last: { title: "Last run", val: (p) => p.lastRun || "", html: (p) => esc(time(p.lastRun)) },
+};
+
 function renderProviders() {
   if (providers) {
-    $("providers").innerHTML = simpleTable(["Provider", "Seats", "Rpm", "Tpm", "Today / rpd", "Cooling until", "Reason", "#Runs", "#Steps", "#Cost", "#Cache hit"],
-      providers.map((p) => [
-        td(esc(p.name) + (p.configured ? "" : ' <span class="meta">(not in providers.json)</span>') + (p.enabled ? "" : ' <span class="tag st-bad">off</span>')
-          + (p.reviewOnly ? ' <span class="tag">review only</span>' : "")),
-        td(p.seatsTaken + " / " + (p.maxConcurrent || '<span class="meta">no limit</span>')),
-        td(p.rateUnsupported ? '<span class="st-unsupported">unsupported format</span>' : use(p.rpm)),
-        td(p.rateUnsupported ? "" : use(p.tpm)), td(p.rateUnsupported ? "" : use(p.rpd)),
-        td(p.cooling ? '<span class="st-warn">' + esc(time(p.cooling.until)) + "</span>" : ""),
-        '<td style="white-space:normal">' + esc(p.cooling ? p.cooling.reason : "") + "</td>",
-        tdn(p.runs), tdn(p.steps), tdn(usd(p.costUsd)), tdn(pct(p.cacheHit))]));
+    $("providers").innerHTML = table("providers", PROVIDER_COLS, Object.keys(PROVIDER_COLS), sortRows("providers", PROVIDER_COLS, providers));
   }
   $("seats").innerHTML = state.seats.length === 0 ? '<div class="empty">no seat taken</div>'
     : simpleTable(["Seat", "Pid", "Since", "Run"], state.seats.map((s) => s.unsupported
@@ -354,18 +385,6 @@ function renderProviders() {
       : [td(esc(s.provider) + " seat " + (s.seat == null ? "?" : s.seat + 1)), td(esc(s.pid)), td(esc(time(s.since))), td(esc(s.run))]));
   $("cooling").innerHTML = simpleTable(["Provider", "Until", "Reason"],
     state.cooling.map((c) => [td(esc(c.provider)), td(esc(time(c.until))), '<td style="white-space:normal">' + esc(c.reason) + "</td>"]));
-}
-
-const CELL = {
-  found: ["st-ok", "found"], partial: ["st-warn", "partly"], missed: ["st-bad", "missed"], "no-review": ["st-warn", "no review"],
-  "no-output": ["meta", ""], clean: ["st-ok", "clean ok"], flagged: ["st-bad", "flagged"], reviewed: ["", "reviewed"],
-};
-function cellHtml(c) {
-  if (!c) return '<td class="meta"></td>';
-  const [cls, text] = CELL[c.kind];
-  const n = c.total > 1 && c.kind !== "no-review" ? " " + c.found + "/" + c.total : "";
-  const tip = c.hits.map((h) => (h.hit ? "FOUND " : "missed ") + "(" + h.class + ") " + h.what + (h.patternError ? " [pattern: " + h.patternError + "]" : "")).join("\n") || c.why || "";
-  return '<td class="' + cls + '" title="' + esc(tip) + '">' + text + n + "</td>";
 }
 
 function diffHtml(text) {
@@ -554,17 +573,18 @@ document.addEventListener("click", (ev) => {
   if (t.closest(".close") || t.id === "card") return closeCard();
   const tab = t.closest("#tabs button");
   if (tab) { ui.tab = tab.dataset.tab; saveHash(); render(); return poll(); }
-  const th = t.closest("th.sortable");
-  if (th) {
-    const c = th.dataset.col;
-    sort = sort.key === c ? { key: c, asc: !sort.asc } : { key: c, asc: c === "zone" || c === "project" || c === "mode" || c === "provider" };
-    return render();
-  }
 });
 // A row opens its card on the press, not the click: the list is redrawn every two seconds, and a row replaced between
 // press and release would lose the click.
 document.addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
+  const th = ev.target.closest("th[data-table]");
+  if (th) {
+    const st = sorts[th.dataset.table], k = th.dataset.col;
+    if (st.key === k) st.asc = !st.asc;
+    else { st.key = k; st.asc = /^(zone|project|mode|provider|name|path|reason)$/.test(k); }
+    return render();
+  }
   const tr = ev.target.closest("tr[data-journal]");
   if (tr) loadCard(tr.dataset.journal);
 });
