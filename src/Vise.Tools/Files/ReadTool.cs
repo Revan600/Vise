@@ -19,9 +19,10 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     public const int MaxTargets = 8;
 
     /// <summary>What one target of a read may give: the top-level call and each item of <c>more</c>.</summary>
-    public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section"];
+    public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section", "outline", "depth"];
     private const int MaxOutlineEntries = 300;
     private const int YamlOutlineDepth = 2;
+    private const int MaxValueChars = 80;
     private const int SampleEvery = 40;
     private const int SampleChars = 140;
     private const int MaxClosestNames = 10;
@@ -39,7 +40,9 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             ? $" A file over {over / 1000} KB read without a range returns its outline (definitions, YAML keys, Markdown headings) with line numbers instead of its text."
             : "")
         + " Instead of a range, symbol reads one definition whole with its doc comment (its name, or Type.Member when several share "
-        + "the name), and section the part of a Markdown file under one heading."
+        + "the name), section the part of a Markdown file under one heading, and outline true what a file holds: definitions with "
+        + "signatures (a line range keeps those that reach into it), Markdown headings with section sizes, YAML keys with short values "
+        + $"down to depth (default {YamlOutlineDepth})."
         + $" Several independent reads go in ONE call: list the further files and ranges in more (up to {MaxTargets} in all).",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
@@ -48,8 +51,10 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
               "end_line":{"type":"integer"},
               "symbol":{"type":"string","description":"A definition of the file to read whole: its name, or a qualified name such as Cart.Total."},
               "section":{"type":"string","description":"A Markdown heading of the file, without the # marks: the text under it."},
-              "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line} or {path, symbol} or {path, section}.","items":{"type":"object","properties":{
-                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"}},"required":["path"]}}}}
+              "outline":{"type":"boolean","description":"The file's outline instead of its text, whatever its size."},
+              "depth":{"type":"integer","description":"For a YAML outline: how deep its keys go."},
+              "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line} or {path, symbol} or {path, section} or {path, outline}.","items":{"type":"object","properties":{
+                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"},"outline":{"type":"boolean"},"depth":{"type":"integer"}},"required":["path"]}}}}
             """)!);
 
     public ToolAccess Access => ToolAccess.Read;
@@ -79,6 +84,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         var left = new List<string>();
         int shown = 0, failed = 0;
         var texts = new List<ShownLines>();
+        var wholeFiles = new List<string>();
         var plain = true;
         byName = null;
         foreach (var (target, i) in targets.Select((t, i) => (t, i)))
@@ -91,7 +97,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
             var part = new StringBuilder();
             var partLines = new List<ShownLines>();
-            var read = ReadOne(target, part, partLines, out var onlyLines);
+            var read = ReadOne(target, part, partLines, out var onlyLines, out var said);
             if (output.Length > 0 && output.Length + part.Length > ToolOutcome.MaxChars)
             {
                 left.Add(Label(target));
@@ -102,6 +108,11 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             shown++;
             failed += read ? 0 : 1;
             texts.AddRange(partLines);
+            if (said is not null)
+            {
+                wholeFiles.Add(said);
+            }
+
             plain &= onlyLines;
         }
 
@@ -114,22 +125,26 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString())
             : ToolOutcome.Ok(output.ToString()) with
             {
-                Shown = [.. texts.Select(t => t.Path).Distinct(StringComparer.Ordinal)], Lines = texts, LinesOnly = plain && left.Count == 0,
+                Shown = [.. texts.Select(t => t.Path).Concat(wholeFiles).Distinct(StringComparer.Ordinal)], Lines = texts, LinesOnly = plain && left.Count == 0,
             });
     }
 
     /// <param name="shown">Receives the lines the output shows; none for an outline or a failure.</param>
     /// <param name="onlyLines">The output is its lines and their header, nothing else to say (no failure, outline, other file, stop or hint).</param>
-    private bool ReadOne(JsonObject target, StringBuilder output, List<ShownLines> shown, out bool onlyLines)
+    /// <param name="said">A file the output says most of without numbered lines (the keys and values of a YAML outline).</param>
+    private bool ReadOne(JsonObject target, StringBuilder output, List<ShownLines> shown, out bool onlyLines, out string? said)
     {
         onlyLines = false;
+        said = null;
         var asked = files.Normalize(ToolInput.RequiredString(target, "path"));
         var symbol = ToolInput.String(target, "symbol") is { Length: > 0 } s ? s.Trim() : null;
         var section = ToolInput.String(target, "section") is { Length: > 0 } h ? h.TrimStart('#', ' ').Trim() : null;
+        var outlined = ToolInput.Bool(target, "outline");
         var ranged = target["start_line"] is not null || target["end_line"] is not null;
-        if ((symbol is null ? 0 : 1) + (section is null ? 0 : 1) + (ranged ? 1 : 0) > 1)
+        // A code outline takes a line range: the definitions that reach into it.
+        if ((symbol is null ? 0 : 1) + (section is null ? 0 : 1) + (outlined ? 1 : 0) + (ranged && !outlined ? 1 : 0) > 1)
         {
-            output.Append($"{asked}: give one of symbol, section or start_line/end_line\n");
+            output.Append($"{asked}: give one of symbol, section, outline or start_line/end_line (an outline of code may take start_line/end_line)\n");
             return false;
         }
 
@@ -177,10 +192,15 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return found;
         }
 
-        if (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver)
+        if (outlined || (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver))
         {
-            var (outline, how) = Outline(path, decoded.Text, lines);
-            output.Append($"[too big to read whole: its outline with line numbers follows; {how}, at most {MaxLines} lines a file]\n");
+            var depth = Math.Max(1, ToolInput.Int(target, "depth") ?? YamlOutlineDepth);
+            var (from, to) = outlined && ranged ? (ToolInput.Int(target, "start_line") ?? 1, ToolInput.Int(target, "end_line") ?? int.MaxValue) : (1, int.MaxValue);
+            var (outline, how, values) = Outline(path, decoded.Text, lines, from, to, depth);
+            said = values ? path : null;
+            output.Append(outlined
+                ? $"[its outline with line numbers; {how}]\n"
+                : $"[too big to read whole: its outline with line numbers follows; {how}, at most {MaxLines} lines a file]\n");
             foreach (var entry in outline.Take(MaxOutlineEntries))
             {
                 output.Append(entry).Append('\n');
@@ -383,35 +403,44 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     }
 
     /// <summary>Lines with the file's definitions, keys or headings; else every 40th line.</summary>
-    /// <returns>The outline, and how to read what it names.</returns>
-    private (List<string> Entries, string How) Outline(string path, string content, string[] lines)
+    /// <param name="from">For code: only definitions that reach into lines <paramref name="from"/> to <paramref name="to"/>.</param>
+    /// <param name="depth">For YAML: how deep its keys go.</param>
+    /// <returns>The outline, how to read what it names, and whether it gives the file's values too (a YAML outline).</returns>
+    private (List<string> Entries, string How, bool Values) Outline(string path, string content, string[] lines, int from, int to, int depth)
     {
         const string ByLines = "read the lines you need with start_line and end_line";
         if (code?.File(path) is { Definitions.Count: > 0 } file)
         {
             // An outline stands in for a file over the size it is shown for: it is no longer than that.
-            return (Outlines.Code(file.Definitions, outlineLine, budgetChars: outlineOver),
-                $"read a definition whole with its doc comment by symbol ({Outlines.ReadCall(path, "symbol", Outlines.Leaf(file.Definitions).Qualified)}), other lines by start_line and end_line");
+            return (Outlines.Code(file.Definitions, outlineLine, from, to, budgetChars: outlineOver),
+                $"read a definition whole with its doc comment by symbol ({Outlines.ReadCall(path, "symbol", Outlines.Leaf(file.Definitions).Qualified)}), other lines by start_line and end_line",
+                false);
         }
 
         if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && MarkdownSections.Outline(content) is { Count: > 0 } headings)
         {
             return ([.. headings.Select(h => Outlines.Heading(h, outlineLine))],
-                $"read a part whole by section ({Outlines.ReadCall(path, "section", headings[Math.Min(1, headings.Count - 1)].Title)}), other lines by start_line and end_line");
+                $"read a part whole by section ({Outlines.ReadCall(path, "section", headings[Math.Min(1, headings.Count - 1)].Title)}), other lines by start_line and end_line",
+                false);
         }
 
+        var broken = "";
         if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
         {
             try
             {
-                if (YamlOutline.Of(content, YamlOutlineDepth) is { Count: > 0 } keys)
+                // Keys with their values are most of what a YAML file says.
+                if (YamlOutline.Of(content, depth) is { Count: > 0 } keys)
                 {
-                    return ([.. keys.Select(e => $"{e.Line}\t{new string(' ', e.Depth * 2)}{e.Key}")], ByLines);
+                    return ([.. keys.Select(e => $"{e.Line}\t{new string(' ', e.Depth * 2)}{e.Key}"
+                        + (e.Value is { } value ? ": " + (value.Length <= MaxValueChars ? value : value[..MaxValueChars] + "...") : ""))],
+                        $"keys down to depth {depth} with short values; {ByLines}", true);
                 }
             }
-            catch (YamlDotNet.Core.YamlException)
+            catch (YamlDotNet.Core.YamlException e)
             {
                 // Lines sampled below say where things are all the same.
+                broken = $"not valid YAML at line {e.Start.Line}, so every {SampleEvery}th line; ";
             }
         }
 
@@ -421,7 +450,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             sample.Add($"{i + 1}\t{(lines[i].Length > SampleChars ? lines[i][..SampleChars] + "..." : lines[i])}");
         }
 
-        return (sample, ByLines);
+        return (sample, broken + ByLines, false);
     }
 
     // What a target left for another call asked for: a.cs:10-20, a.cs symbol Cart.Total, guide.md section Prices.

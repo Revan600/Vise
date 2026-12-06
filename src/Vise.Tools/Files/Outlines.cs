@@ -98,29 +98,37 @@ public static class Outlines
     public static string ReadCall(string path, string key, string value) => $"read {{\"path\": \"{path}\", \"{key}\": \"{value}\"}}";
 
     /// <summary>
-    /// The first definition with a body that holds no other: a method rather than its class (or a namespace of one line),
-    /// the likeliest to be read; else the first that holds no other.
+    /// The first definition with a body that holds no other: a method rather than its class or a namespace of one line,
+    /// the likeliest to be read; else the first that holds no other inside another (a field of a class), else any.
     /// </summary>
     public static Definition Leaf(IReadOnlyList<Definition> definitions)
     {
+        Definition? nested = null;
         Definition? flat = null;
         foreach (var d in definitions)
         {
-            var holds = false;
+            var (holds, held) = (false, false);
             foreach (var other in definitions)
             {
                 holds |= other != d && Holds(d, other);
+                held |= other != d && Holds(other, d);
             }
 
-            if (!holds && d.EndLine > d.Line)
+            if (holds)
+            {
+                continue;
+            }
+
+            if (d.EndLine > d.Line)
             {
                 return d;
             }
 
-            flat ??= holds ? null : d;
+            nested ??= held ? d : null;
+            flat ??= d;
         }
 
-        return flat ?? definitions[0];
+        return nested ?? flat ?? definitions[0];
     }
 
     /// <param name="lineChars">The longest line; 0 for no limit.</param>

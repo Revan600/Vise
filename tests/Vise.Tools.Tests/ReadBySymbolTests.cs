@@ -152,7 +152,7 @@ public sealed class ReadBySymbolTests : IDisposable
         Assert.True(unindexed.IsError);
         Assert.Contains("no definitions are known", unindexed.Content, StringComparison.Ordinal);
         Assert.True(both.IsError);
-        Assert.Contains("give one of symbol, section or start_line/end_line", both.Content, StringComparison.Ordinal);
+        Assert.Contains("give one of symbol, section, outline or start_line/end_line", both.Content, StringComparison.Ordinal);
     }
 
     [Fact]
