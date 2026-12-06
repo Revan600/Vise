@@ -37,19 +37,17 @@ test('/ serves the page; /api/state takes the window and the project', async () 
   assert.match(await page.text(), /<title>Vise runs<\/title>/);
   const state = await (await get('/api/state')).json();
   assert.equal(state.kpis.running, 1);
-  assert.equal(state.runs.length, 12);
+  assert.equal(state.runs.length, 8);
   const day = await (await get('/api/state?days=1')).json();
   assert.equal(day.days, 1);
-  assert.equal(day.runs.length, 11);
+  assert.equal(day.runs.length, 7);
   assert.equal((await get('/api/state?days=0')).status, 400);
 });
 
-test('/api/providers and /api/bench answer for the open section', async () => {
+test('/api/providers answers for the open section', async () => {
   const providers = await (await get('/api/providers')).json();
   assert.deepEqual(providers.map((p: { name: string }) => p.name), ['p1', 'p2', 'p3']);
-  const bench = await (await get(`/api/bench?project=${encodeURIComponent(fx.repo)}`)).json();
-  assert.equal(bench.length, 1);
-  assert.equal((await get(`/api/bench?project=${encodeURIComponent(fx.dir)}`)).status, 403);
+  assert.equal((await get('/api/bench')).status, 404);
 });
 
 test('the card of a running run: timeline, diff, reviewer rounds and the transcript', async () => {
@@ -87,13 +85,7 @@ test('the card of ended runs: gates, review round, report, provider path; no tra
   assert.equal(silent.status, 'silent');
 });
 
-test('an A/B cell journal under the bench runs opens too', async () => {
-  const res = await run(fx.journals['ab:t1-a-1']);
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).status, 'ok');
-});
-
-test('/api/run refuses paths outside the sessions and bench runs of known projects', async () => {
+test('/api/run refuses paths outside the sessions and review clones of known projects', async () => {
   const outside = path.join(fx.dir, 'secret.jsonl');
   fs.writeFileSync(outside, '{}\n');
   const vise = path.join(fx.repo, '.vise');
@@ -103,8 +95,7 @@ test('/api/run refuses paths outside the sessions and bench runs of known projec
     path.join(vise, 'sessions', '..', '..', '..', 'secret.jsonl'),
     path.join(vise, 'sessions', 'alpha', 'missing.jsonl'),
     path.join(vise, 'sessions', 'alpha', 'changes.diff'),
-    path.join(vise, 'bench', 'entries.json'),
-    path.join(vise, 'cache', 'bench', 'l1', 'out-e-found-pa.txt'),
+    path.join(vise, 'vise.json'),
     'secret.jsonl',
     '',
   ]) {

@@ -25,8 +25,7 @@ after(() => fx.cleanup());
 
 test('the window holds the journals of the last days and nothing else', () => {
   const names = Object.keys(fx.journals).filter((n) => state.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals[n])));
-  // The bench's A/B cells are runs of the project too.
-  assert.deepEqual(names.sort(), ['ab:t1-a-1', 'ab:t1-b-1', 'ab:t1-b-2', 'future', 'ok', 'okReviewer', 'reviewer', 'running', 'silent', 'switched', 'yesterday']);
+  assert.deepEqual(names.sort(), ['future', 'ok', 'okReviewer', 'reviewer', 'running', 'silent', 'switched', 'yesterday']);
   assert.ok(!state.runs.some((r) => r.journal.endsWith('conversation.jsonl')));
 });
 
@@ -103,23 +102,22 @@ test('a journal of an unknown schema is shown as unsupported and adds no cost', 
 test('header figures: running, waiting for a seat, ended today, cost today and over the window, cache hit', () => {
   assert.equal(state.kpis.running, 1);
   assert.equal(state.kpis.waitingSeat, 0, 'a reviewer waiting is not a run waiting');
-  // The A/B cells add two ok, one failed and one silent run, $10.1 and 7 responses.
-  assert.equal(state.kpis.endedTodayOk, 3);
-  assert.equal(state.kpis.endedTodayNotOk, 2);
-  close(state.kpis.costToday, 10.319);
-  close(state.kpis.costWindow, 11.319);
-  // 17 responses: cache read 680 over input 1650 + cache read 680 + cache write 85.
-  close(state.kpis.cacheHit!, 680 / 2415);
+  assert.equal(state.kpis.endedTodayOk, 1);
+  assert.equal(state.kpis.endedTodayNotOk, 1);
+  close(state.kpis.costToday, 0.219);
+  close(state.kpis.costWindow, 1.219);
+  // 10 responses: cache read 400 over input 950 + cache read 400 + cache write 50.
+  close(state.kpis.cacheHit!, 400 / 1400);
 });
 
 test('projects: runs, outcomes, cost and the last run in the window', () => {
   assert.equal(state.projectRows.length, 1);
   const p = state.projectRows[0];
-  assert.equal(p.runs, 10);
+  assert.equal(p.runs, 6);
   assert.equal(p.running, 1);
-  assert.equal(p.ok, 4);
-  assert.equal(p.notOk, 5, 'fail, silent and unsupported, and the A/B cells failed and silent');
-  close(p.costUsd, 11.319);
+  assert.equal(p.ok, 2);
+  assert.equal(p.notOk, 3, 'fail, silent and unsupported');
+  close(p.costUsd, 1.219);
   assert.equal(p.lastRun, row('running').start);
 });
 
@@ -157,7 +155,7 @@ test('the window narrows and widens without reading journals again', () => {
   const read = builder.tracker.bytesRead;
   const narrow = builder.build({ days: 1 });
   assert.ok(!narrow.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals.yesterday)));
-  close(narrow.kpis.costWindow, 10.319);
+  close(narrow.kpis.costWindow, 0.219);
   builder.build({ days: 2 });
   assert.equal(builder.tracker.bytesRead, read, 'summaries of the longer window stay in memory');
   const wide = builder.build({ days: 7 });

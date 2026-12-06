@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Vise.Abstractions/Vise.Abstractions.csproj" />
-    <Project Path="src/Vise.Bench/Vise.Bench.csproj" />
     <Project Path="src/Vise.Cli/Vise.Cli.csproj" />
     <Project Path="src/Vise.CodeIntel/Vise.CodeIntel.csproj" />
     <Project Path="src/Vise.Config/Vise.Config.csproj" />
@@ -20,7 +19,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Vise.Architecture.Tests/Vise.Architecture.Tests.csproj" />
-    <Project Path="tests/Vise.Bench.Tests/Vise.Bench.Tests.csproj" />
     <Project Path="tests/Vise.CodeIntel.Tests/Vise.CodeIntel.Tests.csproj" />
     <Project Path="tests/Vise.Config.Tests/Vise.Config.Tests.csproj" />
     <Project Path="tests/Vise.Core.Tests/Vise.Core.Tests.csproj" />

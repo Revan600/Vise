@@ -15,7 +15,6 @@ export interface RunRow {
   sessionZone: string;
   round: number | null;
   reviewRun: boolean;
-  bench: { label: string; name: string } | null;
   /** The run's journal for a reviewer's row. */
   parent: string | null;
   start: string;
@@ -290,7 +289,6 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
     sessionZone: ref.zone,
     round: ref.round,
     reviewRun: ref.reviewRun,
-    bench: ref.bench,
     parent: null,
     start,
     mode: s?.mode ?? null,

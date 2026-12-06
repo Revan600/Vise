@@ -25,7 +25,7 @@ public interface IVcs
     /// <summary>Writes the files of a revision into an empty folder.</summary>
     Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken);
 
-    /// <summary>A working copy at a revision in a new folder, with the repository's history (a bench's workspace).</summary>
+    /// <summary>A working copy at a revision in a new folder, with the repository's history (the workspace of a branch review).</summary>
     Task CloneAsync(string revision, string directory, CancellationToken cancellationToken);
 
     /// <summary>The files that differ between two revisions, with their content at <paramref name="target"/>; null for a deleted file.</summary>

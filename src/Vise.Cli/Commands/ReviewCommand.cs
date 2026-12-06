@@ -36,8 +36,8 @@ internal static class ReviewCommand
         var project = new ProjectPaths(workspace.FullName);
         var outcome = work is null
             ? await ReviewRun.RunAsync(project, zone, provider, adopt: null, cancellationToken)
-            : await BenchReview.ReviewOfRevisionsAsync(project, await ProjectSetup.EnsureAsync(project, cancellationToken),
-                Path.Combine(project.ViseDir, "cache", "reviews", zone), zone, baseRevision, work, provider, reviewPrompt: null, cancellationToken);
+            : await ReviewRun.OfRevisionsAsync(project, await ProjectSetup.EnsureAsync(project, cancellationToken),
+                Path.Combine(project.ViseDir, "cache", "reviews", zone), zone, baseRevision, work, provider, cancellationToken);
         if (outcome.EndStatus is { } ended)
         {
             Console.WriteLine($"VISE STATUS: {ended} ({outcome.EndReason})");

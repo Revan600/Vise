@@ -11,7 +11,7 @@ public static class KnownProjects
 
     /// <summary>
     /// Puts the project first; the file is changed only when it was not first already. A workspace inside another
-    /// project's cache (a bench's clone) is that project's run, not a project of its own: it is not listed.
+    /// project's cache (the clone of a branch review) is that project's run, not a project of its own: it is not listed.
     /// </summary>
     public static void Add(string home, string root)
     {

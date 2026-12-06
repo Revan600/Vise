@@ -11,9 +11,9 @@ const MAX_INPUT = 4000;
 const SHORT = 200;
 const STAMPED = /^\d{8}-\d{6}\.jsonl$/;
 
-/** Where a reader may look below a project: its sessions and its bench runs. */
+/** Where a reader may look below a project: its sessions and the clones of its reviews of pushed branches. */
 function readableDirs(root: string): string[] {
-  return [path.join(root, '.vise', 'sessions'), path.join(root, '.vise', 'cache', 'bench')];
+  return [path.join(root, '.vise', 'sessions'), path.join(root, '.vise', 'cache', 'reviews')];
 }
 
 function realOrNull(p: string): string | null {
@@ -24,7 +24,7 @@ function realOrNull(p: string): string | null {
   }
 }
 
-/** An existing file strictly below the sessions or bench runs of a known project, links resolved; null otherwise. */
+/** An existing file strictly below the sessions or review clones of a known project, links resolved; null otherwise. */
 export function allowedFile(requested: string, projectRoots: string[]): string | null {
   if (!requested || !path.isAbsolute(requested)) return null;
   const real = realOrNull(requested);

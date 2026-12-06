@@ -55,7 +55,7 @@ export interface JournalSummary {
   /** Cost and steps by the provider that served them. */
   byProvider: Record<string, { costUsd: number; steps: number; tokens: Tokens }>;
   end: { status: string; wallMs: number; ts: string } | null;
-  /** Status of the last runner_end anywhere in the journal, as the bench reads it. */
+  /** Status of the last runner_end anywhere in the journal. */
   lastEndStatus: string | null;
   warnings: number;
   switches: number;

@@ -104,7 +104,6 @@
     <button data-tab="runs">Runs</button>
     <button data-tab="history">History</button>
     <button data-tab="providers">Providers</button>
-    <button data-tab="bench">Bench</button>
     <button data-tab="projects">Projects</button>
   </div>
   <label class="meta">project <select id="project"><option value="">all</option></select></label>
@@ -142,9 +141,6 @@
       <div><h2>Cooling providers</h2><div id="cooling"></div></div>
     </div>
   </section>
-  <section data-tab="bench">
-    <div id="bench"><div class="empty">loading</div></div>
-  </section>
   <section data-tab="projects">
     <h2>Projects</h2>
     <div id="projects"></div>
@@ -155,7 +151,6 @@
 "use strict";
 let state = null;
 let providers = null;
-let bench = null;
 let sort = { key: "start", asc: false };
 let openJournal = null;
 let openSeen = null;
@@ -183,11 +178,7 @@ const time = (iso) => {
 };
 const base = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 // A reviewer's session event already names its zone "<zone>/review"; only the round is added.
-// A bench run is named by its label and the clone it ran in; a reviewer keeps "/review" once, with its round after the first.
-const zone = (r) => {
-  const own = r.round == null ? r.zone : (r.zone.endsWith("/review") ? r.zone : r.zone + "/review") + (r.round > 1 ? " " + r.round : "");
-  return r.bench ? r.bench.label + " \u00b7 " + r.bench.name : own;
-};
+const zone = (r) => r.round == null ? r.zone : (r.zone.endsWith("/review") ? r.zone : r.zone + "/review") + (r.round > 1 ? " " + r.round : "");
 const provider = (r) => esc(r.provider || "")
   + (r.servedBy && r.servedBy !== r.provider ? ' <span class="meta">(' + esc(r.servedBy) + ")</span>" : "")
   + (r.seat ? ' <span class="meta">seat ' + r.seat.n + (r.seat.of ? " of " + r.seat.of : "") + "</span>" : "");
@@ -333,7 +324,6 @@ function render() {
     $("all").innerHTML = table(grouped(rows), ALL_COLS, true);
   }
   if (ui.tab === "providers") renderProviders();
-  if (ui.tab === "bench") renderBench();
   if (ui.tab === "projects") {
     $("projects").innerHTML = simpleTable(["Project", "Path", "#Runs", "#Running", "#Ok", "#Not ok", "#Cost", "Last run"],
       state.projectRows.map((p) => [td(esc(base(p.root))), td('<span class="path">' + esc(p.root) + "</span>"), tdn(p.runs), tdn(p.running),
@@ -376,39 +366,6 @@ function cellHtml(c) {
   const n = c.total > 1 && c.kind !== "no-review" ? " " + c.found + "/" + c.total : "";
   const tip = c.hits.map((h) => (h.hit ? "FOUND " : "missed ") + "(" + h.class + ") " + h.what + (h.patternError ? " [pattern: " + h.patternError + "]" : "")).join("\n") || c.why || "";
   return '<td class="' + cls + '" title="' + esc(tip) + '">' + text + n + "</td>";
-}
-
-function renderBench() {
-  if (!bench) return;
-  if (bench.length === 0) { $("bench").innerHTML = '<div class="empty">no bench in the known projects</div>'; return; }
-  let h = "";
-  for (const p of bench) {
-    h += "<h2>" + esc(base(p.root)) + '</h2><div class="path">' + esc(p.root) + "</div>";
-    if (p.entriesError) h += '<p class="st-bad">entries.json: ' + esc(p.entriesError) + "</p>";
-    else if (!p.entries) h += '<p class="meta">no .vise/bench/entries.json: must-finds are not scored</p>';
-    const review = p.labels.filter((l) => l.totals.length > 0);
-    const rows = [];
-    for (const l of review) for (const t of l.totals) rows.push([td(esc(l.label)), td(esc(t.provider)), tdn(t.reviewed), tdn(t.noReview ? '<span class="st-warn">' + t.noReview + "</span>" : 0),
-      tdn(p.entries ? t.found + " of " + t.total : "-"), tdn(p.entries ? (t.flagged ? '<span class="st-bad">' + t.flagged + "</span>" : 0) + " of " + t.clean : "-"), tdn(t.extras), tdn(usd(t.costUsd))]);
-    if (rows.length) {
-      h += "<h3>Review labels</h3>" + simpleTable(["Label", "Provider", "#Reviewed", "#No review", "#Must-find found", "#Clean flagged", "#Other findings", "#Cost"], rows);
-      if (p.matrix.rows.length && p.matrix.columns.length) {
-        h += '<h3>Entries by label</h3><table class="matrix"><thead><tr><th>Entry</th>' + p.matrix.columns.map((c) => "<th>" + esc(c) + "</th>").join("") + "</tr></thead><tbody>"
-          + p.matrix.rows.map((r) => "<tr><td>" + esc(r.entry) + "</td>" + r.cells.map(cellHtml).join("") + "</tr>").join("") + "</tbody></table>";
-      }
-    }
-    for (const l of p.labels.filter((x) => x.ab)) {
-      h += "<h3>A/B " + esc(l.label) + "</h3>" + simpleTable(["Arm", "#Runs", "#Ok", "#Steps, mean", "#Cost, mean", "#Model min, mean"],
-        l.ab.arms.map((a) => [td(esc(a.arm)), tdn(a.runs), tdn(a.ok), tdn(a.meanSteps.toFixed(1)), tdn("$" + a.meanCostUsd.toFixed(4)), tdn(a.meanModelMin.toFixed(1))]));
-      h += "<details><summary>runs</summary>" + (l.ab.runs.length === 0 ? '<div class="empty">none</div>'
-        : "<table><thead><tr><th>Run</th><th>Arm</th><th>Task</th><th>Status</th><th class=n>Steps</th><th class=n>Cost</th><th class=n>Model min</th></tr></thead><tbody>"
-          + l.ab.runs.map((r) => '<tr class="click" data-journal="' + esc(r.journal) + '">' + td(esc(r.zone)) + td(esc(r.arm)) + td(esc(r.task))
-            + td('<span class="' + (r.status === "ok" ? "st-ok" : r.status === "running" ? "st-running" : "st-bad") + '">' + esc(r.status) + "</span>")
-            + tdn(r.steps) + tdn("$" + r.costUsd.toFixed(4)) + tdn(r.modelMin.toFixed(1)) + "</tr>").join("") + "</tbody></table>") + "</details>";
-    }
-    if (!rows.length && !p.labels.some((x) => x.ab)) h += '<div class="empty">no bench runs</div>';
-  }
-  $("bench").innerHTML = h;
 }
 
 function diffHtml(text) {
@@ -571,12 +528,10 @@ async function getJson(url) {
   return res.json();
 }
 
-let benchAt = 0;
 async function poll() {
   try {
     state = await getJson("/api/state?" + query());
     if (ui.tab === "providers") providers = await getJson("/api/providers?" + query());
-    if (ui.tab === "bench" && Date.now() - benchAt > 10000) { bench = await getJson("/api/bench?" + query()); benchAt = Date.now(); }
     $("down").style.display = "none";
     render();
     const open = openJournal && state.runs.find((r) => r.journal === openJournal);
@@ -589,7 +544,7 @@ async function poll() {
 function saveHash() { location.hash = new URLSearchParams(ui).toString(); }
 function loadHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  if (["runs", "history", "providers", "bench", "projects"].includes(p.get("tab"))) ui.tab = p.get("tab");
+  if (["runs", "history", "providers", "projects"].includes(p.get("tab"))) ui.tab = p.get("tab");
   if (["1", "2", "7", "14"].includes(p.get("days"))) ui.days = p.get("days");
   ui.project = p.get("project") || "";
 }
@@ -598,7 +553,7 @@ document.addEventListener("click", (ev) => {
   const t = ev.target;
   if (t.closest(".close") || t.id === "card") return closeCard();
   const tab = t.closest("#tabs button");
-  if (tab) { ui.tab = tab.dataset.tab; benchAt = 0; saveHash(); render(); return poll(); }
+  if (tab) { ui.tab = tab.dataset.tab; saveHash(); render(); return poll(); }
   const th = t.closest("th.sortable");
   if (th) {
     const c = th.dataset.col;
@@ -617,7 +572,7 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCar
 $("filter").addEventListener("change", render);
 $("providerFilter").addEventListener("change", render);
 $("days").addEventListener("change", () => { ui.days = $("days").value; saveHash(); poll(); });
-$("project").addEventListener("change", () => { ui.project = $("project").value; benchAt = 0; saveHash(); poll(); });
+$("project").addEventListener("change", () => { ui.project = $("project").value; saveHash(); poll(); });
 loadHash();
 renderControls();
 poll();

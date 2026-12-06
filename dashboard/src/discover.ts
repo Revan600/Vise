@@ -18,8 +18,6 @@ export interface JournalRef {
   reviewRun: boolean;
   /** The session folder: <root>/.vise/sessions/<zone>. */
   sessionDir: string;
-  /** A run of the project's bench: its label and the clone it ran in (<label>/work/<entry>-<provider> or <label>/ab/<cell>). */
-  bench: { label: string; name: string } | null;
   /** The stamp of the file name, local time. */
   stamp: string;
   started: Date;
@@ -50,9 +48,8 @@ export function journalRef(file: string): JournalRef | null {
   const vise = path.dirname(sessions);
   const workspace =
     path.basename(sessions) === 'sessions' && path.basename(vise) === '.vise' ? path.dirname(vise) : '';
-  // A bench's clone lives in its project's cache: its runs are that project's.
+  // A review's clone lives in its project's cache: its runs are that project's.
   const project = ownerOf(workspace);
-  const b = BENCH.exec(workspace + path.sep);
   return {
     path: full,
     project,
@@ -60,7 +57,6 @@ export function journalRef(file: string): JournalRef | null {
     round,
     reviewRun,
     sessionDir: dir,
-    bench: b ? { label: b[1], name: b[2] } : null,
     stamp: path.basename(full, '.jsonl'),
     started,
   };
@@ -83,15 +79,14 @@ function journalsIn(dir: string, since: Date, out: JournalRef[]): void {
 }
 
 const CACHE = /[\\/]\.vise[\\/]cache[\\/]/;
-const BENCH = /[\\/]\.vise[\\/]cache[\\/]bench[\\/]([^\\/]+)[\\/](?:work|ab)[\\/]([^\\/]+)[\\/]$/;
 
-/** The project whose cache holds a workspace (a bench's clone), or the workspace itself. */
+/** The project whose cache holds a workspace (a review's clone), or the workspace itself. */
 export function ownerOf(workspace: string): string {
   const m = CACHE.exec(workspace);
   return m ? workspace.slice(0, m.index) : workspace;
 }
 
-/** Projects as listed, without workspaces inside another project's cache (an older Vise listed bench clones). */
+/** Projects as listed, without workspaces inside another project's cache (an older Vise listed such clones). */
 export function ownRoots(roots: string[]): string[] {
   return roots.filter((r) => !CACHE.test(r + '/'));
 }
@@ -111,38 +106,19 @@ function sessionJournals(root: string, since: Date, out: JournalRef[]): void {
 }
 
 /**
- * The journals of a project started at or after `since`, its bench's clones included (<label>/work/<clone> and
- * <label>/ab/<clone> under .vise/cache/bench). Only directory listings; no journal is opened.
+ * The journals of a project started at or after `since`, with those of its reviews of pushed branches (each in a clone
+ * under .vise/cache/reviews). Only directory listings; no journal is opened.
  */
 export function discover(root: string, since: Date): JournalRef[] {
   const out: JournalRef[] = [];
   sessionJournals(root, since, out);
-  const bench = benchDirs(root).runs;
-  for (const label of names(bench)) {
-    if (!label.isDirectory()) continue;
-    for (const kind of ['work', 'ab']) {
-      const dir = path.join(bench, label.name, kind);
-      for (const clone of names(dir)) {
-        if (clone.isDirectory()) sessionJournals(path.join(dir, clone.name), since, out);
-      }
-    }
+  const reviews = path.join(root, '.vise', 'cache', 'reviews');
+  for (const clone of names(reviews)) {
+    if (clone.isDirectory()) sessionJournals(path.join(reviews, clone.name), since, out);
   }
   return out;
 }
 
-/** The bench of a project: entries and run folders. */
-export function benchDirs(root: string): { entries: string; runs: string } {
-  return { entries: path.join(root, '.vise', 'bench', 'entries.json'), runs: path.join(root, '.vise', 'cache', 'bench') };
-}
-
-/** The latest stamped journal of a session folder, as the bench picks it; null when there is none. */
-export function latestJournal(sessionDir: string): string | null {
-  let best: string | null = null;
-  for (const d of names(sessionDir)) {
-    if (d.isFile() && STAMP.test(d.name) && (best === null || d.name > best)) best = d.name;
-  }
-  return best === null ? null : path.join(sessionDir, best);
-}
 
 export function listDirs(dir: string): string[] {
   return names(dir)

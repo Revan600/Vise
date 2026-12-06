@@ -1,7 +1,5 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { BenchReader } from './bench.js';
-import { pathKey } from './paths.js';
 import { buildProviders } from './providers.js';
 import { allowedFile, allowedJournal, readCard } from './runcard.js';
 import type { StateBuilder, View } from './state.js';
@@ -64,7 +62,6 @@ class Reuse {
 
 export function createServer({ builder, indexHtml }: ServerOptions): http.Server {
   const page = fs.readFileSync(indexHtml, 'utf8');
-  const bench = new BenchReader();
   const reuse = new Reuse();
 
   return http.createServer((req, res) => {
@@ -83,12 +80,6 @@ export function createServer({ builder, indexHtml }: ServerOptions): http.Server
           return json(res, 200, reuse.get(`state|${key}`, () => builder.build(v)));
         case '/api/providers':
           return json(res, 200, reuse.get(`providers|${key}`, () => buildProviders(builder.collect(v), builder.isAlive)));
-        case '/api/bench': {
-          const roots = builder.projectRoots();
-          const chosen = v.project ? roots.filter((r) => pathKey(r) === pathKey(v.project!)) : roots;
-          if (v.project && chosen.length === 0) return json(res, 403, { error: 'not a known project' });
-          return json(res, 200, reuse.get(`bench|${key}`, () => bench.read(chosen)));
-        }
         case '/api/run': {
           const roots = builder.projectRoots();
           const file = allowedJournal(url.searchParams.get('journal') ?? '', roots);

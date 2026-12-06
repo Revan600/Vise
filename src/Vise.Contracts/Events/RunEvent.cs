@@ -53,7 +53,7 @@ public sealed record RunWarning(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 /// <summary>Something the run did that is worth knowing and is not a problem (a refreshed routing order).</summary>
 public sealed record RunNote(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 
-/// <summary>What a part of the prompt (<c>system</c>, <c>brief</c>) was built from; a bench compares variants by these hashes.</summary>
+/// <summary>What a part of the prompt (<c>system</c>, <c>brief</c>) was built from, so runs on different prompt versions can be told apart.</summary>
 public sealed record PromptFiles(DateTimeOffset Ts, string Part, IReadOnlyList<PromptFile> Files) : RunEvent(Ts);
 
 /// <param name="Path">A file, or <c>core:&lt;mode&gt;</c> for a prompt built into Vise.</param>

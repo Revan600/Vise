@@ -1,3 +1,4 @@
+using Vise.Abstractions.Vcs;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
@@ -10,10 +11,10 @@ namespace Vise.Cli.Running;
 /// <param name="Journals">The run's journals: the host's and the reviewer's.</param>
 internal sealed record ReviewOutcome(ReviewGate Gate, string? EndStatus, string? EndReason, IReadOnlyList<string> Journals);
 
-/// <summary>One blind review round of a session's work as it is (<c>vise review</c>, the reviewer bench).</summary>
+/// <summary>One blind review round: of a session's work as it is, or of the work between two revisions.</summary>
 internal static class ReviewRun
 {
-    /// <param name="adopt">Files to take into the session's work before the review (the bench's entry), or null.</param>
+    /// <param name="adopt">Files to take into the session's work before the review, or null.</param>
     public static async Task<ReviewOutcome> RunAsync(
         ProjectPaths project, string zone, string provider, IReadOnlyDictionary<string, byte[]?>? adopt, CancellationToken cancellationToken)
     {
@@ -46,5 +47,66 @@ internal static class ReviewRun
         }
 
         return new ReviewOutcome(gate, control.EndStatus, control.EndReason, [.. control.JournalFiles]);
+    }
+
+    /// <summary>
+    /// A blind review of the work between two revisions (a branch someone pushed), in a workspace of its own: a clone at
+    /// the base with the project's current <c>.vise</c> (whatever the base held), the work taken into a session there.
+    /// </summary>
+    public static async Task<ReviewOutcome> OfRevisionsAsync(
+        ProjectPaths project, IVcs vcs, string workspace, string zone, string baseReference, string workReference, string provider,
+        CancellationToken cancellationToken)
+    {
+        // Names of the project's branches are not the clone's: revisions are resolved where they were written.
+        var baseRevision = await vcs.ResolveAsync(baseReference, cancellationToken);
+        var workRevision = await vcs.ResolveAsync(workReference, cancellationToken);
+        if (baseRevision.Length == 0 || workRevision.Length == 0)
+        {
+            throw new ConfigException($"no revision {(baseRevision.Length == 0 ? baseReference : workReference)}");
+        }
+
+        DeleteTree(workspace);
+        Directory.CreateDirectory(Path.GetDirectoryName(workspace)!);
+        await vcs.CloneAsync(baseRevision, workspace, cancellationToken);
+        var clone = new ProjectPaths(workspace);
+        CopyConfig(project, clone);
+
+        var cloneVcs = await ProjectSetup.EnsureAsync(clone, cancellationToken);
+        SessionFile.Save(clone.SessionDir(zone), new SessionInfo(zone, "review", cloneVcs.Name, clone.Root, baseReference, baseRevision, DateTimeOffset.UtcNow));
+        var changes = await vcs.ChangesAsync(baseRevision, workRevision, cancellationToken);
+        return await RunAsync(clone, zone, provider, changes, cancellationToken);
+    }
+
+    // The project's .vise as it is now (tools, environments, prompts), without its caches and sessions.
+    private static void CopyConfig(ProjectPaths project, ProjectPaths clone)
+    {
+        foreach (var file in Directory.EnumerateFiles(project.ViseDir, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(project.ViseDir, file).Replace('\\', '/');
+            if (relative.StartsWith("cache/", StringComparison.Ordinal) || relative.StartsWith("sessions/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var target = Path.Combine(clone.ViseDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
+
+    // Git marks its object files read-only; a workspace of an earlier review goes whole.
+    private static void DeleteTree(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
+        Directory.Delete(path, recursive: true);
     }
 }

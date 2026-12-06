@@ -59,13 +59,13 @@ test('cooling, disabled and review-only providers; an unknown ledger format is s
 });
 
 test('runs, steps, cost and cache hit over the window by the provider that served each step', () => {
-  assert.deepEqual([p('p1').runs, p('p1').steps], [4, 7]);
-  close(p('p1').costUsd, 0.39);
-  assert.deepEqual([p('p2').runs, p('p2').steps], [6, 8]);
-  close(p('p2').costUsd, 10.92);
+  assert.deepEqual([p('p1').runs, p('p1').steps], [3, 5]);
+  close(p('p1').costUsd, 0.09);
+  assert.deepEqual([p('p2').runs, p('p2').steps], [3, 3]);
+  close(p('p2').costUsd, 1.12);
   assert.deepEqual([p('p3').runs, p('p3').steps], [2, 2]);
   close(p('p3').costUsd, 0.009);
-  // p1 served 7 steps (2 of an A/B cell): input 6 x 100 + 50, cache read 7 x 40, cache write 7 x 5.
-  close(p('p1').cacheHit!, 280 / (650 + 280 + 35));
+  // p1 served 5 steps: input 4 x 100 + 50, cache read 5 x 40, cache write 5 x 5.
+  close(p('p1').cacheHit!, 200 / (450 + 200 + 25));
   assert.equal(rows.some((r) => r.name === 'p9'), false, 'a conversation file is not a journal');
 });

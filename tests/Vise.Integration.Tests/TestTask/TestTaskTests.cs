@@ -285,6 +285,8 @@ public sealed class TestTaskTests : IDisposable
         Assert.Contains("test_the_bulk_quantity_gets_the_discount", requests[3], StringComparison.Ordinal);
         Assert.Contains("RESULT: pass", requests[5], StringComparison.Ordinal);
         Assert.Equal("", shop.Repo.Git("status", "--porcelain"));
+        Assert.Contains($"+    return BULK_RATE if {ShopRepository.Fix} else 0.0",
+            File.ReadAllText(Path.Combine(shop.Root, ".vise", "sessions", "task", "changes.diff")), StringComparison.Ordinal);
 
         Assert.Equal(0, await Vise(["publish", "--zone", "task", "--branch", "vise/fix", "--workspace", shop.Root]));
         Assert.Equal(ShopRepository.DefectiveFile, shop.Repo.Git("diff", "--name-only", baseRevision, "vise/fix").Trim());

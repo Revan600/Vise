@@ -119,7 +119,7 @@ function writeJournal(dir: string, start: Date, events: Ev[]): string {
  * A Vise home and one project with: a running run with a seat, a trim, a diff and a reviewer (this process is the live
  * run), a run ended ok with a report, a silent run (its run file names a dead process), a run that switched providers
  * and failed, a run of yesterday, a run older than the window, a journal of an unknown schema, a conversation file;
- * providers.json, a rate ledger, a review bench with two labels and an A/B label.
+ * providers.json and a rate ledger.
  */
 export function makeFixture(): Fixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vise-dashboard-'));
@@ -171,46 +171,6 @@ export function makeFixture(): Fixture {
 
   t = minutesAgo(30);
   write('future', 'eta', t, [ev.session(t, 'p1', 'implement', 2, 'eta'), ev.response(minutesAgo(29), 1, 3)]);
-
-  // The bench: entries, two review labels and an A/B label.
-  const vise = path.join(repo, '.vise');
-  fs.mkdirSync(path.join(vise, 'bench'), { recursive: true });
-  fs.writeFileSync(path.join(vise, 'bench', 'entries.json'), JSON.stringify({
-    entries: [
-      { name: 'e-found', base: 'b1', work: 'w1', must: [{ class: 'b', what: 'null input', pattern: 'null check' }] },
-      { name: 'e-missed', base: 'b2', work: 'w2', must: [{ class: 'b', what: 'loop bound', pattern: 'off[- ]by[- ]one' }] },
-      { name: 'e-norev', base: 'b3', work: 'w3', must: [{ class: 'b', what: 'anything', pattern: '.' }] },
-      { name: 'e-clean', base: 'b4', work: 'w4', must: [], clean: true, falseAlarm: 'race' },
-    ],
-  }));
-  const label = (name: string, files: Record<string, string>) => {
-    const d = path.join(vise, 'cache', 'bench', name);
-    fs.mkdirSync(d, { recursive: true });
-    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(d, f), text);
-  };
-  const cost = (usd: number) => `REVIEW COST: wall 30 s, steps 4, tools 6, tokens in/cache/out 1000/500/100, USD ${usd.toFixed(4)}\n`;
-  label('l1', {
-    'out-e-found-pa.txt': 'REVIEW: findings  provider pa, findings 2, pack 3 item(s)\n'
-      + '  FINDING 1 (class b) Foo.cs:10 - missing NULL CHECK on the input\n  FINDING 2 (class c) Bar.cs:3 - naming\n' + cost(0.12),
-    'out-e-missed-pa.txt': 'REVIEW: findings  provider pa, findings 1, pack 1 item(s)\r\n  FINDING 1 (class b) Baz.cs:7 - something else\r\n' + cost(0.05),
-    'out-e-norev-pa.txt': 'REVIEW: error - the provider failed  provider pa, findings 0, pack 0 item(s)\n',
-    'out-e-clean-pa.txt': 'REVIEW: findings  provider pa, findings 1, pack 1 item(s)\n  FINDING 1 (class b) X.cs:1 - a possible race on the counter\n' + cost(0.01),
-    'notes.txt': 'not an output\n',
-  });
-  label('l2', { 'out-e-found-pa.txt': 'REVIEW: green  provider pa, findings 0, pack 1 item(s)\n' + cost(0.02) });
-  const ab = path.join(vise, 'cache', 'bench', 'ab1', 'ab');
-  fs.mkdirSync(ab, { recursive: true });
-  fs.writeFileSync(path.join(ab, 'ab-cells.tsv'), 't1-a-1\ta\tt1\r\nt1-b-1\tb\tt1\r\nt1-b-2\tb\tt1\r\nt1-a-2\ta\tt1\r\n');
-  const cell = (zone: string, start: Date, events: Ev[]) => {
-    const file = writeJournal(path.join(ab, zone, '.vise', 'sessions', zone), start, events);
-    journals[`ab:${zone}`] = file;
-  };
-  t = minutesAgo(300);
-  cell('t1-a-1', t, [ev.session(t, 'p1'), ev.response(t, 1, 0.1), ev.response(t, 2, 0.2), ev.end(t, 'ok', 1000, 0.3)]);
-  cell('t1-b-1', t, [ev.session(t, 'p2'), ev.response(t, 1, 0.5), ev.end(t, 'fail', 1000, 0.5)]);
-  cell('t1-b-2', minutesAgo(400), [ev.session(t, 'p2'), ev.response(t, 1, 9)]);
-  cell('t1-b-2', t, [ev.session(t, 'p2'), ev.response(t, 1, 0.1), ev.response(t, 2, 0.1), ev.response(t, 3, 0.1), ev.end(t, 'ok', 1000, 0.3)]);
-  // t1-a-2 has no journal yet: left out, as the bench leaves it out.
 
   fs.mkdirSync(path.join(home, 'runs'), { recursive: true });
   fs.mkdirSync(path.join(home, 'seats'), { recursive: true });
