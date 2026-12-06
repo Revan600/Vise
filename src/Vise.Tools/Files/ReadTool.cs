@@ -206,8 +206,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append($"[stopped at line {end}; read on with start_line {end + 1}]\n");
         }
 
-        // A range that stops inside a function leaves its rest unread: say where it ends.
-        var cut = end == askedEnd && end < lines.Length ? Continuing(path, end) : null;
+        // A read that stops inside a function, where the range ends or at the line limit, leaves its rest unread: say where it ends.
+        var cut = end < lines.Length ? Continuing(path, end) : null;
         if (cut is not null)
         {
             var last = Math.Min(cut.EndLine, lines.Length);

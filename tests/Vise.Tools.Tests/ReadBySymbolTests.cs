@@ -204,4 +204,24 @@ public sealed class ReadBySymbolTests : IDisposable
         Assert.EndsWith($"{end}\t{Cart.Split('\n')[end - 1].TrimEnd('\r')}\n{(hint is null ? "" : hint + "\n")}", read.Content, StringComparison.Ordinal);
         Assert.Equal(hint is null, read.LinesOnly);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1000)]
+    public async Task A_read_stopped_by_the_line_limit_inside_a_function_says_where_it_ends(int? end)
+    {
+        workspace.With("src/Long.cs", "class Long\n{\n    void Run()\n    {\n" + string.Concat(Enumerable.Repeat("        Step();\n", 450)) + "    }\n}\n");
+        var input = new JsonObject { ["path"] = "src/Long.cs", ["start_line"] = 1 };
+        if (end is { } e)
+        {
+            input["end_line"] = e;
+        }
+
+        var read = await Read(input);
+
+        Assert.EndsWith(
+            $"{ReadTool.MaxLines}\t        Step();\n[stopped at line {ReadTool.MaxLines}; read on with start_line {ReadTool.MaxLines + 1}]\n"
+            + $"[method Long.Run continues to line 455 ({455 - ReadTool.MaxLines} more lines); read on with start_line {ReadTool.MaxLines + 1}, end_line 455]\n",
+            read.Content, StringComparison.Ordinal);
+    }
 }
