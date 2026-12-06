@@ -75,26 +75,58 @@ public sealed class TestTaskTests : IDisposable
                 ["remote"] = new JsonObject
                 {
                     ["kind"] = "ssh", ["host"] = target.Host, ["port"] = target.Port, ["user"] = target.User,
-                    ["keyFile"] = target.KeyFile, ["hostKey"] = target.HostKey, ["buildArea"] = target.Folder,
+                    ["keyFile"] = target.KeyFile, ["hostKey"] = target.HostKey, ["buildArea"] = target.Folder, ["sync"] = "manifest",
                 },
             },
             ["tests"] = ShopRepository.Tests("python3"),
         };
         try
         {
-            await RunTestTask(config, seed: shop =>
-            {
-                using var connection = SshConnection.Open(settings);
-                foreach (var (path, content) in shop.SourceFiles())
-                {
-                    SftpTree.Upload(connection.Files, SftpTree.Join(connection.Area, path), content);
-                }
-            });
+            await RunTestTask(config);
         }
         finally
         {
             using var connection = SshConnection.Open(settings);
             SftpTree.DeleteTree(connection.Files, connection.Area);
+        }
+    }
+
+    [Fact]
+    public async Task Reference_trees_are_found_and_read_under_ext()
+    {
+        var library = Directory.CreateTempSubdirectory("vise-tree-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(library, "util"));
+            File.WriteAllText(Path.Combine(library, "util", "helper.py"), "def helper(x):\n    return x * 2\n");
+            using var shop = ShopRepository.Create(new JsonObject
+            {
+                ["tests"] = ShopRepository.Tests(Python),
+                ["trees"] = new JsonObject { ["lib"] = library },
+            });
+            Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
+            shop.Repo.Commit();
+            using var model = new ScriptedModelServer(
+            [
+                ScriptedModelServer.ToolCall("c1", "find", new JsonObject { ["name"] = "helper" }),
+                ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = "ext/lib/util/helper.py" }),
+                ScriptedModelServer.ToolCall("c3", "grep", new JsonObject { ["pattern"] = "def helper" }),
+                ScriptedModelServer.Text("helper doubles its argument."),
+            ]);
+            Providers(model.Url);
+
+            var exit = await Vise(["research", "--zone", "trees", "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider, "--workspace", shop.Root]);
+
+            var requests = model.Requests;
+            Assert.Equal(0, exit);
+            Assert.Contains("ext/lib/", requests[0], StringComparison.Ordinal);
+            Assert.Contains("ext/lib/util/helper.py:1-2 function helper", requests[1], StringComparison.Ordinal);
+            Assert.Contains("return x * 2", requests[2], StringComparison.Ordinal);
+            Assert.Contains("no matches", requests[3], StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(library, recursive: true);
         }
     }
 
@@ -109,13 +141,12 @@ public sealed class TestTaskTests : IDisposable
         shop.Repo.Git("clone", "-q", shop.Root, target);
     }
 
-    private async Task RunTestTask(JsonObject config, IReadOnlyDictionary<string, string>? extraFiles = null, Action<ShopRepository>? seed = null)
+    private async Task RunTestTask(JsonObject config, IReadOnlyDictionary<string, string>? extraFiles = null)
     {
         using var shop = ShopRepository.Create(config, extraFiles);
         Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
         shop.Repo.Commit();
         var baseRevision = shop.Repo.Git("rev-parse", "HEAD").Trim();
-        seed?.Invoke(shop);
         using var model = new ScriptedModelServer(Agent);
         Providers(model.Url);
 

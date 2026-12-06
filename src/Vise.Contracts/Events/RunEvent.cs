@@ -48,7 +48,9 @@ public sealed record PromptFiles(DateTimeOffset Ts, string Part, IReadOnlyList<P
 public sealed record PromptFile(string Path, string Hash, long Bytes);
 
 /// <param name="Source"><c>cache</c>, <c>built</c>, or <c>waited</c> when another run was building it.</param>
-public sealed record CodeIndexReady(DateTimeOffset Ts, string Source, int Files, int Reused, int Parsed, long Ms, long WaitedMs) : RunEvent(Ts);
+/// <param name="Tree"><c>workspace</c>, or the name of a reference tree.</param>
+public sealed record CodeIndexReady(DateTimeOffset Ts, string Source, int Files, int Reused, int Parsed, long Ms, long WaitedMs, string Tree = "workspace")
+    : RunEvent(Ts);
 
 public sealed record FinalAnswer(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 

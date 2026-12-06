@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Index;
 using Vise.CodeIntel.Languages;
@@ -10,10 +9,14 @@ using Vise.Workspace;
 
 namespace Vise.Cli.Running;
 
-/// <summary>The code index of a project: its base from the live folder through the shared cache, the work's changes on top.</summary>
+/// <summary>
+/// The code index of a project: its base from the live folder and from each reference tree (under <c>ext/&lt;name&gt;/</c>),
+/// each through the shared cache, and the work's changes on top.
+/// </summary>
 internal static class CodeIndexes
 {
     private const long Megabyte = 1024 * 1024;
+    private const string Workspace = "workspace";
 
     /// <param name="changes">The work's changed files: path to content, or null for a deleted file.</param>
     /// <param name="journal">Changes another run applied to the live folder for a build; the index reads the originals.</param>
@@ -23,53 +26,35 @@ internal static class CodeIndexes
     {
         var catalog = LanguageCatalog.Load(Path.Combine(project.ViseDir, "languages"));
         var builder = new IndexBuilder(catalog, text);
-        TreeIndex Base()
+        var store = new IndexStore(Path.Combine(project.ViseDir, "cache", "index"), config.Code.CacheLimitMegabytes * Megabyte);
+        TreeIndex Index(string name, WorkingCopyTracker tracker, AppliedChanges? applied)
         {
-            var store = new IndexStore(Path.Combine(project.ViseDir, "cache", "index"), config.Code.CacheLimitMegabytes * Megabyte);
-            var (index, stats) = store.GetOrBuild(Sources(project, catalog, journal), builder, cancellationToken);
+            var sources = LiveFiles.Scan(tracker, p => catalog.ForFile(p) is not null, WorkSessions.Objects(project), applied)
+                .Select(f => new SourceFile(f.Path, f.Hash, f.Read)).ToList();
+            var (index, stats) = store.GetOrBuild(sources, builder, cancellationToken);
             runner.Record(new CodeIndexReady(DateTimeOffset.UtcNow, stats.Source, stats.Files, stats.Reused, stats.Parsed,
-                (long)stats.Elapsed.TotalMilliseconds, (long)stats.Waited.TotalMilliseconds));
+                (long)stats.Elapsed.TotalMilliseconds, (long)stats.Waited.TotalMilliseconds, name));
             return index;
         }
 
-        return new CodeIndex(Base, changes, read, builder);
-    }
-
-    private static List<SourceFile> Sources(ProjectPaths project, LanguageCatalog catalog, AppliedChanges? journal)
-    {
-        var tracker = new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "tracker.bin"));
-        var read = new ConcurrentDictionary<string, byte[]>(StringComparer.Ordinal);
-        var scanned = tracker.Scan(onRead: (path, content) =>
+        TreeIndex Base()
         {
-            if (catalog.ForFile(path) is not null)
+            var workspace = Index(Workspace, new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "tracker.bin")), journal);
+            if (config.Trees.Count == 0)
             {
-                read[path] = content;
-            }
-        });
-        var originals = journal is { Active: true } ? journal.Read().ToDictionary(c => c.Path, StringComparer.Ordinal) : [];
-        var objects = WorkSessions.Objects(project);
-        var sources = new List<SourceFile>();
-        foreach (var (path, file) in scanned)
-        {
-            if (catalog.ForFile(path) is null)
-            {
-                continue;
+                return workspace;
             }
 
-            if (originals.TryGetValue(path, out var original))
+            var files = workspace.Files.ToList();
+            foreach (var (name, root) in ReferenceTrees.Roots(project, config))
             {
-                if (original.Hash is { } hash)
-                {
-                    sources.Add(new SourceFile(path, hash, () => objects.Get(hash)));
-                }
-
-                continue;
+                var tracker = new WorkingCopyTracker(root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "trees", name, "tracker.bin"));
+                files.AddRange(Index(name, tracker, null).Files.Select(f => f with { Path = $"{ExternalTrees.Prefix}{name}/{f.Path}" }));
             }
 
-            var full = Path.Combine(project.Root, path);
-            sources.Add(new SourceFile(path, file.Hash, () => read.TryRemove(path, out var content) ? content : File.ReadAllBytes(full)));
+            return new TreeIndex(files);
         }
 
-        return sources;
+        return new CodeIndex(Base, changes, read, builder);
     }
 }

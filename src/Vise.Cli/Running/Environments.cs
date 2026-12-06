@@ -52,11 +52,20 @@ internal static class Environments
                 return new ScriptEnvironment(config.Environment, Script(config, settings), project.Root, Path.GetFileName(sessionDir), commands);
             case SshKind:
                 return new SshEnvironment(config.Environment, Ssh(config, settings), Journal(project, config), WorkSessions.Objects(project),
-                    new CommandRunner(TimeProvider.System), commands, notify, TimeProvider.System);
+                    new CommandRunner(TimeProvider.System), commands, notify, TimeProvider.System, BaseFiles(project, config, settings));
             default:
                 throw new ConfigException($"unknown environment kind '{settings.Kind}'; known: {LocalKind}, {ScriptKind}, {SshKind}");
         }
     }
+
+    private static Func<IReadOnlyList<LiveFile>>? BaseFiles(ProjectPaths project, ProjectConfig config, EnvironmentConfig settings) => settings.Sync switch
+    {
+        "none" => null,
+        "manifest" => () => LiveFiles.Scan(
+            new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "base.bin")),
+            _ => true, WorkSessions.Objects(project)),
+        var other => throw new ConfigException($"environment '{config.Environment}': unknown sync '{other}'; known: none, manifest"),
+    };
 
     private static string Script(ProjectConfig config, EnvironmentConfig settings)
     {

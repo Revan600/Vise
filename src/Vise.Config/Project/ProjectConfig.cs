@@ -17,6 +17,9 @@ public sealed record ProjectConfig
 
     public CodeConfig Code { get; set; } = new();
 
+    /// <summary>Read-only reference trees the agent sees under <c>ext/&lt;name&gt;/</c>: name to folder, relative to the project root.</summary>
+    public Dictionary<string, string> Trees { get; set; } = [];
+
     public PromptsConfig Prompts { get; set; } = new();
 }
 
@@ -73,6 +76,12 @@ public sealed record EnvironmentConfig
 
     /// <summary>For <c>ssh</c>: the pinned host key, <c>SHA256:...</c>; a run without it fails and names the key the host presents.</summary>
     public string? HostKey { get; init; }
+
+    /// <summary>
+    /// For <c>ssh</c>: <c>none</c> when the remote area is kept at the project's base by other means; <c>manifest</c> to
+    /// bring it there before each run, uploading what changed since the last sync.
+    /// </summary>
+    public string Sync { get; set; } = "none";
 }
 
 public sealed record CommandConfig

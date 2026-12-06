@@ -67,10 +67,11 @@ internal static class RunCommand
         var environment = Environments.Create(project, config, sessionDir, runner.Warn);
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
         var text = new SourceText(config.Code.FallbackEncodings);
+        var files = ReferenceTrees.Mount(session.Files, project, config);
         var code = CodeIndexes.Create(project, config, text,
             () => session.Files.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : session.Files.Read(c.Key), StringComparer.Ordinal),
-            path => session.Files.FileExists(path) ? session.Files.Read(path) : null, readerJournal, runner, cancellationToken);
-        ITool[] tools = [.. ToolSets.Implement(session.Files, session, code, text), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
+            path => files.FileExists(path) ? files.Read(path) : null, readerJournal, runner, cancellationToken);
+        ITool[] tools = [.. ToolSets.Implement(files, session, code, text), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
         var baseKey = $"{revision}|{string.Join(',', localChanges)}";
         var gates = Gates.Create(project, config, tests, session, baseKey);
         if (tests is null)

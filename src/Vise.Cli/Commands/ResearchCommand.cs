@@ -36,7 +36,7 @@ internal static class ResearchCommand
         var project = new ProjectPaths(workspace.FullName);
         using var runner = new AgentRunner(provider, project.SessionDir(zone));
         var config = ProjectConfigLoader.Load(project.ViseDir);
-        var files = new DirectoryFiles(project.Root, WorkSessions.Paths);
+        var files = ReferenceTrees.Mount(new DirectoryFiles(project.Root, WorkSessions.Paths), project, config);
         var text = new SourceText(config.Code.FallbackEncodings);
         var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
             journal: null, runner, cancellationToken);

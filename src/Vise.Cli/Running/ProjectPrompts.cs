@@ -28,6 +28,11 @@ internal sealed class ProjectPrompts(ProjectPaths project, ProjectConfig config,
             text = $"{core}\n\n# Project rules\n\n{expanded.Text.Trim()}";
         }
 
+        if (ReferenceTrees.Describe(project, config) is { Length: > 0 } trees)
+        {
+            text = $"{text}\n\n{trees.Trim()}";
+        }
+
         runner.Record(new PromptFiles(DateTimeOffset.UtcNow, "system", files));
         return text;
     }

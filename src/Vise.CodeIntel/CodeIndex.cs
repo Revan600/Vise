@@ -18,6 +18,7 @@ public readonly record struct Reference(string Path, int Line, string Text, bool
 /// </summary>
 public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read, IndexBuilder builder)
 {
+    private const string ExternalPrefix = "ext/";
     private static readonly string[] Separators = ["::", "."];
     private static readonly string[] MemberAccess = [".", "->", "?."];
     private static readonly string[] Assignments = ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "??=", "||=", "&&=", ":=", "**=", "//=", ".="];
@@ -81,7 +82,11 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
             ? []
             : Find(query).Where(a => a.Definition.MinArguments >= 0).Select(a => (a.Definition.MinArguments, a.Definition.MaxArguments)).ToList();
         var result = new List<Reference>();
-        foreach (var path in Paths().Where(p => under.Length == 0 || p == under || p.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        // Reference trees are searched only when asked for by path: they can be far larger than the workspace.
+        var paths = Paths().Where(p => under.Length == 0
+            ? !p.StartsWith(ExternalPrefix, StringComparison.Ordinal)
+            : p == under || p.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal));
+        foreach (var path in paths.Order(StringComparer.Ordinal))
         {
             if (result.Count >= limit || read(path) is not { } bytes || builder.Catalog.ForFile(path) is not { } language)
             {

@@ -80,6 +80,29 @@ public sealed class SshEnvironmentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_manifest_sync_brings_the_area_to_the_base_uploading_only_what_changed()
+    {
+        var notes = new List<string>();
+        var baseFiles = new List<LiveFile>
+        {
+            new("a.txt", "h1", () => "one"u8.ToArray()),
+            new("dir/b.txt", "h2", () => "two"u8.ToArray()),
+            new("gone.txt", "h3", () => "old"u8.ToArray()),
+        };
+        SshEnvironment Synced() => new("ssh", Settings, Journal, Objects, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"),
+            notes.Add, TimeProvider.System, () => baseFiles);
+
+        await Synced().RunAsync(new Dictionary<string, byte[]?>(), [Command("true")], Path.Combine(state, "results"), Token);
+        baseFiles[0] = new LiveFile("a.txt", "h1b", () => "ONE"u8.ToArray());
+        baseFiles.RemoveAt(2);
+        var run = await Synced().RunAsync(new Dictionary<string, byte[]?>(), [Command("cat a.txt dir/b.txt; test ! -e gone.txt")], Path.Combine(state, "results"), Token);
+
+        Assert.True(run.Commands[0].Succeeded, run.Commands[0].Tail);
+        Assert.Equal("ONEtwo", run.Commands[0].Tail.Trim());
+        Assert.Equal(["3 uploaded, 0 deleted", "1 uploaded, 1 deleted"], notes.Select(n => n[(n.IndexOf(": ", StringComparison.Ordinal) + 2)..]));
+    }
+
+    [Fact]
     public async Task A_command_past_its_limit_is_stopped_with_everything_it_started()
     {
         Seed(("keep.txt", "k"));

@@ -68,13 +68,6 @@ public sealed class ShopRepository : IDisposable
         ["timeoutMinutes"] = 5,
     };
 
-    /// <summary>Every file of the shop except Vise's own, for seeding a remote build area.</summary>
-    public IEnumerable<(string Path, byte[] Content)> SourceFiles() =>
-        Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)
-            .Select(f => Path.GetRelativePath(Root, f).Replace('\\', '/'))
-            .Where(p => !p.StartsWith(".git/", StringComparison.Ordinal) && !p.StartsWith(".vise/", StringComparison.Ordinal))
-            .Select(p => (p, File.ReadAllBytes(Path.Combine(Root, p))));
-
     public void Dispose() => Repo.Dispose();
 
     private void Write(string path, string content)
