@@ -123,4 +123,23 @@ public sealed class DoNotTouchGateTests
     {
         Assert.True((await Gate(Diff(path, line, text)).CheckAsync(report, Token)).Passed);
     }
+
+    [Fact]
+    public async Task Removing_one_of_two_namesakes_is_caught()
+    {
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        const string auth = "class Auth:\n    def check(self):\n        return 1\n";
+        const string order = "class Order:\n    def check(self):\n        return 2\n";
+        var tree = new TreeIndex([
+            builder.Parse("src/auth.py", "h", Encoding.UTF8.GetBytes(auth), catalog.ForFile("a.py")!),
+            builder.Parse("src/order.py", "h", Encoding.UTF8.GetBytes(order), catalog.ForFile("a.py")!)]);
+        var changes = new Dictionary<string, byte[]?> { ["src/auth.py"] = null };
+        var code = new CodeIndex(() => tree, () => changes, p => changes.TryGetValue(p, out var c) ? c : null, builder);
+        const string diff = "diff --git a/src/auth.py b/src/auth.py\ndeleted file mode 100644\n--- a/src/auth.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-class Auth:\n-    def check(self):\n-        return 1\n";
+
+        var verdict = await new DoNotTouchGate(Only("`check`"), new FakeWorkChanges { DiffText = diff }, code).CheckAsync("STATUS: done", Token);
+
+        Assert.Contains("`check`: you remove or rename its definition at src/auth.py:2", verdict.Feedback);
+    }
 }

@@ -97,14 +97,14 @@ public sealed partial class DoNotTouchGate(string brief, IWorkChanges work, Code
     // longer has (a deleted file, a renamed member): either changes what the brief keeps.
     private IEnumerable<string> DefinitionsTouched(string item, IReadOnlyList<FileDiff> files)
     {
-        if (code.Find(item).Count == 0)
+        // Each definition the base has, by file and full name, that the work has fewer of: one of two namesakes counts too.
+        var now = code.Find(item).GroupBy(a => (a.File.Path, a.Definition.Qualified)).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var same in code.FindAtBase(item).GroupBy(a => (a.File.Path, a.Definition.Qualified)))
         {
-            foreach (var gone in code.FindAtBase(item))
+            foreach (var gone in same.Skip(now.GetValueOrDefault(same.Key)))
             {
                 yield return $"`{item}`: you remove or rename its definition at {gone.File.Path}:{gone.Definition.Line}";
             }
-
-            yield break;
         }
 
         foreach (var file in files)
