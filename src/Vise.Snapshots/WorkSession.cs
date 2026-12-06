@@ -72,6 +72,8 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
     }
 
     /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
+    public bool Restore(string path) => overlay.Restore(path);
+
     public SnapshotSummary? SnapshotIfChanged(string message)
     {
         var previous = (snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot")).Changes;

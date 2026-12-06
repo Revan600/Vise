@@ -31,4 +31,6 @@ public sealed class FakeWorkChanges : IWorkChanges
     public byte[]? BaseContent(string path) => Base.GetValueOrDefault(path);
 
     public MergedWork MergeOntoLatestBase() => new(Pending, Conflicts);
+
+    public bool Restore(string path) => Pending.Remove(path);
 }

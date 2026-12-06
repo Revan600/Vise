@@ -21,7 +21,7 @@ internal static class ToolSets
     public static ITool[] Implement(IWorkspaceFiles files, IWorkChanges work, CodeIndex code, SourceText text) =>
     [
         .. Read(files, code, text),
-        new EditTool(files, text), new WriteTool(files, text), new DeleteTool(files), new RenameTool(files),
-        new ChangesTool(work), new SnapshotTool(work),
+        new EditTool(files, text), new ReplaceInFilesTool(files, text), new WriteTool(files, text), new DeleteTool(files), new RenameTool(files),
+        new RestoreTool(files, work), new ChangesTool(work), new SnapshotTool(work),
     ];
 }

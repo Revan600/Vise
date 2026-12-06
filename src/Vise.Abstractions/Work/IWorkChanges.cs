@@ -23,4 +23,7 @@ public interface IWorkChanges
 
     /// <summary>The work merged onto the workspace as it is now, for files the workspace changed meanwhile.</summary>
     MergedWork MergeOntoLatestBase();
+
+    /// <summary>Drops the work's change to a path, which reads from the workspace again; false when the work never touched it.</summary>
+    bool Restore(string path);
 }

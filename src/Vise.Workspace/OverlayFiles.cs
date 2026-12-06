@@ -94,6 +94,25 @@ public sealed class OverlayFiles : IWorkspaceFiles
         Save();
     }
 
+    /// <summary>Drops the layer's version of a path, so it reads from the live folder again; false when the layer never touched it.</summary>
+    public bool Restore(string path)
+    {
+        var p = paths.Normalize(path);
+        if (!state.Base.ContainsKey(p))
+        {
+            return false;
+        }
+
+        if (File.Exists(Layer(p)))
+        {
+            File.Delete(Layer(p));
+        }
+
+        state.Deleted.Remove(p);
+        Save();
+        return true;
+    }
+
     /// <summary>Hash of each changed path's base content, or null when the folder had no such file.</summary>
     public IReadOnlyDictionary<string, string?> BaseHashes => state.Base;
 
