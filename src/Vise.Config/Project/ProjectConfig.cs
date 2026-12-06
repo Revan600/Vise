@@ -16,6 +16,20 @@ public sealed record ProjectConfig
     public List<string> Gates { get; set; } = ["full-run", "test-changes"];
 
     public CodeConfig Code { get; set; } = new();
+
+    public PromptsConfig Prompts { get; set; } = new();
+}
+
+/// <summary>How prompt Markdown is assembled (<c>@path</c> includes).</summary>
+public sealed record PromptsConfig
+{
+    /// <summary>Folders includes may read besides the project and <c>~/.vise</c>; relative to the project root.</summary>
+    public List<string> IncludeRoots { get; set; } = [];
+
+    public int MaxDepth { get; set; } = 8;
+
+    /// <summary>The most characters one expanded prompt part may have.</summary>
+    public int MaxChars { get; set; } = 400_000;
 }
 
 /// <summary>The code index behind the symbols, find and refs tools.</summary>

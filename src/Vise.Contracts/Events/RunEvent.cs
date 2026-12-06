@@ -13,6 +13,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(GateChecked), "gate")]
 [JsonDerivedType(typeof(RunnerEnd), "runner_end")]
 [JsonDerivedType(typeof(CodeIndexReady), "code_index")]
+[JsonDerivedType(typeof(PromptFiles), "prompt_files")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
     public const int SchemaVersion = 1;
@@ -39,6 +40,12 @@ public sealed record ToolCalled(DateTimeOffset Ts, int Step, string Tool, string
 public sealed record ToolReturned(DateTimeOffset Ts, int Step, string Tool, bool IsError, int Chars) : RunEvent(Ts);
 
 public sealed record RunWarning(DateTimeOffset Ts, string Text) : RunEvent(Ts);
+
+/// <summary>What a part of the prompt (<c>system</c>, <c>brief</c>) was built from; a bench compares variants by these hashes.</summary>
+public sealed record PromptFiles(DateTimeOffset Ts, string Part, IReadOnlyList<PromptFile> Files) : RunEvent(Ts);
+
+/// <param name="Path">A file, or <c>core:&lt;mode&gt;</c> for a prompt built into Vise.</param>
+public sealed record PromptFile(string Path, string Hash, long Bytes);
 
 /// <param name="Source"><c>cache</c>, <c>built</c>, or <c>waited</c> when another run was building it.</param>
 public sealed record CodeIndexReady(DateTimeOffset Ts, string Source, int Files, int Reused, int Parsed, long Ms, long WaitedMs) : RunEvent(Ts);

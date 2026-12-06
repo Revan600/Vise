@@ -38,7 +38,8 @@ internal static class ResearchCommand
         var files = new DirectoryFiles(project.Root, WorkSessions.Paths);
         var code = CodeIndexes.Create(project, config, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
             journal: null, runner, cancellationToken);
-        var result = await runner.RunAsync(zone, "research", ProjectPrompts.System(PromptLibrary.Research, project), ProjectPrompts.Brief(brief),
+        var prompts = new ProjectPrompts(project, config, runner);
+        var result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
             ToolSets.Read(files, code), ToolAccess.Read, cancellationToken);
         var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
         await runner.FinishAsync(status, result, [], cancellationToken);

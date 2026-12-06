@@ -5,10 +5,18 @@ namespace Vise.Prompts.Tests;
 public sealed class MarkdownIncludesTests : IDisposable
 {
     private readonly TempWorkspace folder = new();
+    private readonly TempWorkspace outside = new();
 
-    public void Dispose() => folder.Dispose();
+    public void Dispose()
+    {
+        folder.Dispose();
+        outside.Dispose();
+    }
 
-    private string Expand(string text) => MarkdownIncludes.Expand(text, folder.Root);
+    private MarkdownIncludes Includes(int maxDepth = MarkdownIncludes.DefaultMaxDepth, int maxChars = MarkdownIncludes.DefaultMaxChars) =>
+        new([folder.Root], maxDepth, maxChars);
+
+    private string Expand(string text) => Includes().Expand(text, folder.Root).Text;
 
     [Fact]
     public void A_whole_file_is_included_and_its_own_includes_are_relative_to_it()
@@ -32,6 +40,12 @@ public sealed class MarkdownIncludesTests : IDisposable
     [InlineData("text @missing.md")]
     public void Lines_that_are_not_a_lone_reference_stay_as_they_are(string text) => Assert.Equal(text, Expand(text));
 
+    [Fact]
+    public void A_backslash_keeps_a_line_that_starts_with_at_as_text()
+    {
+        Assert.Equal("@mention stays\n  @indented too", Expand("\\@mention stays\n  \\@indented too"));
+    }
+
     [Theory]
     [InlineData("@missing.md", "no file")]
     [InlineData("@self.md", "includes itself")]
@@ -42,5 +56,44 @@ public sealed class MarkdownIncludesTests : IDisposable
         folder.With("self.md", "@self.md");
 
         Assert.Contains(reason, Assert.Throws<MarkdownIncludeException>(() => Expand(text)).Message);
+    }
+
+    [Fact]
+    public void Includes_may_not_read_outside_the_roots()
+    {
+        outside.With("secret.md", "s");
+        var relative = Path.GetRelativePath(folder.Root, Path.Combine(outside.Root, "secret.md")).Replace('\\', '/');
+
+        Assert.Contains("outside the folders", Assert.Throws<MarkdownIncludeException>(() => Expand("@" + relative)).Message);
+    }
+
+    [Fact]
+    public void Nesting_and_size_have_limits()
+    {
+        folder.With("1.md", "@2.md").With("2.md", "@3.md").With("3.md", "deep").With("big.md", new string('x', 500));
+
+        Assert.Equal("deep", Includes(maxDepth: 3).Expand("@1.md", folder.Root).Text);
+        Assert.Contains("deeper than 2", Assert.Throws<MarkdownIncludeException>(() => Includes(maxDepth: 2).Expand("@1.md", folder.Root)).Message);
+        Assert.Contains("passes 100 characters", Assert.Throws<MarkdownIncludeException>(() => Includes(maxChars: 100).Expand("@big.md", folder.Root)).Message);
+    }
+
+    [Fact]
+    public void Every_file_read_is_listed_once_with_its_hash()
+    {
+        folder.With("brief.md", "@a.md\n@a.md#T\n@b.md").With("a.md", "# T\na").With("b.md", "b");
+
+        var expanded = Includes().ExpandFile(Path.Combine(folder.Root, "brief.md"));
+
+        Assert.Equal(["brief.md", "a.md", "b.md"], expanded.Files.Select(f => Path.GetFileName(f.Path)));
+        Assert.All(expanded.Files, f => Assert.Equal(16, f.Hash.Length));
+        Assert.Equal(5, expanded.Files[1].Bytes);
+    }
+
+    [Fact]
+    public void The_outline_skips_fenced_code()
+    {
+        Assert.Equal(
+            ["1 1 Top", "2 5 Sub"],
+            MarkdownSections.Outline("# Top\n```\n# not a heading\n```\n## Sub\ntext").Select(h => $"{h.Level} {h.Line} {h.Title}"));
     }
 }
