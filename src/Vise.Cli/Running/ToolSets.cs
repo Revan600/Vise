@@ -3,11 +3,13 @@ using Vise.Abstractions.Vcs;
 using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Text;
+using Vise.Config.Project;
 using Vise.Tools.Code;
 using Vise.Tools.Docs;
 using Vise.Tools.Edit;
 using Vise.Tools.Files;
 using Vise.Tools.History;
+using Vise.Tools.Registry;
 using Vise.Tools.Work;
 
 namespace Vise.Cli.Running;
@@ -17,25 +19,52 @@ internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, Source
 {
     /// <summary>The project's own tools of a mode, given the built-in names they may not take.</summary>
     public Func<string, IReadOnlySet<string>, IReadOnlyList<ITool>> Project { get; init; } = (_, _) => [];
+
+    /// <summary>The built-in tools as the project configures them.</summary>
+    public ToolsConfig Settings { get; init; } = new();
+
+    public Action<string> Warn { get; init; } = _ => { };
 }
 
 /// <summary>The built-in tools, grouped by what a mode needs.</summary>
 internal static class ToolSets
 {
     /// <summary>A researcher reads.</summary>
-    public static ITool[] Read(ToolContext c) => [.. Reading(c), .. c.Project("research", BuiltIn(c))];
+    public static ITool[] Read(ToolContext c) => [.. Configured(c, Reading(c)), .. c.Project("research", BuiltIn(c))];
 
     /// <summary>A reviewer reads, and sees the work's diff; it changes nothing.</summary>
-    public static ITool[] Review(ToolContext c, IWorkChanges work) => [.. Reading(c), new ChangesTool(work), .. c.Project("review", BuiltIn(c))];
+    public static ITool[] Review(ToolContext c, IWorkChanges work) =>
+        [.. Configured(c, [.. Reading(c), new ChangesTool(work)]), .. c.Project("review", BuiltIn(c))];
 
-    public static ITool[] Implement(ToolContext c, IWorkChanges work) => [.. Implementing(c, work), .. c.Project("implement", BuiltIn(c))];
+    public static ITool[] Implement(ToolContext c, IWorkChanges work) => [.. Configured(c, Implementing(c, work)), .. c.Project("implement", BuiltIn(c))];
 
+    // A disabled built-in name is free for a project tool, so a project can replace a built-in tool with its own.
     private static HashSet<string> BuiltIn(ToolContext c) =>
-        [.. Implementing(c, new NoWork()).Select(t => t.Schema.Name)];
+        [.. Implementing(c, new NoWork()).Select(t => t.Schema.Name).Except(c.Settings.Disable)];
+
+    /// <summary>The project's changes to the built-in tools: some left out, some described its way.</summary>
+    private static IEnumerable<ITool> Configured(ToolContext c, ITool[] tools)
+    {
+        var names = Implementing(c, new NoWork()).Select(t => t.Schema.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var unknown in c.Settings.Disable.Concat(c.Settings.Describe.Keys).Where(n => !names.Contains(n)).Distinct())
+        {
+            c.Warn($"tools: no built-in tool {unknown}");
+        }
+
+        foreach (var tool in tools)
+        {
+            if (c.Settings.Disable.Contains(tool.Schema.Name))
+            {
+                continue;
+            }
+
+            yield return c.Settings.Describe.TryGetValue(tool.Schema.Name, out var text) ? new DescribedTool(tool, text) : tool;
+        }
+    }
 
     private static ITool[] Reading(ToolContext c) =>
     [
-        new ReadTool(c.Files, c.Text), new GrepTool(c.Files, c.Text), new FilesTool(c.Files),
+        new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files),
         new MarkdownOutlineTool(c.Files, c.Text), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
         new SymbolsTool(c.Files, c.Code), new FindTool(c.Code), new RefsTool(c.Files, c.Code), new WritersTool(c.Files, c.Code),
         new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision),

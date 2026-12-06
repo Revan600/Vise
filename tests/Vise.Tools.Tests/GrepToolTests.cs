@@ -1,0 +1,194 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Tools;
+using Vise.CodeIntel;
+using Vise.CodeIntel.Index;
+using Vise.CodeIntel.Languages;
+using Vise.CodeIntel.Text;
+using Vise.TestSupport;
+using Vise.Tools.Files;
+using Vise.Workspace;
+
+namespace Vise.Tools.Tests;
+
+public sealed class GrepToolTests : IDisposable
+{
+    private readonly TempWorkspace workspace = new();
+
+    public void Dispose() => workspace.Dispose();
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private DirectoryFiles Files => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
+
+    private Task<ToolOutcome> Grep(JsonObject input, GrepOptions? options = null, bool cards = false) =>
+        new GrepTool(Files, null, cards ? Index() : null, options).InvokeAsync(input, Token);
+
+    // The workspace's code as the run's index would see it.
+    private CodeIndex Index()
+    {
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var files = Files;
+        var parsed = files.Files("").Where(p => catalog.ForFile(p) is not null).Select(p => builder.Parse(p, "h", files.Read(p), catalog.ForFile(p)!));
+        var tree = new TreeIndex([.. parsed]);
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => files.FileExists(p) ? files.Read(p) : null, builder);
+    }
+
+    private static string Numbered(int count, Func<int, string> line) => string.Join('\n', Enumerable.Range(1, count).Select(line)) + "\n";
+
+    [Fact]
+    public async Task Context_marks_the_lines_around_and_separates_the_groups()
+    {
+        workspace.With("a.txt", Numbered(9, n => n is 2 or 8 ? $"hit {n}" : $"line {n}"));
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "hit", ["context"] = 1 });
+
+        Assert.Equal("a.txt-1- line 1\na.txt:2: hit 2\na.txt-3- line 3\n--\na.txt-7- line 7\na.txt:8: hit 8\na.txt-9- line 9\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task Each_file_shows_its_first_matches_and_the_note_counts_the_rest()
+    {
+        workspace.With("many.txt", Numbered(30, n => $"hit {n}")).With("few.txt", "hit\n");
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "hit" }, new GrepOptions { MaxPerFile = 5 });
+
+        Assert.Contains("few.txt:1: hit\n", outcome.Content);
+        Assert.Contains("many.txt:5: hit 5\n", outcome.Content);
+        Assert.DoesNotContain("many.txt:6:", outcome.Content);
+        Assert.Contains("[only the first 5 matches per file are shown; all of them: many.txt: 30 matches]", outcome.Content);
+    }
+
+    [Fact]
+    public async Task A_search_over_the_budget_answers_with_matches_per_file_and_the_first_ones()
+    {
+        for (var i = 0; i < 6; i++)
+        {
+            workspace.With($"f{i}.txt", Numbered(10 + i, n => $"hit {new string('x', 80)} {n}"));
+        }
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "hit" }, new GrepOptions { BudgetChars = 3_000 });
+
+        Assert.StartsWith("Too many results (75 matches in 6 files)", outcome.Content);
+        Assert.Contains("    15  f5.txt\n", outcome.Content);
+        Assert.Contains("First matches:\nf0.txt:1: hit", outcome.Content);
+        Assert.EndsWith("[...]\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task Context_that_does_not_fit_is_left_out_when_the_lines_alone_fit()
+    {
+        workspace.With("a.txt", Numbered(200, n => n % 20 == 0 ? $"hit {n}" : $"filler line {new string('y', 60)}"));
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "hit", ["context"] = 10 }, new GrepOptions { BudgetChars = 2_000 });
+
+        Assert.StartsWith("[context left out", outcome.Content);
+        Assert.Contains("a.txt:20: hit 20\n", outcome.Content);
+        Assert.DoesNotContain("filler", outcome.Content);
+    }
+
+    [Fact]
+    public async Task A_yaml_match_names_the_block_it_stands_in()
+    {
+        workspace.With("tree.yaml", "branches:\n  - label: flee\n    when: hp_low\n  - label: fight\n    when: enemy_near\ntests:\n  - name: runs away\n    when: hp_low\n");
+        var rule = new AnnotationRule { Keys = ["label", "name"], Label = "branch", Sections = new() { ["tests"] = "test" } };
+
+        var configured = await Grep(new JsonObject { ["pattern"] = "hp_low" }, new GrepOptions { Annotate = [rule] });
+        var plain = await Grep(new JsonObject { ["pattern"] = "hp_low" });
+        var none = await Grep(new JsonObject { ["pattern"] = "hp_low" }, new GrepOptions { Annotate = [] });
+
+        Assert.Equal("tree.yaml:3:     when: hp_low   <- branch flee\ntree.yaml:8:     when: hp_low   <- test runs away\n", configured.Content);
+        Assert.Contains("tree.yaml:3:     when: hp_low   <- flee\n", plain.Content);
+        Assert.Equal("tree.yaml:3:     when: hp_low\ntree.yaml:8:     when: hp_low\n", none.Content);
+    }
+
+    [Fact]
+    public async Task A_yaml_match_outside_any_named_block_names_its_top_level_key()
+    {
+        workspace.With("cfg.yaml", "limits:\n  bulk: 10\nname: shop\n");
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "bulk" });
+
+        Assert.Equal("cfg.yaml:2:   bulk: 10   <- limits\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task A_glob_without_a_slash_matches_the_file_name_in_any_folder()
+    {
+        workspace.With("src/deep/a.cs", "Total\n").With("src/b.py", "Total\n").With("c.md", "Total\n");
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "Total", ["glob"] = "*.{cs,py}" });
+
+        Assert.Equal("src/b.py:1: Total\nsrc/deep/a.cs:1: Total\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task No_matches_says_where_the_pattern_is_one_step_away()
+    {
+        workspace.With("src/a.txt", "Bulk rate\n").With("docs/b.txt", "other\n");
+
+        var anyCase = await Grep(new JsonObject { ["pattern"] = "BULK" });
+        var elsewhere = await Grep(new JsonObject { ["pattern"] = "Bulk", ["path"] = "docs" });
+
+        Assert.Equal("no matches\n[with ignore_case there are: 1 match - src/a.txt (1)]", anyCase.Content);
+        Assert.Equal("no matches\n[outside the path and glob you gave, the workspace has: 1 match - src/a.txt (1)]", elsewhere.Content);
+    }
+
+    [Fact]
+    public async Task More_patterns_are_answered_in_one_call_under_their_own_heads()
+    {
+        workspace.With("a.txt", "alpha\nbeta\n");
+
+        var outcome = await Grep(new JsonObject { ["pattern"] = "alpha", ["more_patterns"] = new JsonArray("beta", "gamma") });
+
+        Assert.Equal("=== alpha\na.txt:1: alpha\n\n=== beta\na.txt:2: beta\n\n=== gamma\nno matches\n\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task Fixed_string_takes_the_pattern_literally_and_a_missing_path_is_an_error()
+    {
+        workspace.With("a.txt", "a.b(c)\naxb\n");
+
+        var literal = await Grep(new JsonObject { ["pattern"] = "a.b(c)", ["fixed_string"] = true });
+        var missing = await Grep(new JsonObject { ["pattern"] = "a", ["path"] = "nowhere" });
+
+        Assert.Equal("a.txt:1: a.b(c)\n", literal.Content);
+        Assert.True(missing.IsError);
+    }
+
+    [Fact]
+    public async Task A_bare_name_returns_its_symbol_card_and_raw_returns_lines()
+    {
+        workspace.With("src/Prices.cs", "class Prices\n{\n    int Total(int n) => n * 2;\n}\n");
+        workspace.With("src/Cart.cs", "class Cart\n{\n    void Pay(Prices p)\n    {\n        var t = p.Total(3);\n    }\n}\n");
+        workspace.With("docs/prices.md", "Total is twice the count.\n");
+
+        var card = await Grep(new JsonObject { ["pattern"] = "Total" }, cards: true);
+        var raw = await Grep(new JsonObject { ["pattern"] = "Total", ["raw"] = true }, cards: true);
+
+        Assert.StartsWith("Total: symbol card.", card.Content);
+        Assert.Contains("src/Prices.cs:3", card.Content);
+        Assert.Contains("Used in 1 place:\n  src/Cart.cs:5  in Cart.Pay: var t = p.Total(3);\n", card.Content);
+        Assert.Contains("Mentioned outside code: 1 line:\n  docs/prices.md:1: Total is twice the count.\n", card.Content);
+        Assert.DoesNotContain("symbol card", raw.Content);
+        Assert.Contains("src/Cart.cs:5:         var t = p.Total(3);\n", raw.Content);
+    }
+
+    [Fact]
+    public async Task Several_names_get_a_short_card_each_and_unknown_names_fall_back_to_lines()
+    {
+        workspace.With("src/Prices.cs", "class Prices\n{\n    int Total(int n) => n * 2;\n    int Tax() => Total(1);\n}\n");
+
+        var multi = await Grep(new JsonObject { ["pattern"] = "class Prices|Total|Nothing" }, cards: true);
+        var unknown = await Grep(new JsonObject { ["pattern"] = "Nothing" }, cards: true);
+        var off = await Grep(new JsonObject { ["pattern"] = "Total" }, new GrepOptions { SymbolCards = false }, cards: true);
+
+        Assert.Contains("Prices: defined src/Prices.cs:1-5", multi.Content);
+        Assert.Contains("Total: defined src/Prices.cs:3", multi.Content);
+        Assert.Contains("used in 1 place, most in src/Prices.cs (1)", multi.Content);
+        Assert.Contains("Nothing: not defined in code", multi.Content);
+        Assert.Equal("no matches", unknown.Content);
+        Assert.Equal("src/Prices.cs:3:     int Total(int n) => n * 2;\nsrc/Prices.cs:4:     int Tax() => Total(1);\n", off.Content);
+    }
+}

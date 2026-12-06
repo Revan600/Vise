@@ -49,7 +49,7 @@ internal static class ResearchCommand
         try
         {
             result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
-                ToolSets.Read(new ToolContext(files, code, text, vcs, revision) { Project = SessionContext.ProjectToolsOf(project, config, runner.Warn) }), ToolAccess.Read, control.Token, trim: RunControls.Trim(config));
+                ToolSets.Read(SessionContext.ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn)), ToolAccess.Read, control.Token, trim: RunControls.Trim(config));
         }
         catch (OperationCanceledException) when (control.EndStatus is not null)
         {

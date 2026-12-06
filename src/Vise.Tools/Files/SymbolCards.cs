@@ -1,0 +1,181 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Vise.Abstractions.Tools;
+using Vise.Abstractions.Work;
+using Vise.CodeIntel;
+using Vise.CodeIntel.Index;
+using Vise.CodeIntel.Text;
+using Vise.Workspace;
+
+namespace Vise.Tools.Files;
+
+/// <summary>
+/// grep for a bare name answers with where it is defined and used, each use with the member it stands in: models
+/// search symbols with grep more than with find and refs, so grep gives what those would.
+/// </summary>
+internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code, SourceText text, GrepOptions options)
+{
+    private const int MaxDefinitions = 10;
+    private const int MaxCounted = 5_000;
+    private const int MaxLineChars = 220;
+    private const string External = "ext/";
+
+    /// <summary>Name, Type.Member or Type::Member.</summary>
+    public static bool IsSymbol(string pattern) => Bare().IsMatch(pattern) || Qualified().IsMatch(pattern);
+
+    /// <summary>The card of one name, or null when the code under <paramref name="under"/> defines no such name.</summary>
+    public string? Card(string pattern, string under)
+    {
+        var definitions = Definitions(pattern, under);
+        if (definitions.Count == 0)
+        {
+            return null;
+        }
+
+        var name = LastSegment(pattern);
+        var uses = Uses(name, under, definitions);
+        var card = new StringBuilder($"{pattern}: symbol card. grep with raw true gives plain lines.\nDefined ({definitions.Count}):\n");
+        foreach (var at in definitions.Take(MaxDefinitions))
+        {
+            card.Append("  ").Append(Describe(at)).Append('\n');
+        }
+
+        if (definitions.Count > MaxDefinitions)
+        {
+            card.Append($"  ... {definitions.Count - MaxDefinitions} more definitions not shown\n");
+        }
+
+        var shown = Math.Min(uses.Count, options.CardUses);
+        card.Append(uses.Count == 0 ? "Used: nowhere in code.\n" : $"Used in {Places(uses.Count)}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
+        foreach (var use in uses.Take(shown))
+        {
+            card.Append("  ").Append(use.Line).Append('\n');
+        }
+
+        if (shown < uses.Count)
+        {
+            card.Append($"  ... {uses.Count - shown} more uses not shown (give path to narrow)\n");
+        }
+
+        Mentions(name, under, card);
+        return card.ToString();
+    }
+
+    /// <summary>A short card per name of <c>A|B|C</c>, or null when it is not a list of names or none is defined.</summary>
+    public string? Multi(string pattern, string under)
+    {
+        var names = pattern.Split('|').Select(s => Declaration().Replace(s.Trim(), "")).Where(s => s.Length > 0).Distinct().ToList();
+        if (names.Count is < 2 or > 8 || !names.All(IsSymbol))
+        {
+            return null;
+        }
+
+        var card = new StringBuilder($"{pattern}: one short symbol card per name. grep one name for its full card, raw true for plain lines.\n");
+        var known = 0;
+        foreach (var name in names)
+        {
+            var definitions = Definitions(name, under);
+            if (definitions.Count == 0)
+            {
+                card.Append($"{name}: not defined in code\n");
+                continue;
+            }
+
+            known++;
+            var uses = Uses(LastSegment(name), under, definitions);
+            card.Append($"{name}: defined {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}\n");
+            var byFile = uses.GroupBy(u => u.Path).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ({g.Count()})");
+            card.Append(uses.Count == 0 ? "  used nowhere in code\n" : $"  used in {Places(uses.Count)}, most in {string.Join(", ", byFile)}\n");
+        }
+
+        return known == 0 ? null : card.ToString();
+    }
+
+    private List<DefinitionAt> Definitions(string pattern, string under) =>
+        [.. code.Find(pattern.Replace("::", ".", StringComparison.Ordinal)).Where(a => Under(a.File.Path, under))];
+
+    private List<(string Path, string Line)> Uses(string name, string under, List<DefinitionAt> definitions)
+    {
+        var defined = definitions.Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
+        var uses = new List<(string, string)>();
+        foreach (var r in code.References(name, under, MaxCounted))
+        {
+            if (defined.Contains((r.Path, r.Line)))
+            {
+                continue;
+            }
+
+            var owner = Owner(r.Path, r.Line);
+            uses.Add((r.Path, $"{r.Path}:{r.Line}{(owner is null ? "" : $"  in {owner}")}: {Cut(r.Text.Trim())}"));
+        }
+
+        return uses;
+    }
+
+    // The innermost definition the line stands in.
+    private string? Owner(string path, int line) =>
+        code.File(path)?.Definitions.Where(d => d.Line <= line && line <= d.EndLine).MaxBy(d => d.Line)?.Qualified;
+
+    private void Mentions(string name, string under, StringBuilder card)
+    {
+        var word = new Regex($@"\b{Regex.Escape(name)}\b", RegexOptions.CultureInvariant);
+        var found = new List<string>();
+        var total = 0;
+        foreach (var path in files.Files(under).Where(p => !code.Indexes(p)).Order(StringComparer.Ordinal))
+        {
+            var content = files.Read(path);
+            if (BinaryContent.Is(content))
+            {
+                continue;
+            }
+
+            var lines = TextFiles.Lines(text.DecodeText(content).Text);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (word.IsMatch(lines[i]) && ++total <= options.CardMentions)
+                {
+                    found.Add($"{path}:{i + 1}: {Cut(lines[i].Trim())}");
+                }
+            }
+        }
+
+        if (total == 0)
+        {
+            return;
+        }
+
+        card.Append($"Mentioned outside code: {total} line{(total == 1 ? "" : "s")}{(total > found.Count ? $", first {found.Count}" : "")}:\n");
+        foreach (var line in found)
+        {
+            card.Append("  ").Append(line).Append('\n');
+        }
+
+        if (total > found.Count)
+        {
+            card.Append($"  ... {total - found.Count} more not shown\n");
+        }
+    }
+
+    private static string Describe(DefinitionAt at) =>
+        $"{at.File.Path}:{at.Definition.Line}{(at.Definition.EndLine > at.Definition.Line ? $"-{at.Definition.EndLine}" : "")}  {at.Definition.Kind} {at.Definition.Qualified}";
+
+    // Reference trees take part only when the search is under them.
+    private static bool Under(string path, string under) => under.Length == 0
+        ? !path.StartsWith(External, StringComparison.Ordinal)
+        : path == under || path.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal);
+
+    private static string LastSegment(string pattern) => pattern.Split('.', ':').Last(s => s.Length > 0).TrimStart('~');
+
+    private static string Places(int n) => n == 1 ? "1 place" : $"{n} places";
+
+    private static string Cut(string line) => line.Length <= MaxLineChars ? line : line[..MaxLineChars] + "...";
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex Bare();
+
+    [GeneratedRegex(@"^[A-Z][A-Za-z0-9_]*(\.|::)~?[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex Qualified();
+
+    [GeneratedRegex(@"^(?:(?:public|internal|private|protected|sealed|static|partial|abstract|readonly)\s+)*(?:class|record|struct|interface|enum|def|fn|func|function)\s+")]
+    private static partial Regex Declaration();
+}

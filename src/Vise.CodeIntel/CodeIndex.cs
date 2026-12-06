@@ -39,6 +39,9 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
         return content is null || builder.Catalog.ForFile(path) is not { } language ? null : Parsed(path, content, language);
     }
 
+    /// <summary>The path is in a language the index parses.</summary>
+    public bool Indexes(string path) => builder.Catalog.ForFile(path) is not null;
+
     /// <summary>The file's text as the index decoded it, or null when it does not exist.</summary>
     public string? Text(string path) => read(path) is { } bytes ? builder.Decode(bytes) : null;
 

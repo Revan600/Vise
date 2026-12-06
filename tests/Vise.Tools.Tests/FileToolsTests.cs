@@ -34,6 +34,23 @@ public class FileToolsTests
     }
 
     [Fact]
+    public async Task A_large_file_read_without_a_range_answers_with_its_outline()
+    {
+        var body = string.Join('\n', Enumerable.Range(1, 400).Select(n => $"text of the section {n}"));
+        using var workspace = new TempWorkspace().With("big.md", $"# Guide\n{body}\n## Rules\n{body}\n").With("big.txt", body);
+        var options = new Vise.Abstractions.Tools.ReadOptions { OutlineOverChars = 1_000 };
+
+        var outline = await new ReadTool(Sandbox(workspace), options: options).InvokeAsync(new JsonObject { ["path"] = "big.md" }, TestContext.Current.CancellationToken);
+        var ranged = await new ReadTool(Sandbox(workspace), options: options).InvokeAsync(new JsonObject { ["path"] = "big.md", ["start_line"] = 2, ["end_line"] = 2 }, TestContext.Current.CancellationToken);
+        var plain = await new ReadTool(Sandbox(workspace), options: options).InvokeAsync(new JsonObject { ["path"] = "big.txt" }, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("[big.md: ", outline.Content);
+        Assert.EndsWith("]\n1\t# Guide\n402\t## Rules\n", outline.Content);
+        Assert.Equal("2\ttext of the section 1\n", ranged.Content);
+        Assert.StartsWith("1\ttext of the section 1\n", plain.Content);
+    }
+
+    [Fact]
     public async Task Read_of_a_missing_file_is_an_error_not_an_exception()
     {
         using var workspace = new TempWorkspace();

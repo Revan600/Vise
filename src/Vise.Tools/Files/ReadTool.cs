@@ -2,21 +2,28 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
+using Vise.CodeIntel;
 using Vise.CodeIntel.Text;
 using Vise.Workspace;
 
 namespace Vise.Tools.Files;
 
-public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null) : ITool
+public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, CodeIndex? code = null, ReadOptions? options = null) : ITool
 {
     public const int MaxLines = 400;
     public const int MaxTargets = 10;
+    private const int MaxOutlineEntries = 300;
+    private const int YamlOutlineDepth = 2;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
+    private readonly int outlineOver = (options ?? new ReadOptions()).OutlineOverChars;
 
     public ToolSchema Schema { get; } = new(
         "read",
         $"Read text files with line numbers: one path, or up to {MaxTargets} targets (each a path and an optional line range) in one call; "
-        + $"at most {MaxLines} lines per call in all.",
+        + $"at most {MaxLines} lines per call in all."
+        + ((options ?? new ReadOptions()).OutlineOverChars is > 0 and var over
+            ? $" A file over {over / 1000} KB read without a range returns its outline (definitions, YAML keys, Markdown headings) with line numbers instead of its text."
+            : ""),
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
               "path":{"type":"string","description":"Path relative to the workspace root."},
@@ -80,6 +87,24 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null) 
 
         var decoded = text.DecodeText(content);
         var lines = TextFiles.Lines(decoded.Text);
+        if (outlineOver > 0 && content.Length > outlineOver && target["start_line"] is null && target["end_line"] is null
+            && Outline(path, decoded.Text) is { Count: > 0 } outline)
+        {
+            output.Append($"[{path}: {lines.Length} lines, {content.Length / 1024} KB; its outline instead of the text. Read the ranges you need "
+                + "with start_line and end_line.]\n");
+            foreach (var entry in outline.Take(MaxOutlineEntries))
+            {
+                output.Append(entry).Append('\n');
+            }
+
+            if (outline.Count > MaxOutlineEntries)
+            {
+                output.Append($"[{outline.Count - MaxOutlineEntries} more entries]\n");
+            }
+
+            return true;
+        }
+
         var start = Math.Max(1, ToolInput.Int(target, "start_line") ?? 1);
         var end = Math.Min(lines.Length, ToolInput.Int(target, "end_line") ?? lines.Length);
         if (start > lines.Length)
@@ -106,5 +131,33 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null) 
         }
 
         return true;
+    }
+
+    /// <summary>Lines with the file's definitions, keys or headings; empty when there is none to give.</summary>
+    private List<string> Outline(string path, string content)
+    {
+        if (code?.File(path) is { Definitions.Count: > 0 } file)
+        {
+            return [.. file.Definitions.Select(d => $"{d.Line}-{d.EndLine} {d.Kind} {d.Qualified}")];
+        }
+
+        if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        {
+            return [.. MarkdownSections.Outline(content).Select(h => $"{h.Line}\t{new string('#', h.Level)} {h.Title}")];
+        }
+
+        if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                return [.. YamlOutline.Of(content, YamlOutlineDepth).Select(e => $"{e.Line}\t{new string(' ', e.Depth * 2)}{e.Key}")];
+            }
+            catch (YamlDotNet.Core.YamlException)
+            {
+                return [];
+            }
+        }
+
+        return [];
     }
 }

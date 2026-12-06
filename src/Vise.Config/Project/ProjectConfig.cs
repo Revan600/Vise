@@ -1,3 +1,5 @@
+using Vise.Abstractions.Tools;
+
 namespace Vise.Config.Project;
 
 /// <summary><c>.vise/vise.json</c>: how the project builds and tests, and where.</summary>
@@ -25,6 +27,22 @@ public sealed record ProjectConfig
     public PromptsConfig Prompts { get; set; } = new();
 
     public HistoryConfig History { get; set; } = new();
+
+    public ToolsConfig Tools { get; set; } = new();
+}
+
+/// <summary>The built-in tools as the project wants them.</summary>
+public sealed record ToolsConfig
+{
+    public GrepOptions Grep { get; set; } = new();
+
+    public ReadOptions Read { get; set; } = new();
+
+    /// <summary>Built-in tool name to its description replaced or extended.</summary>
+    public Dictionary<string, ToolText> Describe { get; set; } = [];
+
+    /// <summary>Built-in tools left out of every mode.</summary>
+    public List<string> Disable { get; set; } = [];
 }
 
 /// <summary>How a long run keeps its prompt in bounds: old results of read-only calls become stubs.</summary>

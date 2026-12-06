@@ -28,6 +28,30 @@ public class ProjectConfigTests
     }
 
     [Fact]
+    public void The_tools_section_configures_the_built_in_tools()
+    {
+        using var project = new TempWorkspace().With("vise.json", """
+            { "tools": {
+                "grep": { "maxPerFile": 5, "annotate": [ { "glob": "trees/*.yaml", "keys": ["label"], "label": "branch", "sections": { "tests": "test" } } ] },
+                "read": { "outlineOverChars": 0 },
+                "describe": { "why": { "note": "Read the brief first." } },
+                "disable": ["writers"] } }
+            """);
+        using var empty = new TempWorkspace();
+
+        var tools = ProjectConfigLoader.Load(project.Root).Tools;
+        var defaults = ProjectConfigLoader.Load(empty.Root).Tools;
+
+        Assert.Equal(5, tools.Grep.MaxPerFile);
+        Assert.Equal(8_000, tools.Grep.BudgetChars);
+        Assert.Equal("test", Assert.Single(tools.Grep.Annotate).Sections["tests"]);
+        Assert.Equal(0, tools.Read.OutlineOverChars);
+        Assert.Equal("Read the brief first.", tools.Describe["why"].Note);
+        Assert.Equal(["writers"], tools.Disable);
+        Assert.Equal("*.{yaml,yml}", Assert.Single(defaults.Grep.Annotate).Glob);
+    }
+
+    [Fact]
     public void A_broken_file_is_a_config_error_naming_it()
     {
         using var project = new TempWorkspace().With("vise.json", "{ broken");

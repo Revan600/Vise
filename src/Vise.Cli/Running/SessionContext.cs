@@ -21,8 +21,13 @@ internal sealed record SessionContext(WorkSession Session, CodeIndex Code, ToolC
         var code = CodeIndexes.Create(project, config, text,
             () => session.Files.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : session.Files.Read(c.Key), StringComparer.Ordinal),
             path => files.FileExists(path) ? files.Read(path) : null, readerJournal, runner, cancellationToken);
-        return new SessionContext(session, code, new ToolContext(files, code, text, vcs, revision) { Project = ProjectToolsOf(project, config, runner.Warn) });
+        return new SessionContext(session, code, ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn));
     }
+
+    /// <summary>The tool context of a run: what its tools see, and the project's tools and settings.</summary>
+    public static ToolContext ToolsOf(
+        ProjectPaths project, ProjectConfig config, Abstractions.Work.IWorkspaceFiles files, CodeIndex code, SourceText text, IVcs vcs, string revision, Action<string> warn) =>
+        new(files, code, text, vcs, revision) { Project = ProjectToolsOf(project, config, warn), Settings = config.Tools, Warn = warn };
 
     /// <summary>The project's own tools (<c>.vise/tools</c>) of a mode.</summary>
     public static Func<string, IReadOnlySet<string>, IReadOnlyList<Abstractions.Tools.ITool>> ProjectToolsOf(ProjectPaths project, ProjectConfig config, Action<string> warn)
