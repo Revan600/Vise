@@ -286,6 +286,44 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public void A_health_file_of_another_version_is_written_over_whole()
+    {
+        File.WriteAllBytes(Path.Combine(home, "health.bin"), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+        Health().Cool("a", clock.Now.AddMinutes(5), "502");
+
+        Assert.Equal(["a"], Health().Cooling().Keys);
+    }
+
+    [Theory]
+    [InlineData(long.MaxValue)]
+    [InlineData(-1L)]
+    public void A_damaged_health_file_reads_as_no_cool_downs(long until)
+    {
+        using (var writer = new BinaryWriter(File.Create(Path.Combine(home, "health.bin"))))
+        {
+            writer.Write(Vise.Contracts.Host.HostFiles.HealthMagic);
+            writer.Write(Vise.Contracts.Host.HostFiles.HealthVersion);
+            writer.Write(1);
+            writer.Write("a");
+            writer.Write(until);
+            if (until < 0)
+            {
+                // A string whose length prefix never ends.
+                writer.Write(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF });
+            }
+            else
+            {
+                writer.Write("502");
+            }
+        }
+
+        Assert.Empty(Health().Cooling());
+        Health().Cool("b", clock.Now.AddMinutes(5), "502");
+        Assert.Equal(["b"], Health().Cooling().Keys);
+    }
+
+    [Fact]
     public async Task Give_up_after_counts_failures_in_a_row()
     {
         var calls = 0;

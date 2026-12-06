@@ -81,12 +81,15 @@ public sealed class ProviderHealth(string file, TimeProvider time)
                 }
             }
         }
-        catch (EndOfStreamException)
+        catch (Exception e) when (e is EndOfStreamException or FormatException or ArgumentOutOfRangeException or DecoderFallbackException)
         {
             entries.Clear();
         }
+        finally
+        {
+            stream.Position = 0;
+        }
 
-        stream.Position = 0;
         return entries;
     }
 }
