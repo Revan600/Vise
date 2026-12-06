@@ -90,14 +90,17 @@ public sealed class GrepTool : ITool
         var budget = Math.Max(MinFirstMatches, options.BudgetChars / patterns.Count);
         var output = new StringBuilder();
         var failed = 0;
+        // The lines a card shows (its definitions' bodies) are above for every pattern, as for one.
+        var lines = new List<ShownLines>();
         foreach (var pattern in patterns)
         {
             var answer = Bounded(() => Answer(pattern, under, input, budget, cancellationToken));
             failed += answer.IsError ? 1 : 0;
+            lines.AddRange(answer.Lines);
             output.Append("=== ").Append(pattern).Append('\n').Append(answer.Content.TrimEnd('\n')).Append("\n\n");
         }
 
-        return Task.FromResult(failed == patterns.Count ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()));
+        return Task.FromResult(failed == patterns.Count ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()) with { Lines = lines });
     }
 
     // A pattern that backtracks without end on some line is stopped by its timeout and said to be too slow.

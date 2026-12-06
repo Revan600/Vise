@@ -298,6 +298,10 @@ public sealed class GrepToolTests : IDisposable
         var several = await Grep(new JsonObject { ["pattern"] = "Total|Ring", ["context"] = 2 }, cards: true);
         var small = await Grep(new JsonObject { ["pattern"] = "Total", ["context"] = 5 }, new GrepOptions { BudgetChars = 300 }, cards: true);
         var plain = await Grep(new JsonObject { ["pattern"] = "Total" }, cards: true);
+        var patterns = await Grep(new JsonObject { ["pattern"] = "Total", ["more_patterns"] = new JsonArray("Ring"), ["context"] = 2 }, cards: true);
+
+        // Every pattern's card keeps the lines it shows for the run's memory.
+        Assert.Equal(["src/Cart.cs", "src/Till.cs"], patterns.Lines.Select(l => l.Path));
 
         Assert.StartsWith("Total: symbol card.", one.Content, StringComparison.Ordinal);
         Assert.EndsWith("--- src/Cart.cs:3-4  method Cart.Total\n3\t    /// <summary>Sums it.</summary>\n4\t    public int Total() => 1;\n", one.Content,
