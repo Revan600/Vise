@@ -43,6 +43,11 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
     /// <summary>The path is in a language the index parses.</summary>
     public bool Indexes(string path) => builder.Catalog.ForFile(path) is not null;
 
+    internal Languages.LanguageDefinition? Language(string path) => builder.Catalog.ForFile(path);
+
+    /// <summary>The path is in a reference tree: searched only when asked for by path.</summary>
+    internal static bool External(string path) => path.StartsWith(ExternalPrefix, StringComparison.Ordinal);
+
     /// <summary>The file's text as the index decoded it, or null when it does not exist.</summary>
     public string? Text(string path) => read(path) is { } bytes ? builder.Decode(bytes) : null;
 
