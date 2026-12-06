@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { parseJsonc, parseProviders } from '../contract.js';
 import { applyEvent, newSummary, parseEvent } from '../journal.js';
+import { allowedJournal } from '../runcard.js';
 import { localHost } from '../server.js';
 import { NOW, ev } from './fixture.js';
 
@@ -34,4 +38,18 @@ test('only a local host name with at most a port is local', () => {
 
   for (const ok of ['127.0.0.1', '127.0.0.1:8787', 'localhost:8787', '[::1]:8787', 'LOCALHOST']) assert.ok(local(ok), ok);
   for (const bad of ['[::1]evil.com', '127.0.0.1:8787@evil.com', 'evil.com', '127.0.0.1.evil.com', 'localhost:80:81', '']) assert.ok(!local(bad), bad);
+});
+
+test('a folder named like a journal is no journal', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vise-allowed-'));
+  try {
+    const sessions = path.join(root, '.vise', 'sessions', 'z');
+    fs.mkdirSync(path.join(sessions, 'folder.jsonl'), { recursive: true });
+    fs.writeFileSync(path.join(sessions, 'run.jsonl'), '');
+
+    assert.equal(allowedJournal(path.join(sessions, 'folder.jsonl'), [root]), null);
+    assert.ok(allowedJournal(path.join(sessions, 'run.jsonl'), [root]));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -47,7 +47,31 @@ export function allowedFile(requested: string, projectRoots: string[]): string |
 
 /** A journal a request may read: an allowed .jsonl. */
 export function allowedJournal(requested: string, projectRoots: string[]): string | null {
-  return requested.endsWith('.jsonl') ? allowedFile(requested, projectRoots) : null;
+  const file = requested.endsWith('.jsonl') ? allowedFile(requested, projectRoots) : null;
+  try {
+    return file && fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+// A journal or transcript is read up to this much from its end: a longer one shows its newest part.
+export const MAX_READ_BYTES = 32 * 1024 * 1024;
+
+// The newest MAX_READ_BYTES of a file, from the first whole line in them.
+function readTail(file: string): { text: string; cut: boolean } {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const length = Math.min(size, MAX_READ_BYTES);
+    const buf = Buffer.alloc(length);
+    const got = fs.readSync(fd, buf, 0, length, size - length);
+    let text = buf.toString('utf8', 0, got);
+    if (size > length) text = text.slice(text.indexOf('\n') + 1);
+    return { text, cut: size > length };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export interface KeyEvent {
@@ -117,7 +141,7 @@ function cut(text: string): { text: string; chars?: number } {
 export function readTranscript(file: string): Transcript | null {
   let raw: string;
   try {
-    raw = fs.readFileSync(file, 'utf8');
+    raw = readTail(file).text;
   } catch {
     return null;
   }
@@ -152,7 +176,7 @@ const short = (v: unknown, max = SHORT): string => {
 };
 
 function readEvents(journal: string): RunEvent[] {
-  const lines = fs.readFileSync(journal, 'utf8').split('\n');
+  const lines = readTail(journal).text.split('\n');
   // The last piece has no newline yet: a line being written.
   lines.pop();
   const out: RunEvent[] = [];
