@@ -18,6 +18,7 @@ conditionals:
   alternative: [else, elif]
   end: [endif]
 blocks: braces
+valueBracesAfter: ["=", "=>", "return", "switch", "new", ","]
 qualifiers: ["."]
 keywords: [
   abstract, as, base, bool, break, byte, case, catch, char, checked, class, const, continue, decimal, default, delegate, do,
@@ -37,8 +38,10 @@ definitions:
   - { kind: delegate, pattern: "delegate * {name} <...>? (...)", at: any, body: none }
   - { kind: method, pattern: "{name} <...>? (...)", at: any, inside: [class, struct, interface, record],
       exclude: ["=", "=>", "new", ".", "?.", "return", "await", "throw", "nameof", "typeof", "sizeof", "default", "is", "as"] }
-  - { kind: property, pattern: "{name}", at: end, body: required, inside: [class, struct, interface, record], exclude: ["(", "=", "=>"] }
-  - { kind: property, pattern: "{name} => *", at: any, body: none, inside: [class, struct, interface, record], exclude: ["(", "="] }
-  - { kind: event, pattern: "event * {name}", at: end, inside: [class, struct, interface, record], exclude: ["(", "="] }
-  - { kind: field, pattern: "{ident} * {name} = *", at: any, body: none, inside: [class, struct, record], exclude: ["(", "=>", "event"] }
-  - { kind: field, pattern: "{ident} * {name}", at: end, body: none, inside: [class, struct, record], exclude: ["(", "=>", "event"] }
+  - { kind: property, pattern: "{name}", at: end, body: required, inside: [class, struct, interface, record], exclude: ["=", "=>"] }
+  - { kind: property, pattern: "{name} => *", at: any, body: none, inside: [class, struct, interface, record], exclude: ["="] }
+  - { kind: event, pattern: "event * {name}", at: end, inside: [class, struct, interface, record], exclude: ["="] }
+  - { kind: typedef, pattern: "global? using {name} = *", body: none, inside: [file, namespace] }
+  # Fields, one or more declarators, each without its initialiser: const int A = 0, B = 1;
+  - { kind: field, pattern: "{ident:qualified}? * {name}", at: end, split: ",", cut: ["="], body: none, inside: [class, struct, record],
+      exclude: ["=>", "event", "using"] }

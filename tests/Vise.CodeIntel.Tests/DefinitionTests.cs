@@ -173,4 +173,26 @@ public sealed class DefinitionTests
             "member Cart.fetch 12-16", "function main 19-20",
         ], defs);
     }
+
+    [Fact]
+    public void CSharp_fields_of_every_shape()
+    {
+        var defs = Defs("csharp", """
+            [StructLayout(LayoutKind.Explicit)]
+            public struct Packet
+            {
+                [FieldOffset(2)] public byte Action;
+                public Vector3 AbsVelocity;
+                public const int Bag = 0, Equipment = 1;
+                private static readonly TimeSpan Wait = TimeSpan.FromSeconds(60);
+                public readonly Dictionary<int, (int Failures, DateTimeOffset Until)> Items = new();
+            }
+            """);
+
+        Assert.Equal(
+        [
+            "struct Packet 2-9", "field Packet.Action 4-4", "field Packet.AbsVelocity 5-5", "field Packet.Bag 6-6", "field Packet.Equipment 6-6",
+            "field Packet.Wait 7-7", "field Packet.Items 8-8",
+        ], defs);
+    }
 }
