@@ -19,23 +19,23 @@ public static partial class ToolResults
             return text;
         }
 
-        var cut = text[..MaxChars];
+        // Never between the two halves of a character outside the basic plane.
+        var length = char.IsHighSurrogate(text[MaxChars - 1]) ? MaxChars - 1 : MaxChars;
+        var cut = text[..length];
         var lineEnd = cut.LastIndexOf('\n');
         if (lineEnd > MaxChars / 2)
         {
             cut = cut[..lineEnd];
         }
 
-        // Numbered output (read's "N<tab>text", outlines' "N-M kind name") can go on where it stopped.
+        // Numbered output can go on where it stopped: read's "N<tab>text" after line N; an outline's "N-M kind name" from
+        // the line after its start, so the members inside the last definition are not skipped.
         var last = cut[(cut.LastIndexOf('\n') + 1)..];
         int? next = null;
-        if (NumberedLine().Match(last) is { Success: true } numbered)
+        if ((NumberedLine().Match(last) is { Success: true } at ? at : RangeLine().Match(last)) is { Success: true } line
+            && int.TryParse(line.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number < int.MaxValue)
         {
-            next = int.Parse(numbered.Groups[1].Value, CultureInfo.InvariantCulture) + 1;
-        }
-        else if (RangeLine().Match(last) is { Success: true } range)
-        {
-            next = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture) + 1;
+            next = number + 1;
         }
 
         var hint = next is { } n ? $"; the rest starts at line {n}: call again with start_line {n}" : "; narrow the range, path or pattern";
@@ -45,7 +45,7 @@ public static partial class ToolResults
     [GeneratedRegex(@"^(\d+)\t")]
     private static partial Regex NumberedLine();
 
-    [GeneratedRegex(@"^\d+-(\d+) ")]
+    [GeneratedRegex(@"^(\d+)-\d+ ")]
     private static partial Regex RangeLine();
 }
 

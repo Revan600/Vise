@@ -72,6 +72,23 @@ public sealed class ReplaceAndRestoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Changes_of_thousands_of_files_and_added_lines_that_look_like_headers_are_told_right()
+    {
+        var many = new FakeWorkChanges
+        {
+            DiffText = string.Concat(Enumerable.Range(0, 3000).Select(n => $"diff --git a/f{n:0000}.txt b/f{n:0000}.txt\n--- a/f{n:0000}.txt\n+++ b/f{n:0000}.txt\n@@ -1 +1 @@\n-a\n+b\n")),
+        };
+        var lookalike = new FakeWorkChanges { DiffText = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n---old\n+++new\n" };
+
+        var cut = await new ChangesTool(many).InvokeAsync([], Token);
+        var counted = await new ChangesTool(lookalike).InvokeAsync([], Token);
+
+        Assert.False(cut.IsError);
+        Assert.Contains("[the list of files is cut; ask for one folder with path]", cut.Content);
+        Assert.StartsWith("Changed files (1):\n  a.md +1 -1\n", counted.Content);
+    }
+
+    [Fact]
     public async Task Changes_lists_files_with_line_counts_before_the_diff_and_takes_a_folder()
     {
         live.With("src/a.txt", "one\ntwo\n").With("docs/b.txt", "x\n");

@@ -126,6 +126,21 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public void A_cut_outline_goes_on_after_the_start_of_its_last_definition_and_a_huge_number_is_no_line()
+    {
+        var outline = "1-5000 class Big\n" + string.Concat(Enumerable.Range(2, 3000).Select(n => $"{n}-{n} method Big.M{n}\n"));
+        var huge = new string('9', 30) + "\t" + new string('x', ToolResults.MaxChars + 10);
+
+        var cutOutline = ToolResults.Cap(outline);
+        var cutHuge = ToolResults.Cap(huge);
+
+        var last = cutOutline.Split('\n')[^2];
+        var start = int.Parse(last[..last.IndexOf('-', StringComparison.Ordinal)], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.EndsWith($"call again with start_line {start + 1}]", cutOutline);
+        Assert.EndsWith("narrow the range, path or pattern]", cutHuge);
+    }
+
+    [Fact]
     public async Task A_long_result_is_cut_at_a_line_and_says_where_to_go_on()
     {
         var lines = string.Concat(Enumerable.Range(1, 5000).Select(n => $"{n}\t{new string('x', 20)}\n"));

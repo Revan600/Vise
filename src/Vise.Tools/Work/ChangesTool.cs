@@ -29,11 +29,22 @@ public sealed class ChangesTool(IWorkChanges work) : ITool
             return Task.FromResult(ToolOutcome.Ok(path is null ? "no changes against the base" : $"no changes under {path} against the base"));
         }
 
-        var stat = Stat(diff);
+        // The list of files takes at most half an answer, the diff what is left.
+        var stat = Cut(Stat(diff), ToolOutcome.MaxChars / 2, "the list of files is cut; ask for one folder with path");
         var room = ToolOutcome.MaxChars - stat.Length;
-        return Task.FromResult(ToolOutcome.Ok(stat + (diff.Length <= room
-            ? diff
-            : diff[..diff.LastIndexOf('\n', room)] + $"\n[diff cut at {room} of {diff.Length} characters; ask for one path]\n")));
+        return Task.FromResult(ToolOutcome.Ok(stat + Cut(diff, room, $"the diff is cut at {room} of {diff.Length} characters; ask for one path")));
+    }
+
+    // At a line end when there is one in reach.
+    private static string Cut(string text, int room, string note)
+    {
+        if (text.Length <= room)
+        {
+            return text;
+        }
+
+        var end = text.LastIndexOf('\n', Math.Max(0, room - 1));
+        return text[..(end > 0 ? end : Math.Max(0, room))] + $"\n[{note}]\n";
     }
 
     // One line per file of the diff: its path and the lines it adds and removes.
@@ -43,6 +54,7 @@ public sealed class ChangesTool(IWorkChanges work) : ITool
         var files = 0;
         string? file = null;
         int added = 0, removed = 0;
+        var inHunk = false;
         void Flush()
         {
             if (file is not null)
@@ -59,13 +71,18 @@ public sealed class ChangesTool(IWorkChanges work) : ITool
                 Flush();
                 var end = line.IndexOf(" b/", StringComparison.Ordinal);
                 file = end > FileHeader.Length ? line[FileHeader.Length..end] : line[FileHeader.Length..];
-                (added, removed) = (0, 0);
+                (added, removed, inHunk) = (0, 0, false);
             }
-            else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
+            else if (line.StartsWith("@@", StringComparison.Ordinal))
+            {
+                inHunk = true;
+            }
+            // Inside a hunk "+++x" is an added line "++x"; before it, the file header.
+            else if (inHunk && line.StartsWith('+'))
             {
                 added++;
             }
-            else if (line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal))
+            else if (inHunk && line.StartsWith('-'))
             {
                 removed++;
             }

@@ -107,6 +107,8 @@ public sealed class AgentLoop(
                 if (gateEveryAnswer || FinalReport.Status(text) == ReportStatus.Done)
                 {
                     var (refusal, stop) = await GatesAsync(text, cancellationToken);
+                    // A gate may change the work (a full run takes the files its build wrote): earlier answers may no longer hold.
+                    memory.Forget();
                     if (stop is not null)
                     {
                         return new AgentResult(AgentStatus.Blocked, $"{text}\n\n{stop}", step, usage, cost);
