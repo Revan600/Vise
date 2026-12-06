@@ -85,6 +85,21 @@ test('the card of ended runs: gates, review round, report, provider path; no tra
   assert.equal(silent.status, 'silent');
 });
 
+test('a journal in a workspace Vise made in the project cache opens; other files of the cache do not', async () => {
+  const cache = path.join(fx.repo, '.vise', 'cache');
+  const sessions = path.join(cache, 'bench', 'l1', 'work', 'e-p', '.vise', 'sessions', 'e');
+  fs.mkdirSync(sessions, { recursive: true });
+  const journal = path.join(sessions, '20261206-050000.jsonl');
+  fs.writeFileSync(journal, JSON.stringify({ type: 'session', ts: NOW.toISOString(), schema: 1, zone: 'e', mode: 'review', provider: 'p1', model: 'm' }) + '\n');
+  const index = path.join(cache, 'index', 'code.jsonl');
+  fs.mkdirSync(path.dirname(index), { recursive: true });
+  fs.writeFileSync(index, '{}\n');
+
+  assert.equal((await run(journal)).status, 200);
+  assert.equal((await run(index)).status, 403);
+  assert.equal((await run(path.join(cache, 'bench', 'l1', 'work', 'e-p', '.vise', 'sessions'))).status, 403);
+});
+
 test('/api/run refuses paths outside the sessions and review clones of known projects', async () => {
   const outside = path.join(fx.dir, 'secret.jsonl');
   fs.writeFileSync(outside, '{}\n');

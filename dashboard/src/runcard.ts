@@ -11,11 +11,6 @@ const MAX_INPUT = 4000;
 const SHORT = 200;
 const STAMPED = /^\d{8}-\d{6}\.jsonl$/;
 
-/** Where a reader may look below a project: its sessions and the clones of its reviews of pushed branches. */
-function readableDirs(root: string): string[] {
-  return [path.join(root, '.vise', 'sessions'), path.join(root, '.vise', 'cache', 'reviews')];
-}
-
 function realOrNull(p: string): string | null {
   try {
     return fs.realpathSync.native(p);
@@ -24,16 +19,30 @@ function realOrNull(p: string): string | null {
   }
 }
 
-/** An existing file strictly below the sessions or review clones of a known project, links resolved; null otherwise. */
+// The sessions folder of a workspace that Vise made inside the project's cache (the clone of a review): the part of the
+// path below the cache must reach a .vise/sessions folder of its own.
+function inCloneSessions(real: string, cache: string): boolean {
+  if (!isBelow(real, cache)) return false;
+  const parts = path.relative(cache, real).split(/[\\/]/);
+  for (let i = 1; i + 1 < parts.length; i++) {
+    if (parts[i] === '.vise' && parts[i + 1] === 'sessions') return i + 2 < parts.length;
+  }
+  return false;
+}
+
+/**
+ * An existing file strictly below the sessions of a known project, or below the sessions of a workspace Vise made in that
+ * project's cache; links resolved; null otherwise.
+ */
 export function allowedFile(requested: string, projectRoots: string[]): string | null {
   if (!requested || !path.isAbsolute(requested)) return null;
   const real = realOrNull(requested);
   if (!real) return null;
   for (const root of projectRoots) {
-    for (const dir of readableDirs(root)) {
-      const base = realOrNull(dir);
-      if (base && isBelow(real, base)) return real;
-    }
+    const sessions = realOrNull(path.join(root, '.vise', 'sessions'));
+    if (sessions && isBelow(real, sessions)) return real;
+    const cache = realOrNull(path.join(root, '.vise', 'cache'));
+    if (cache && inCloneSessions(real, cache)) return real;
   }
   return null;
 }
