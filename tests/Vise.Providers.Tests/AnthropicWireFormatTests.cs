@@ -35,14 +35,36 @@ public class AnthropicWireFormatTests
     }
 
     [Theory]
-    [InlineData("low", 4_000)]
-    [InlineData("high", 16_000)]
-    [InlineData("max", 32_000)]
-    public void Budget_thinking_takes_its_budget_from_the_effort(string effort, int budget)
+    [InlineData("low", 64_000, 4_000)]
+    [InlineData("high", 64_000, 16_000)]
+    [InlineData("max", 64_000, 32_000)]
+    [InlineData("max", 32_000, 31_999)]
+    [InlineData("high", 8_000, 7_999)]
+    public void Budget_thinking_takes_its_budget_from_the_effort_below_max_tokens(string effort, int maxTokens, int budget)
     {
-        var body = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.Budget, effort));
+        var body = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.Budget, effort) with { MaxTokens = maxTokens });
 
         Assert.Equal(budget, body["thinking"]!["budget_tokens"]!.GetValue<int>());
+        Assert.True(budget < body["max_tokens"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Max_tokens_too_small_for_a_budget_is_a_config_error_that_names_the_provider()
+    {
+        var error = Assert.Throws<Vise.Config.ConfigException>(() =>
+            wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.Budget) with { MaxTokens = 1_000 }));
+
+        Assert.Contains("test-anthropic", error.Message);
+    }
+
+    [Fact]
+    public void No_thinking_style_sends_no_thinking_field_and_effort_off_asks_for_none()
+    {
+        var none = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.None));
+        var off = wire.BuildRequest(new ModelRequest("s", [], [ChatMessage.UserText("q")]), Settings.Anthropic(ThinkingStyle.Budget, "off"));
+
+        Assert.Null(none["thinking"]);
+        Assert.Equal("disabled", off["thinking"]!["type"]!.GetValue<string>());
     }
 
     [Fact]

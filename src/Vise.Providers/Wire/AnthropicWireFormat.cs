@@ -137,16 +137,33 @@ internal sealed class AnthropicWireFormat : IWireFormat
 
     private static JsonObject Ephemeral() => new() { ["type"] = "ephemeral" };
 
-    // Effort is DeepSeek's form (thinking enabled with output_config.effort), Budget Z.ai's and Anthropic's.
+    /// <summary>The smallest thinking budget the Anthropic API takes.</summary>
+    internal const int MinBudget = 1_024;
+
+    // None sends nothing: a model without extended thinking refuses the field. Effort "off" asks for none in so many words.
+    // Effort is DeepSeek's form (thinking enabled with output_config.effort), Budget Z.ai's and Anthropic's; a budget stays
+    // below max_tokens, as the API requires.
     private static void ApplyThinking(JsonObject body, ProviderSettings settings)
     {
-        if (settings.Effort == "off" || settings.Thinking == ThinkingStyle.None)
+        if (settings.Thinking == ThinkingStyle.None)
+        {
+            return;
+        }
+
+        if (settings.Effort == "off")
         {
             body["thinking"] = new JsonObject { ["type"] = "disabled" };
         }
         else if (settings.Thinking == ThinkingStyle.Budget)
         {
-            var budget = settings.Effort switch { "low" => 4_000, "max" => 32_000, _ => 16_000 };
+            var wanted = settings.Effort switch { "low" => 4_000, "max" => 32_000, _ => 16_000 };
+            var budget = Math.Min(wanted, settings.MaxTokens - 1);
+            if (budget < MinBudget)
+            {
+                throw new Config.ConfigException(
+                    $"provider '{settings.Name}': maxTokens {settings.MaxTokens} leaves no thinking budget (it needs more than {MinBudget}); raise maxTokens or use thinking none");
+            }
+
             body["thinking"] = new JsonObject { ["type"] = "enabled", ["budget_tokens"] = budget };
         }
         else
