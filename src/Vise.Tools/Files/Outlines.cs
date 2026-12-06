@@ -95,7 +95,10 @@ public static class Outlines
 
     /// <summary>The call that reads one whole: <c>read {"path": "a.cs", "symbol": "Cart.Total"}</c>.</summary>
     /// <param name="key"><c>symbol</c> or <c>section</c>.</param>
-    public static string ReadCall(string path, string key, string value) => $"read {{\"path\": \"{path}\", \"{key}\": \"{value}\"}}";
+    public static string ReadCall(string path, string key, string value) => $"read {{\"path\": \"{Quoted(path)}\", \"{key}\": \"{Quoted(value)}\"}}";
+
+    // A heading may hold quotes and backslashes (## "Hot" path): the call stays valid JSON.
+    private static string Quoted(string text) => text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
 
     /// <summary>
     /// The first definition with a body that holds no other: a method rather than its class or a namespace of one line,

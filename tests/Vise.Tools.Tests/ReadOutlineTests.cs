@@ -64,6 +64,18 @@ public sealed class ReadOutlineTests : IDisposable
             Body(outline));
     }
 
+    [Fact]
+    public async Task The_read_call_an_outline_shows_stays_valid_json_with_quotes_in_a_heading()
+    {
+        workspace.With("docs/hot.md", "# Top\n## \"Hot\" path \\ fast\nx\n");
+
+        var outline = await Read(new JsonObject { ["path"] = "docs/hot.md", ["outline"] = true });
+        var start = outline.Content.IndexOf("read {", StringComparison.Ordinal) + "read ".Length;
+        var call = JsonNode.Parse(outline.Content[start..(outline.Content.IndexOf('}', start) + 1)])!;
+
+        Assert.Equal("\"Hot\" path \\ fast", call["section"]!.GetValue<string>());
+    }
+
     [Theory]
     [InlineData(null, "1\tname: shop\n2\tprices\n3\t  bulk: 0.9\n4\t  rules\n")]
     [InlineData(1, "1\tname: shop\n2\tprices\n")]
