@@ -395,12 +395,25 @@ function diffHtml(text) {
   }).join("");
 }
 
+// Each request has its number: an answer that a later request overtook is dropped, so a slow one never paints over a newer one.
+let cardSeq = 0;
+
 async function loadCard(journal) {
+  if (openJournal !== journal) chartStep = null;
   openJournal = journal;
   const box = $("cardBox");
-  const res = await fetch("/api/run?journal=" + encodeURIComponent(journal), { cache: "no-store" });
-  const card = await res.json();
-  if (openJournal !== journal) return;
+  const seq = ++cardSeq;
+  let res, card;
+  try {
+    res = await fetch("/api/run?journal=" + encodeURIComponent(journal), { cache: "no-store" });
+    card = await res.json();
+  } catch (e) {
+    if (seq !== cardSeq || openJournal !== journal) return;
+    $("card").style.display = "block";
+    box.innerHTML = '<button class="close">&times;</button><p class="st-bad">the panel did not answer: ' + esc(String(e)) + "</p>";
+    return;
+  }
+  if (seq !== cardSeq || openJournal !== journal) return;
   $("card").style.display = "block";
   if (!res.ok) { box.innerHTML = '<button class="close">&times;</button><p class="st-bad">' + esc(card.error) + "</p>"; return; }
   const s = card.summary;
@@ -534,7 +547,7 @@ function contextChart(el, s, card) {
   if (chartStep != null && chartStep < n) show(chartStep);
 }
 
-function closeCard() { openJournal = null; $("card").style.display = "none"; }
+function closeCard() { openJournal = null; chartStep = null; $("card").style.display = "none"; }
 
 async function getJson(url) {
   const res = await fetch(url, { cache: "no-store" });
@@ -542,16 +555,22 @@ async function getJson(url) {
   return res.json();
 }
 
+let pollSeq = 0;
+
 async function poll() {
+  const seq = ++pollSeq;
   try {
-    state = await getJson("/api/state?" + query());
-    if (ui.tab === "providers") providers = await getJson("/api/providers?" + query());
+    const next = await getJson("/api/state?" + query());
+    const nextProviders = ui.tab === "providers" ? await getJson("/api/providers?" + query()) : providers;
+    if (seq !== pollSeq) return;
+    state = next;
+    providers = nextProviders;
     $("down").style.display = "none";
     render();
     const open = openJournal && state.runs.find((r) => r.journal === openJournal);
     if (open && open.lastEventAt !== openSeen) loadCard(openJournal);
   } catch {
-    $("down").style.display = "inline";
+    if (seq === pollSeq) $("down").style.display = "inline";
   }
 }
 
