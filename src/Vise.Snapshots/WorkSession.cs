@@ -32,7 +32,7 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
         var text = new StringBuilder();
         foreach (var (p, after) in overlay.Changes())
         {
-            if (path is not null && p != path)
+            if (path is { Length: > 0 } && p != path && !p.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -76,6 +76,32 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
 
     /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
     public bool Restore(string path) => overlay.Restore(path);
+
+    public bool RestoreToSnapshot(string path)
+    {
+        var recorded = (snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot")).Changes;
+        var now = overlay.Changes();
+        if (recorded.ContainsKey(path) == now.ContainsKey(path) && recorded.GetValueOrDefault(path) == now.GetValueOrDefault(path))
+        {
+            return false;
+        }
+
+        if (!recorded.TryGetValue(path, out var hash))
+        {
+            return overlay.Restore(path);
+        }
+
+        if (hash is null)
+        {
+            overlay.Delete(path);
+        }
+        else
+        {
+            overlay.Write(path, objects.Get(hash));
+        }
+
+        return true;
+    }
 
     public void Adopt(IReadOnlyDictionary<string, byte[]?> files)
     {

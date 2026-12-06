@@ -13,9 +13,14 @@ public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index) : ITool
 
     public ToolSchema Schema { get; } = new(
         "symbols",
-        $"Outline of a source file: every definition with its kind, qualified name and lines; at most {MaxLines}.",
+        $"Outline of a source file: every definition with its kind, qualified name and lines; at most {MaxLines}. start_line/end_line "
+        + "limit it to the definitions that reach into that range (for a big file whose outline is cut).",
         (JsonObject)JsonNode.Parse("""
-            {"type":"object","properties":{"path":{"type":"string","description":"File relative to the workspace root."}},"required":["path"]}
+            {"type":"object","properties":{
+              "path":{"type":"string","description":"File relative to the workspace root."},
+              "start_line":{"type":"integer"},
+              "end_line":{"type":"integer"}},
+             "required":["path"]}
             """)!);
 
     public ToolAccess Access => ToolAccess.Read;
@@ -33,20 +38,25 @@ public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index) : ITool
             return Task.FromResult(ToolOutcome.Error($"{path}: no language definition covers this file; read it instead"));
         }
 
-        if (file.Definitions.Count == 0)
+        var from = ToolInput.Int(input, "start_line") ?? 1;
+        var to = ToolInput.Int(input, "end_line") ?? int.MaxValue;
+        // Definitions that reach into the range keep their place: the type around a member stays.
+        var shown = file.Definitions.Where(d => d.EndLine >= from && d.Line <= to).ToList();
+        if (shown.Count == 0)
         {
-            return Task.FromResult(ToolOutcome.Ok($"{path}: no definitions found"));
+            return Task.FromResult(ToolOutcome.Ok($"{path}: no definitions found{(from > 1 || to < int.MaxValue ? $" in lines {from}-{to}" : "")}"));
         }
 
         var text = new StringBuilder();
-        foreach (var d in file.Definitions.Take(MaxLines))
+        foreach (var d in shown.Take(MaxLines))
         {
             text.Append(d.Line).Append('-').Append(d.EndLine).Append(' ').Append(d.Kind).Append(' ').Append(d.Qualified).Append('\n');
         }
 
-        if (file.Definitions.Count > MaxLines)
+        if (shown.Count > MaxLines)
         {
-            text.Append($"[{file.Definitions.Count - MaxLines} more; read the file by line ranges]\n");
+            var next = shown[MaxLines].Line;
+            text.Append($"[{shown.Count - MaxLines} more; the rest starts at line {next}: call again with start_line {next}]\n");
         }
 
         return Task.FromResult(ToolOutcome.Ok(text.ToString()));

@@ -98,7 +98,7 @@ public sealed class GrepTool : ITool
         var context = Math.Clamp(ToolInput.Int(input, "context") ?? 0, 0, options.MaxContext);
         var ignoreCase = ToolInput.Bool(input, "ignore_case");
         var fixedString = ToolInput.Bool(input, "fixed_string");
-        if (cards is not null && !ToolInput.Bool(input, "raw") && context == 0 && glob is null)
+        if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase && context == 0 && glob is null)
         {
             if (SymbolCards.IsSymbol(pattern) && cards.Card(pattern, under) is { } card)
             {

@@ -173,7 +173,8 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex Bare();
 
-    [GeneratedRegex(@"^[A-Z][A-Za-z0-9_]*(\.|::)~?[A-Za-z_][A-Za-z0-9_]*$")]
+    // Type.Member with a capital type (a lower-case dotted name is more often a key or a fact), or any scope::name.
+    [GeneratedRegex(@"^(?:[A-Z]\w*\.~?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)+)$")]
     private static partial Regex Qualified();
 
     [GeneratedRegex(@"^(?:(?:public|internal|private|protected|sealed|static|partial|abstract|readonly)\s+)*(?:class|record|struct|interface|enum|def|fn|func|function)\s+")]

@@ -191,4 +191,27 @@ public sealed class GrepToolTests : IDisposable
         Assert.Equal("no matches", unknown.Content);
         Assert.Equal("src/Prices.cs:3:     int Total(int n) => n * 2;\nsrc/Prices.cs:4:     int Tax() => Total(1);\n", off.Content);
     }
+
+    [Fact]
+    public async Task A_scope_with_a_lower_case_name_gets_a_card_and_ignore_case_searches_text()
+    {
+        workspace.With("src/player.cpp", "namespace game {\nclass Player {\n  int hp;\n};\n}\nvoid Hit(game::Player& p) { }\n");
+
+        var scoped = await Grep(new JsonObject { ["pattern"] = "game::Player" }, cards: true);
+        var anyCase = await Grep(new JsonObject { ["pattern"] = "player", ["ignore_case"] = true }, cards: true);
+
+        Assert.StartsWith("game::Player: symbol card.", scoped.Content);
+        Assert.DoesNotContain("symbol card", anyCase.Content);
+        Assert.Contains("src/player.cpp:2: class Player {", anyCase.Content);
+    }
+
+    [Fact]
+    public async Task Symbols_of_a_range_keep_the_definitions_that_reach_into_it()
+    {
+        workspace.With("src/Cart.cs", "class Cart\n{\n    int A() => 1;\n    int B() => 2;\n    int C() => 3;\n}\n");
+
+        var part = await new Vise.Tools.Code.SymbolsTool(Files, Index()).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = 4, ["end_line"] = 4 }, Token);
+
+        Assert.Equal("1-6 class Cart\n4-4 method Cart.B\n", part.Content);
+    }
 }

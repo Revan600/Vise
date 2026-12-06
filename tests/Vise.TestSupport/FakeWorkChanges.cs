@@ -34,6 +34,8 @@ public sealed class FakeWorkChanges : IWorkChanges
 
     public bool Restore(string path) => Pending.Remove(path);
 
+    public bool RestoreToSnapshot(string path) => Restore(path);
+
     public void Adopt(IReadOnlyDictionary<string, byte[]?> files)
     {
         foreach (var (path, content) in files)

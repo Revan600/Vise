@@ -28,8 +28,19 @@ public sealed class RenameTool(IWorkspaceFiles files) : ITool
             return Task.FromResult(ToolOutcome.Error($"{to} already exists"));
         }
 
-        files.Write(to, files.Read(from));
+        // The source goes first: a file the tools may not remove (a reference tree) leaves no copy behind.
+        var content = files.Read(from);
         files.Delete(from);
-        return Task.FromResult(ToolOutcome.Ok($"renamed {from} to {to}"));
+        try
+        {
+            files.Write(to, content);
+        }
+        catch
+        {
+            files.Write(from, content);
+            throw;
+        }
+
+        return Task.FromResult(ToolOutcome.Ok($"renamed {from} to {to}" + EditReport.Check(to, TextFiles.Decode(content))));
     }
 }

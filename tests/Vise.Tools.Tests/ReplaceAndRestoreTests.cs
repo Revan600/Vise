@@ -35,6 +35,42 @@ public sealed class ReplaceAndRestoreTests : IDisposable
     private static string Read(OverlayFiles files, string path) => Encoding.UTF8.GetString(files.Read(path));
 
     [Fact]
+    public async Task Restore_goes_back_to_the_last_snapshot_by_default_and_to_the_base_when_asked()
+    {
+        live.With("a.txt", "original");
+        var (files, work) = Session();
+        var tool = new RestoreTool(files, work);
+        files.Write("a.txt", "snapshotted"u8.ToArray());
+        work.Snapshot("first step");
+        files.Write("a.txt", "slip"u8.ToArray());
+
+        var toSnapshot = await tool.InvokeAsync(new JsonObject { ["path"] = "a.txt" }, Token);
+        var again = await tool.InvokeAsync(new JsonObject { ["path"] = "a.txt" }, Token);
+        Assert.Equal("snapshotted", Read(files, "a.txt"));
+        var toBase = await tool.InvokeAsync(new JsonObject { ["path"] = "a.txt", ["from"] = "base" }, Token);
+
+        Assert.Equal("restored a.txt to its text at your last snapshot", toSnapshot.Content);
+        Assert.True(again.IsError);
+        Assert.False(toBase.IsError);
+        Assert.Equal("original", Read(files, "a.txt"));
+    }
+
+    [Fact]
+    public async Task Changes_lists_files_with_line_counts_before_the_diff_and_takes_a_folder()
+    {
+        live.With("src/a.txt", "one\ntwo\n").With("docs/b.txt", "x\n");
+        var (files, work) = Session();
+        files.Write("src/a.txt", "one\nTWO\nthree\n"u8.ToArray());
+        files.Write("docs/b.txt", "y\n"u8.ToArray());
+
+        var all = await new ChangesTool(work).InvokeAsync([], Token);
+        var folder = await new ChangesTool(work).InvokeAsync(new JsonObject { ["path"] = "./src/" }, Token);
+
+        Assert.StartsWith("Changed files (2):\n  docs/b.txt +1 -1\n  src/a.txt +2 -1\n\ndiff --git", all.Content);
+        Assert.StartsWith("Changed files (1):\n  src/a.txt +2 -1\n", folder.Content);
+    }
+
+    [Fact]
     public async Task Replace_in_files_with_a_regex_changes_every_match_the_glob_names_and_a_dry_run_changes_nothing()
     {
         live.With("src/a.cs", "Total(1);\nTotal(2);\n").With("src/b.cs", "Sum();\n").With("docs/a.md", "Total\n");

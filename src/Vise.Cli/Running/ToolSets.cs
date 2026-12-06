@@ -101,6 +101,8 @@ internal static class ToolSets
 
         public bool Restore(string path) => throw new NotSupportedException();
 
+        public bool RestoreToSnapshot(string path) => throw new NotSupportedException();
+
         public void Adopt(IReadOnlyDictionary<string, byte[]?> files) => throw new NotSupportedException();
     }
 }
