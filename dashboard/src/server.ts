@@ -7,7 +7,10 @@ import type { StateBuilder, View } from './state.js';
 // Several open pages polling at once share one build.
 const REUSE_MS = 1000;
 const MAX_DAYS = 366;
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+// The whole Host header: a local name and at most a port (no "[::1]evil.com", no "127.0.0.1:1@evil.com").
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
+// Pages polling with many projects keep at most this many answers.
+const MAX_REUSED = 64;
 
 export interface ServerOptions {
   builder: StateBuilder;
@@ -19,6 +22,10 @@ function send(res: http.ServerResponse, status: number, type: string, body: stri
     'content-type': type,
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
+    // The page and its own scripts only; no other site may frame it.
+    'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
   });
   res.end(body);
 }
@@ -27,10 +34,8 @@ const json = (res: http.ServerResponse, status: number, value: unknown): void =>
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(value));
 
 // The page reads local files: refuse requests a foreign site makes through a rebound host name.
-function localHost(req: http.IncomingMessage): boolean {
-  const host = req.headers.host ?? '';
-  const name = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
-  return LOCAL_HOSTS.has(name);
+export function localHost(req: Pick<http.IncomingMessage, 'headers'>): boolean {
+  return LOCAL_HOST.test(req.headers.host ?? '');
 }
 
 function view(url: URL): View | string {
@@ -55,6 +60,8 @@ class Reuse {
     if (hit && now - hit.at < REUSE_MS) return hit.value;
     for (const [k, v] of this.items) if (now - v.at >= REUSE_MS) this.items.delete(k);
     const value = make();
+    // Oldest first out: a Map keeps the order keys came in.
+    while (this.items.size >= MAX_REUSED) this.items.delete(this.items.keys().next().value!);
     this.items.set(key, { at: now, value });
     return value;
   }
@@ -90,7 +97,9 @@ export function createServer({ builder, indexHtml }: ServerOptions): http.Server
           return json(res, 404, { error: 'not found' });
       }
     } catch (e) {
-      return json(res, 500, { error: e instanceof Error ? e.message : String(e) });
+      // The reason goes to the console of whoever started the panel, not to the page.
+      console.error(e);
+      return json(res, 500, { error: 'internal error; see the panel\'s console' });
     }
   });
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseJsonc, parseProviders } from '../contract.js';
 import { applyEvent, newSummary, parseEvent } from '../journal.js';
+import { localHost } from '../server.js';
 import { NOW, ev } from './fixture.js';
 
 test('a provider named like a property of every object is counted like any other', () => {
@@ -26,4 +27,11 @@ test('providers.json is read with comments and trailing commas, as Vise reads it
 
   assert.deepEqual(parseProviders(Buffer.from(text)).map((p) => [p.name, p.maxConcurrent]), [['a//b', 2]]);
   assert.deepEqual(parseJsonc('{"s": "a, ]"}'), { s: 'a, ]' });
+});
+
+test('only a local host name with at most a port is local', () => {
+  const local = (host: string): boolean => localHost({ headers: { host } });
+
+  for (const ok of ['127.0.0.1', '127.0.0.1:8787', 'localhost:8787', '[::1]:8787', 'LOCALHOST']) assert.ok(local(ok), ok);
+  for (const bad of ['[::1]evil.com', '127.0.0.1:8787@evil.com', 'evil.com', '127.0.0.1.evil.com', 'localhost:80:81', '']) assert.ok(!local(bad), bad);
 });
