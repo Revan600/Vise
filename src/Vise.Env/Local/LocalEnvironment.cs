@@ -1,4 +1,5 @@
 using Vise.Abstractions.Env;
+using Vise.Abstractions.Vcs;
 using Vise.Env.Areas;
 using Vise.Env.Commands;
 using Vise.Workspace;
@@ -53,6 +54,21 @@ public sealed class LocalEnvironment(
 
     private sealed record Written(Dictionary<string, byte[]?> Files, List<string> Created);
 
+    // The folders the run made for the files it made, from the deepest up, while they are empty.
+    private void RemoveEmptyFolders(string? folder, DateTime started)
+    {
+        for (; !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            var full = Path.Combine(area.Root, folder);
+            if (!Directory.Exists(full) || Directory.GetCreationTimeUtc(full) < started || Directory.EnumerateFileSystemEntries(full).Any())
+            {
+                return;
+            }
+
+            Directory.Delete(full);
+        }
+    }
+
     private async Task<Written> WrittenAsync(
         IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started, bool report,
         CancellationToken cancellationToken)
@@ -71,9 +87,19 @@ public sealed class LocalEnvironment(
         }
 
         candidates.AddRange(before.Keys.Where(p => !after.ContainsKey(p) && !changes.ContainsKey(p)));
-        var ignored = sources.Ignored is { } rules
-            ? await rules(candidates, cancellationToken)
-            : new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlySet<string> ignored = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            ignored = sources.Ignored is { } rules ? await rules(candidates, cancellationToken) : ignored;
+        }
+        catch (Exception e) when (e is VcsException or IOException)
+        {
+            // Without the ignore rules a cache would pass for a source and a kept cache for litter: take and remove nothing.
+            notify($"the build wrote {candidates.Count} file(s), and the version control could not say which it ignores ({e.Message}); "
+                + "none is taken into the work or removed from the build area");
+            return new Written([], []);
+        }
+
         var left = candidates.Where(p => ignored.Contains(p) || sources.Excluded?.Invoke(p) == true).ToHashSet(StringComparer.Ordinal);
         // A source a build generates is text; a binary file it writes, new or again (a cache from an earlier run), is its output.
         left.UnionWith(candidates.Where(p => !left.Contains(p) && after.ContainsKey(p) && BinaryContent.Is(Content(p))));
@@ -94,7 +120,8 @@ public sealed class LocalEnvironment(
         var rewritten = files.Keys.Where(p => !created.Contains(p)).ToList();
         if (report && rewritten.Count > 0)
         {
-            notify($"the build changed {string.Join(", ", rewritten)} in {area.Root}; the work takes them, the folder keeps the build's version");
+            notify($"the build changed {string.Join(", ", rewritten)} in {area.Root}; the work takes them when the run builds, "
+                + "the folder keeps the build's version");
         }
 
         return new Written(files, created);
@@ -109,7 +136,14 @@ public sealed class LocalEnvironment(
             written ??= await WrittenAsync(before, changes, started, report: false, CancellationToken.None);
             foreach (var path in written.Created)
             {
-                File.Delete(Path.Combine(area.Root, path));
+                var full = Path.Combine(area.Root, path);
+                if (File.Exists(full) && File.GetAttributes(full).HasFlag(FileAttributes.ReadOnly))
+                {
+                    File.SetAttributes(full, File.GetAttributes(full) & ~FileAttributes.ReadOnly);
+                }
+
+                File.Delete(full);
+                RemoveEmptyFolders(Path.GetDirectoryName(path), started);
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)

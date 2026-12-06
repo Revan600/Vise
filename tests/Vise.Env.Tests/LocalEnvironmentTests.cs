@@ -95,6 +95,34 @@ public sealed class LocalEnvironmentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_only_file_the_build_made_leaves_with_the_folders_made_for_it()
+    {
+        area.With("src/a.py", "x = 1");
+
+        await Environment([]).RunAsync(new Dictionary<string, byte[]?>(),
+            [Python("import os, stat; os.makedirs('gen/deep'); open('gen/deep/made.py','w').write('y'); os.chmod('gen/deep/made.py', stat.S_IREAD)")],
+            Path.Combine(state, "results"), Token);
+
+        Assert.False(Directory.Exists(Path.Combine(area.Root, "gen")));
+        Assert.True(File.Exists(Path.Combine(area.Root, "src/a.py")));
+    }
+
+    [Fact]
+    public async Task Without_the_ignore_rules_nothing_is_taken_or_removed_and_the_note_says_why()
+    {
+        var notes = new List<string>();
+        static Task<IReadOnlySet<string>> Broken(IReadOnlyList<string> paths, CancellationToken token) =>
+            throw new Vise.Abstractions.Vcs.VcsException("git check-ignore failed: fatal: outside repository");
+
+        var run = await Environment(notes, ignored: Broken).RunAsync(new Dictionary<string, byte[]?>(),
+            [Python("open('made.py','w').write('x')")], Path.Combine(state, "results"), Token);
+
+        Assert.Empty(run.Written);
+        Assert.True(File.Exists(Path.Combine(area.Root, "made.py")));
+        Assert.Contains(notes, n => n.Contains("could not say which it ignores (git check-ignore failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_watching_nothing_is_reported()
     {
         var run = await Environment([], watch: false).RunAsync(new Dictionary<string, byte[]?>(),
