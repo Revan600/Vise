@@ -29,25 +29,6 @@ public sealed class RefsTool(IWorkspaceFiles files, CodeIndex index) : ITool
         Task.FromResult(Occurrences.List(files, index, input, writesOnly: false));
 }
 
-public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
-{
-    public ToolSchema Schema { get; } = new(
-        "writers",
-        "Where a field or variable is changed: assigned (=, +=, := ...), indexed and assigned, or incremented; reads are left out. "
-        + $"A qualified name (Player.level) narrows as refs does. At most {Occurrences.MaxResults}.",
-        (JsonObject)JsonNode.Parse("""
-            {"type":"object","properties":{
-              "name":{"type":"string","description":"A name, or a qualified name."},
-              "path":{"type":"string","description":"Only under this file or folder; default the whole workspace."}},
-             "required":["name"]}
-            """)!);
-
-    public ToolAccess Access => ToolAccess.Read;
-
-    public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken) =>
-        Task.FromResult(Occurrences.List(files, index, input, writesOnly: true));
-}
-
 internal static class Occurrences
 {
     public const int MaxResults = 200;

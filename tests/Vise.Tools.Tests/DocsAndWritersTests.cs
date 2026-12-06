@@ -63,10 +63,24 @@ public sealed class DocsAndWritersTests : IDisposable
 
         var writers = await new WritersTool(Files, index).InvokeAsync(new JsonObject { ["name"] = "level" }, Token);
 
-        Assert.Equal(
-            "p.cpp:3: void Up() { level++; level += 2; if (level == 3) Log(level); }\n"
-            + "p.cpp:3: void Up() { level++; level += 2; if (level == 3) Log(level); }\n"
-            + "p.cpp:4: void Set(int v) { level = v; levels[level] = 1; }\n",
-            writers.Content);
+        Assert.StartsWith("Writes of level (3 lines):\n", writers.Content);
+        Assert.Contains("  p.cpp:3  in Player::Up  `void Up() { level++; level += 2; if (level == 3) Log(level); }`\n", writers.Content);
+        Assert.Contains("  p.cpp:4  in Player::Set  `void Set(int v) { level = v; levels[level] = 1; }`\n", writers.Content);
+    }
+
+    [Fact]
+    public async Task Writers_names_who_calls_each_writing_function_and_looks_through_a_short_wrapper()
+    {
+        const string code = "class Player {\n  int level;\n  void Up() { level++; }\n  void Bump() { Up(); }\n};\nvoid Tick(Player p) {\n  p.Bump();\n}\n";
+        workspace.With("p.cpp", code);
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([builder.Parse("p.cpp", "h", Encoding.UTF8.GetBytes(code), catalog.ForFile("p.cpp")!)]);
+        var index = new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), _ => Encoding.UTF8.GetBytes(code), builder);
+
+        var writers = await new WritersTool(Files, index).InvokeAsync(new JsonObject { ["name"] = "level" }, Token);
+
+        Assert.Contains("  Player::Up (writes at p.cpp:3): 1 call\n    p.cpp:4  in Player::Bump  `void Bump() { Up(); }`\n", writers.Content);
+        Assert.Contains("      Bump is a wrapper: 1 call\n        p.cpp:7  in Tick  `p.Bump();`\n", writers.Content);
     }
 }
