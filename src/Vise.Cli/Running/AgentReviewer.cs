@@ -44,7 +44,7 @@ internal sealed class AgentReviewer(string zone, string provider, string session
         return new ReviewReply(result.Text, unresolved, result.CostUsd, result.Steps);
     }
 
-    private sealed class FormGate(ReviewCheck check, ReadTracker tracker) : IDoneGate
+    internal sealed class FormGate(ReviewCheck check, ReadTracker tracker) : IDoneGate
     {
         private int refusals;
 
