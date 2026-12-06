@@ -66,7 +66,11 @@ public sealed class RunControl : IDisposable
         return new WatchedSink(inner, this);
     }
 
-    /// <summary>An event of the run: it is alive, and the event says what it waits for next.</summary>
+    /// <summary>
+    /// An event of the run: it is alive. Events that begin a phase say what it waits for next; the rest (notes, seats,
+    /// gate verdicts, the base check's lines) leave the wait as it was, so tests before the first step or between gates
+    /// keep the tests' limit.
+    /// </summary>
     public void Seen(RunEvent e)
     {
         lock (gate)
@@ -77,7 +81,8 @@ public sealed class RunControl : IDisposable
                 ToolCalled { Tool: "run_tests" } => (limits.Tests, "run_tests"),
                 FinalAnswer => (limits.Tests, "the gates after the report"),
                 ToolCalled call => (limits.Step, $"the tool {call.Tool}"),
-                _ => (limits.Step, "the model"),
+                ModelResponded or ToolReturned => (limits.Step, "the model"),
+                _ => (limit, waitingFor),
             };
         }
     }

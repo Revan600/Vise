@@ -103,6 +103,28 @@ public sealed class RunControlTests : IDisposable
     }
 
     [Fact]
+    public void Notes_and_gate_verdicts_keep_the_tests_limit_of_the_start_and_of_the_gates()
+    {
+        using var control = Control(Registry.Register("task", "/work", Now));
+        control.Seen(new RunNote(Now, "the base check runs the named tests"));
+        clock.Advance(TimeSpan.FromMinutes(40));
+        control.Look();
+        Assert.Null(control.EndStatus);
+
+        control.Seen(new FinalAnswer(Now, "STATUS: done"));
+        control.Seen(new GateChecked(Now, "test-changes", true, ""));
+        control.Seen(new SeatTaken(Now, "p", 1, 0));
+        clock.Advance(TimeSpan.FromMinutes(40));
+        control.Look();
+        Assert.Null(control.EndStatus);
+
+        control.Seen(new ToolReturned(Now, 4, "read", false, 10));
+        clock.Advance(TimeSpan.FromMinutes(21));
+        control.Look();
+        Assert.Equal(RunControl.Stalled, control.EndStatus);
+    }
+
+    [Fact]
     public void Another_tool_gets_the_step_limit()
     {
         using var control = Control(Registry.Register("task", "/work", Now));
