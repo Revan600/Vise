@@ -4,11 +4,12 @@ namespace Vise.CodeIntel.Index;
 
 /// <summary>
 /// The stored form of a tree index: binary, every string once in a table, then files and their definitions as table
-/// references. A file of another format or engine version reads as nothing.
+/// references, under a SHA-256 of them. A file of another format or engine version, cut short or damaged, reads as nothing.
 /// </summary>
 public static class IndexFormat
 {
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
+    private const int HashBytes = 32;
     private static readonly byte[] Magic = "VIDX"u8.ToArray();
 
     public static void Write(Stream stream, TreeIndex index)
@@ -29,10 +30,8 @@ public static class IndexFormat
         var files = index.Files.Select(f => (Path: Id(f.Path), Hash: Id(f.Hash), Language: Id(f.LanguageHash),
             Definitions: f.Definitions.Select(d => (Kind: Id(d.Kind), Name: Id(d.Name), Qualified: Id(d.Qualified), d.Line, d.EndLine, d.MinArguments, d.MaxArguments)).ToList())).ToList();
 
-        using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
-        writer.Write(Magic);
-        writer.Write(FormatVersion);
-        writer.Write(TreeIndex.EngineVersion);
+        using var payload = new MemoryStream();
+        using var writer = new BinaryWriter(payload, System.Text.Encoding.UTF8, leaveOpen: true);
         writer.Write(table.Count);
         foreach (var text in table)
         {
@@ -57,31 +56,54 @@ public static class IndexFormat
                 writer.Write(d.MaxArguments);
             }
         }
+
+        writer.Flush();
+        using var header = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        header.Write(Magic);
+        header.Write(FormatVersion);
+        header.Write(TreeIndex.EngineVersion);
+        header.Write(System.Security.Cryptography.SHA256.HashData(payload.GetBuffer().AsSpan(0, (int)payload.Length)));
+        header.Write(payload.Length);
+        header.Write(payload.GetBuffer(), 0, (int)payload.Length);
     }
 
     public static TreeIndex? Read(Stream stream)
     {
-        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        using var header = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
         try
         {
-            if (!reader.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic) || reader.ReadInt32() != FormatVersion || reader.ReadInt32() != TreeIndex.EngineVersion)
+            if (!header.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic) || header.ReadInt32() != FormatVersion || header.ReadInt32() != TreeIndex.EngineVersion)
             {
                 return null;
             }
 
-            var table = new string[reader.ReadInt32()];
+            var sum = header.ReadBytes(HashBytes);
+            var length = header.ReadInt64();
+            if (length < 0 || length > int.MaxValue || (stream.CanSeek && length > stream.Length - stream.Position))
+            {
+                return null;
+            }
+
+            var bytes = header.ReadBytes((int)length);
+            if (bytes.Length != length || !System.Security.Cryptography.SHA256.HashData(bytes).AsSpan().SequenceEqual(sum))
+            {
+                return null;
+            }
+
+            using var reader = new BinaryReader(new MemoryStream(bytes, writable: false), System.Text.Encoding.UTF8);
+            var table = new string[Count(reader, bytes.Length)];
             for (var i = 0; i < table.Length; i++)
             {
                 table[i] = reader.ReadString();
             }
 
-            var files = new IndexedFile[reader.ReadInt32()];
+            var files = new IndexedFile[Count(reader, bytes.Length)];
             for (var f = 0; f < files.Length; f++)
             {
                 var path = table[reader.ReadInt32()];
                 var hash = table[reader.ReadInt32()];
                 var language = table[reader.ReadInt32()];
-                var definitions = new Definition[reader.ReadInt32()];
+                var definitions = new Definition[Count(reader, bytes.Length)];
                 for (var d = 0; d < definitions.Length; d++)
                 {
                     definitions[d] = new Definition(
@@ -93,9 +115,13 @@ public static class IndexFormat
 
             return new TreeIndex(files);
         }
-        catch (Exception e) when (e is EndOfStreamException or IndexOutOfRangeException)
+        catch (Exception e) when (e is EndOfStreamException or IndexOutOfRangeException or InvalidDataException or FormatException or OverflowException)
         {
             return null;
         }
     }
+
+    // A count no longer than the bytes that could hold it: a damaged one never asks for gigabytes.
+    private static int Count(BinaryReader reader, int bytes) =>
+        reader.ReadInt32() is var count && count >= 0 && count <= bytes ? count : throw new InvalidDataException("bad count");
 }

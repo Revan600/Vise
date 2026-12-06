@@ -14,6 +14,7 @@ public sealed class IndexStore(string directory, long limitBytes)
 {
     private const string Extension = ".idx";
     private static readonly TimeSpan LeaseRetry = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan StaleLease = TimeSpan.FromDays(1);
 
     public static string KeyOf(IEnumerable<SourceFile> sources, Languages.LanguageCatalog catalog)
     {
@@ -60,7 +61,8 @@ public sealed class IndexStore(string directory, long limitBytes)
     {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+            // Delete sharing: another run may prune it meanwhile; this one reads on from what it opened.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);
             var index = IndexFormat.Read(stream);
             if (index is not null)
             {
@@ -69,7 +71,7 @@ public sealed class IndexStore(string directory, long limitBytes)
 
             return index;
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -93,16 +95,17 @@ public sealed class IndexStore(string directory, long limitBytes)
         File.Move(temporary, path, overwrite: true);
     }
 
-    // The system drops the lock of a process that died, so a lease never outlives its holder.
+    // The system drops the lock of a process that died, so a lease never outlives its holder. The file stays: deleted on
+    // close, a waiter that opened it before would hold a lock on a name another run makes anew.
     private static FileStream Lease(string path, CancellationToken cancellationToken)
     {
         while (true)
         {
             try
             {
-                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 cancellationToken.WaitHandle.WaitOne(LeaseRetry);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -123,8 +126,36 @@ public sealed class IndexStore(string directory, long limitBytes)
 
             if (!string.Equals(file.FullName, Path.GetFullPath(keep), StringComparison.OrdinalIgnoreCase))
             {
-                total -= file.Length;
-                file.Delete();
+                try
+                {
+                    file.Delete();
+                    total -= file.Length;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Open in a run that cannot share its deletion: the next prune takes it.
+                }
+            }
+        }
+
+        // Leases of indexes long gone, held by nobody.
+        foreach (var lease in Directory.EnumerateFiles(directory, "*.lock"))
+        {
+            if (File.Exists(Path.ChangeExtension(lease, Extension)) || File.GetLastWriteTimeUtc(lease) > DateTime.UtcNow - StaleLease)
+            {
+                continue;
+            }
+
+            try
+            {
+                using (new FileStream(lease, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1))
+                {
+                }
+
+                File.Delete(lease);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
             }
         }
     }

@@ -85,6 +85,35 @@ public sealed class IndexTests : IDisposable
     }
 
     [Fact]
+    public void A_damaged_or_cut_index_reads_as_nothing()
+    {
+        var (index, _) = Store().GetOrBuild(Sources(Tree), builder, Token);
+        using var stream = new MemoryStream();
+        IndexFormat.Write(stream, index);
+        var bytes = stream.ToArray();
+
+        var flipped = (byte[])bytes.Clone();
+        flipped[^5] ^= 0xFF;
+
+        Assert.Null(IndexFormat.Read(new MemoryStream(flipped)));
+        Assert.Null(IndexFormat.Read(new MemoryStream(bytes[..^10])));
+    }
+
+    [Fact]
+    public void A_stored_index_open_for_reading_can_still_be_pruned()
+    {
+        var store = Path.Combine(cache, "pruned");
+        new IndexStore(store, long.MaxValue).GetOrBuild(Sources(Tree), builder, Token);
+        var file = Directory.GetFiles(store, "*.idx").Single();
+        using var reading = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+        var (_, built) = new IndexStore(store, 1).GetOrBuild(Sources(Tree[0]), builder, Token);
+
+        Assert.Equal("built", built.Source);
+        Assert.DoesNotContain(file, Directory.GetFiles(store, "*.idx"));
+    }
+
+    [Fact]
     public void The_work_s_changes_override_the_base()
     {
         var (baseIndex, _) = Store().GetOrBuild(Sources(Tree), builder, Token);
