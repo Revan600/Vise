@@ -19,10 +19,7 @@ internal static partial class BaseCheck
             return null;
         }
 
-        var testFiles = settings.Files.Select(Glob.ToRegex).ToList();
-        var names = InlineName().Matches(brief).Select(m => m.Groups["name"].Value).Distinct(StringComparer.Ordinal)
-            .Where(name => code.Find(name).Any(at => testFiles.Any(glob => glob.IsMatch(at.File.Path))))
-            .ToList();
+        var names = NamedTests(brief, config, code).Select(t => t.Name).Distinct(StringComparer.Ordinal).ToList();
         if (names.Count == 0)
         {
             return null;
@@ -30,6 +27,19 @@ internal static partial class BaseCheck
 
         var run = await tests.RunAsync(new Dictionary<string, byte[]?>(), names, build: true, cancellationToken);
         return $"BASE CHECK (the tests the brief names, run on the base before your change: {string.Join(", ", names)})\n{TestRunText.Format(run)}";
+    }
+
+    /// <summary>The tests the brief names in inline code, with the test file the code index defines each in.</summary>
+    public static IEnumerable<(string Name, string File)> NamedTests(string brief, ProjectConfig config, CodeIndex code)
+    {
+        var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
+        foreach (var name in InlineName().Matches(brief).Select(m => m.Groups["name"].Value).Distinct(StringComparer.Ordinal))
+        {
+            if (code.Find(name).Select(at => at.File.Path).FirstOrDefault(path => testFiles.Any(glob => glob.IsMatch(path))) is { } file)
+            {
+                yield return (name, file);
+            }
+        }
     }
 
     [GeneratedRegex(@"`(?<name>[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::)[A-Za-z_][A-Za-z0-9_]*)*)`")]

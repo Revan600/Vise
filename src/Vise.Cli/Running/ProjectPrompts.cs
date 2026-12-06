@@ -26,6 +26,12 @@ internal sealed class ProjectPrompts(ProjectPaths project, ProjectConfig config,
     {
         var files = new List<PromptFile> { new($"core:{mode}", Hash(core), Encoding.UTF8.GetByteCount(core)) };
         var text = core;
+        if (config.Prompts.Terse && mode is "implement" or "research")
+        {
+            var terse = PromptLibrary.Terse;
+            files.Add(new PromptFile("core:terse", Hash(terse), Encoding.UTF8.GetByteCount(terse)));
+            text = $"{text}\n\n{terse}";
+        }
         foreach (var (file, heading) in (IEnumerable<(string, string)>)[(RulesFile, "# Project rules"), .. part is { } p ? [p] : Array.Empty<(string, string)>()])
         {
             var path = Path.Combine(project.ViseDir, file);

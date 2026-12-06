@@ -1,0 +1,105 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Vise.Config.Project;
+using Vise.Tools.Files;
+
+namespace Vise.Cli.Running;
+
+/// <summary>
+/// What the brief names, read before the first step: files (<c>path</c>, <c>path:line</c>, <c>path:start-end</c>, or a
+/// file name the workspace holds once) and the files of the tests it names in inline code. A range comes with 10 lines
+/// around it (150 at most), a file as <c>read</c> answers it; in the brief's order while the text keeps within the budget.
+/// Most early steps of a run otherwise read what the brief already named.
+/// </summary>
+internal static partial class Preload
+{
+    public const int MaxTargets = 12;
+    private const int Around = 10;
+    private const int MaxRangeLines = 150;
+
+    public static async Task<(string Text, IReadOnlyList<string> Held)> BuildAsync(
+        string brief, ToolContext tools, ProjectConfig config, int budgetChars, CancellationToken cancellationToken)
+    {
+        var targets = new List<(string Path, int? Start, int? End)>();
+        void Add(string path, int? start, int? end)
+        {
+            if (targets.Count < MaxTargets && !targets.Contains((path, start, end)))
+            {
+                targets.Add((path, start, end));
+            }
+        }
+
+        Dictionary<string, List<string>>? byName = null;
+        foreach (Match m in Named().Matches(brief))
+        {
+            var named = m.Groups["path"].Value;
+            string? path = tools.Files.FileExists(named) ? tools.Files.Normalize(named) : null;
+            if (path is null)
+            {
+                byName ??= tools.Files.Files("").GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+                path = byName.TryGetValue(named[(named.LastIndexOf('/') + 1)..], out var same) && same.Count == 1 ? same[0] : null;
+            }
+
+            if (path is not null)
+            {
+                int? start = m.Groups["start"].Success ? int.Parse(m.Groups["start"].Value, CultureInfo.InvariantCulture) : null;
+                Add(path, start, m.Groups["end"].Success ? int.Parse(m.Groups["end"].Value, CultureInfo.InvariantCulture) : start);
+            }
+        }
+
+        foreach (var (_, file) in BaseCheck.NamedTests(brief, config, tools.Code))
+        {
+            Add(file, null, null);
+        }
+
+        var read = new ReadTool(tools.Files, tools.Text);
+        var text = new StringBuilder();
+        var held = new List<string>();
+        var left = new List<string>();
+        foreach (var (path, start, end) in targets)
+        {
+            var input = new JsonObject { ["path"] = path };
+            var label = path;
+            if (start is { } s)
+            {
+                var from = Math.Max(1, s - Around);
+                var to = Math.Min((end ?? s) + Around, from + MaxRangeLines - 1);
+                input["start_line"] = from;
+                input["end_line"] = to;
+                label = $"{path}:{from}-{to}";
+            }
+
+            var outcome = await read.InvokeAsync(input, cancellationToken);
+            if (outcome.IsError)
+            {
+                continue;
+            }
+
+            if (text.Length + outcome.Content.Length > budgetChars)
+            {
+                left.Add(label);
+                continue;
+            }
+
+            text.Append("\n\n").Append(outcome.Content);
+            held.Add(label);
+        }
+
+        if (held.Count == 0)
+        {
+            return ("", held);
+        }
+
+        var head = "# Read for you before your first step\n\nThe files, line ranges and test classes the brief names, as read answers them "
+            + "(a range with 10 lines around it). The brief's line numbers may be older than the code; these are the current lines. "
+            + "They are above you now: do not read them again."
+            + (left.Count > 0 ? $" Left out, over the size budget: {string.Join(", ", left)}." : "");
+        return (head + text, held);
+    }
+
+    [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]
+    private static partial Regex Named();
+}

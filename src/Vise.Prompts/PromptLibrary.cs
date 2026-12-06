@@ -12,6 +12,9 @@ public static class PromptLibrary
     /// <summary>The method a run that goes on with existing work adds to its task: try to prove that work wrong, by cases.</summary>
     public static string FindWrong => Load("findwrong");
 
+    /// <summary>Asks for short private reasoning; added to a working mode's prompt when the project turns it on.</summary>
+    public static string Terse => Load("terse");
+
     private static string Load(string name)
     {
         using var stream = typeof(PromptLibrary).Assembly.GetManifestResourceStream($"Vise.Prompts.{name}.md")

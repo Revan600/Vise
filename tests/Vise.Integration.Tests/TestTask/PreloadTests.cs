@@ -1,0 +1,66 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Vise.Cli;
+using Vise.TestSupport;
+
+namespace Vise.Integration.Tests.TestTask;
+
+/// <summary>What a new run's first request carries: the brief's named files read in advance, and the terse part when asked.</summary>
+[Collection(ViseHome.Collection)]
+public sealed class PreloadTests : IDisposable
+{
+    private readonly string home = Directory.CreateTempSubdirectory("vise-preload-home-").FullName;
+    private readonly string? previousHome = Environment.GetEnvironmentVariable("VISE_HOME");
+    private readonly GitRepo repo = new();
+
+    public PreloadTests() => Environment.SetEnvironmentVariable("VISE_HOME", home);
+
+    public void Dispose()
+    {
+        repo.Dispose();
+        Environment.SetEnvironmentVariable("VISE_HOME", previousHome);
+        Directory.Delete(home, recursive: true);
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_run_starts_with_what_its_brief_names_and_terse_reasoning_only_when_asked(bool terse)
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop", "pricing"));
+        repo.Write("shop/pricing/discount.py", string.Concat(Enumerable.Range(1, 40).Select(n => $"line_{n} = {n}\n")));
+        repo.Write("shop/pricing/notes.md", "# Notes\n");
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".vise"));
+        File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"),
+            new JsonObject { ["gates"] = new JsonArray(), ["prompts"] = new JsonObject { ["terse"] = terse } }.ToJsonString());
+        File.WriteAllText(Path.Combine(repo.Root, "brief.md"), "Look at `shop/pricing/discount.py:30` and notes.md, not missing.py.\n");
+        Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
+        repo.Commit();
+        using var model = new ScriptedModelServer([ScriptedModelServer.Text("STATUS: done")]);
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted", ["api"] = "openAi", ["url"] = model.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", "scripted"), "test-key");
+
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--provider", "scripted", "--workspace", repo.Root]));
+
+        var request = JsonNode.Parse(model.Requests[0])!["messages"]!.AsArray();
+        var system = request[0]!.ToJsonString(Relaxed);
+        var task = request[1]!.ToJsonString(Relaxed);
+        Assert.Contains("# Read for you before your first step", task, StringComparison.Ordinal);
+        Assert.Contains("line_20 = 20", task, StringComparison.Ordinal);
+        Assert.Contains("line_40 = 40", task, StringComparison.Ordinal);
+        Assert.DoesNotContain("line_19 = 19", task, StringComparison.Ordinal);
+        Assert.Contains("# Notes", task, StringComparison.Ordinal);
+        Assert.Equal(terse, system.Contains("Be brief in your private reasoning", StringComparison.Ordinal));
+    }
+
+    private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);
+}

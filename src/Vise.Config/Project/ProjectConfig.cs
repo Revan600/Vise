@@ -45,6 +45,15 @@ public sealed record PromptsConfig
 
     /// <summary>The most characters one expanded prompt part may have.</summary>
     public int MaxChars { get; set; } = 400_000;
+
+    /// <summary>
+    /// What a new implementer's task may carry of the files, ranges and test classes its brief names, read before the
+    /// first step; 0 reads nothing. About 15k tokens, paid once, then read from the provider's cache.
+    /// </summary>
+    public int PreloadChars { get; set; } = 60_000;
+
+    /// <summary>Ask the model to keep its private reasoning short (a part of the core prompt).</summary>
+    public bool Terse { get; set; }
 }
 
 /// <summary>The code index behind the symbols, find and refs tools.</summary>

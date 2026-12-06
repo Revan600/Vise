@@ -13,12 +13,27 @@ using Vise.Tools.Work;
 namespace Vise.Cli.Running;
 
 /// <summary>What the tools of a run work on: the files it sees, the code index, the project's encodings, the history of its base.</summary>
-internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, SourceText Text, IVcs Vcs, string Revision);
+internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, SourceText Text, IVcs Vcs, string Revision)
+{
+    /// <summary>The project's own tools of a mode, given the built-in names they may not take.</summary>
+    public Func<string, IReadOnlySet<string>, IReadOnlyList<ITool>> Project { get; init; } = (_, _) => [];
+}
 
 /// <summary>The built-in tools, grouped by what a mode needs.</summary>
 internal static class ToolSets
 {
-    public static ITool[] Read(ToolContext c) =>
+    /// <summary>A researcher reads.</summary>
+    public static ITool[] Read(ToolContext c) => [.. Reading(c), .. c.Project("research", BuiltIn(c))];
+
+    /// <summary>A reviewer reads, and sees the work's diff; it changes nothing.</summary>
+    public static ITool[] Review(ToolContext c, IWorkChanges work) => [.. Reading(c), new ChangesTool(work), .. c.Project("review", BuiltIn(c))];
+
+    public static ITool[] Implement(ToolContext c, IWorkChanges work) => [.. Implementing(c, work), .. c.Project("implement", BuiltIn(c))];
+
+    private static HashSet<string> BuiltIn(ToolContext c) =>
+        [.. Implementing(c, new NoWork()).Select(t => t.Schema.Name)];
+
+    private static ITool[] Reading(ToolContext c) =>
     [
         new ReadTool(c.Files, c.Text), new GrepTool(c.Files, c.Text), new FilesTool(c.Files),
         new MarkdownOutlineTool(c.Files, c.Text), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
@@ -26,13 +41,28 @@ internal static class ToolSets
         new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs),
     ];
 
-    /// <summary>A reviewer reads, and sees the work's diff; it changes nothing.</summary>
-    public static ITool[] Review(ToolContext c, IWorkChanges work) => [.. Read(c), new ChangesTool(work)];
-
-    public static ITool[] Implement(ToolContext c, IWorkChanges work) =>
+    private static ITool[] Implementing(ToolContext c, IWorkChanges work) =>
     [
-        .. Read(c),
+        .. Reading(c),
         new EditTool(c.Files, c.Text), new ReplaceInFilesTool(c.Files, c.Text), new WriteTool(c.Files, c.Text), new DeleteTool(c.Files), new RenameTool(c.Files),
         new RestoreTool(c.Files, work), new ChangesTool(work), new SnapshotTool(work),
     ];
+
+    // Stands in for a session where only the names of the built-in tools are wanted; no tool is called on it.
+    private sealed class NoWork : IWorkChanges
+    {
+        public string Diff(string? path = null) => throw new NotSupportedException();
+
+        public SnapshotSummary Snapshot(string message) => throw new NotSupportedException();
+
+        public IReadOnlyDictionary<string, byte[]?> PendingChanges() => throw new NotSupportedException();
+
+        public byte[]? BaseContent(string path) => throw new NotSupportedException();
+
+        public MergedWork MergeOntoLatestBase() => throw new NotSupportedException();
+
+        public bool Restore(string path) => throw new NotSupportedException();
+
+        public void Adopt(IReadOnlyDictionary<string, byte[]?> files) => throw new NotSupportedException();
+    }
 }

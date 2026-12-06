@@ -3,6 +3,7 @@ using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Sessions;
+using Vise.Contracts.Events;
 using Vise.Core.Agent;
 using Vise.Events.Runs;
 using Vise.Prompts;
@@ -104,6 +105,16 @@ internal static class ImplementRun
         AgentResult result;
         try
         {
+            if (!request.Continuing && config.Prompts.PreloadChars > 0)
+            {
+                var (preloaded, held) = await Preload.BuildAsync(brief, context, config, config.Prompts.PreloadChars, token);
+                if (held.Count > 0)
+                {
+                    task += "\n\n" + preloaded;
+                    runner.Record(new RunNote(DateTimeOffset.UtcNow, $"preloaded {held.Count} target(s) the brief names, {preloaded.Length} chars: {string.Join(", ", held)}"));
+                }
+            }
+
             if (tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, token) is { } baseCheck)
             {
                 task += "\n\n" + baseCheck;
