@@ -59,13 +59,39 @@ internal static class BenchReview
         ProjectPaths project, Abstractions.Vcs.IVcs vcs, string folder, BenchEntry entry, string provider, FileInfo? reviewPrompt,
         CancellationToken cancellationToken)
     {
-        var work = Path.Combine(folder, "work", $"{entry.Name}-{provider}");
-        Paths.DeleteTree(work);
-        Directory.CreateDirectory(Path.GetDirectoryName(work)!);
-        await vcs.CloneAsync(entry.Base!, work, cancellationToken);
+        var outcome = await ReviewOfRevisionsAsync(project, vcs, Path.Combine(folder, "work", $"{entry.Name}-{provider}"), Zone, entry.Base!, entry.Work!,
+            provider, reviewPrompt, cancellationToken);
+        var review = outcome.Gate;
+        var reviewer = outcome.Journals.Where(j => j.Contains($"{Path.DirectorySeparatorChar}round-", StringComparison.Ordinal)).LastOrDefault();
+        var error = outcome.EndStatus is { } ended ? $"{ended}: {outcome.EndReason}"
+            : review.State is ReviewState.Unusable or ReviewState.NotRun ? string.Join("; ", review.Lines)
+            : null;
+        var text = ReviewOutput.Write(provider, error, [.. review.Findings.Select(f => new BenchFinding(f.Id, f.Class, f.Where, f.What))], review.Facts,
+            reviewer is null ? null : JournalStats.Of(reviewer), review.CostUsd);
+        await File.WriteAllTextAsync(Path.Combine(folder, $"out-{entry.Name}-{provider}.txt"), text, cancellationToken);
+        return text[..text.IndexOf('\n', StringComparison.Ordinal)];
+    }
 
-        // The project's configuration as it is now, whatever the base held.
-        var clone = new ProjectPaths(work);
+    /// <summary>
+    /// A blind review of the work between two revisions, in a workspace of its own: a clone at the base with the project's
+    /// current <c>.vise</c> (whatever the base held), the work taken into a session there.
+    /// </summary>
+    public static async Task<ReviewOutcome> ReviewOfRevisionsAsync(
+        ProjectPaths project, Abstractions.Vcs.IVcs vcs, string workspace, string zone, string baseReference, string workReference, string provider,
+        FileInfo? reviewPrompt, CancellationToken cancellationToken)
+    {
+        // Names of the project's branches are not the clone's: revisions are resolved where they were written.
+        var baseRevision = await vcs.ResolveAsync(baseReference, cancellationToken);
+        var workRevision = await vcs.ResolveAsync(workReference, cancellationToken);
+        if (baseRevision.Length == 0 || workRevision.Length == 0)
+        {
+            throw new ConfigException($"no revision {(baseRevision.Length == 0 ? baseReference : workReference)}");
+        }
+
+        Paths.DeleteTree(workspace);
+        Directory.CreateDirectory(Path.GetDirectoryName(workspace)!);
+        await vcs.CloneAsync(baseRevision, workspace, cancellationToken);
+        var clone = new ProjectPaths(workspace);
         Directory.CreateDirectory(clone.ViseDir);
         foreach (var file in Directory.EnumerateFiles(project.ViseDir))
         {
@@ -78,21 +104,9 @@ internal static class BenchReview
         }
 
         var cloneVcs = await ProjectSetup.EnsureAsync(clone, cancellationToken);
-        // Names of the project's branches are not the clone's: the revision is resolved where it was written.
-        var baseRevision = await vcs.ResolveAsync(entry.Base!, cancellationToken);
-        SessionFile.Save(clone.SessionDir(Zone), new SessionInfo(Zone, "review", cloneVcs.Name, clone.Root, entry.Base!, baseRevision, DateTimeOffset.UtcNow));
-        var changes = await vcs.ChangesAsync(entry.Base!, entry.Work!, cancellationToken);
-
-        var outcome = await ReviewRun.RunAsync(clone, Zone, provider, changes, cancellationToken);
-        var review = outcome.Gate;
-        var reviewer = outcome.Journals.Where(j => j.Contains($"{Path.DirectorySeparatorChar}round-", StringComparison.Ordinal)).LastOrDefault();
-        var error = outcome.EndStatus is { } ended ? $"{ended}: {outcome.EndReason}"
-            : review.State is ReviewState.Unusable or ReviewState.NotRun ? string.Join("; ", review.Lines)
-            : null;
-        var text = ReviewOutput.Write(provider, error, [.. review.Findings.Select(f => new BenchFinding(f.Id, f.Class, f.Where, f.What))], review.Facts,
-            reviewer is null ? null : JournalStats.Of(reviewer), review.CostUsd);
-        await File.WriteAllTextAsync(Path.Combine(folder, $"out-{entry.Name}-{provider}.txt"), text, cancellationToken);
-        return text[..text.IndexOf('\n', StringComparison.Ordinal)];
+        SessionFile.Save(clone.SessionDir(zone), new SessionInfo(zone, "review", cloneVcs.Name, clone.Root, baseReference, baseRevision, DateTimeOffset.UtcNow));
+        var changes = await vcs.ChangesAsync(baseRevision, workRevision, cancellationToken);
+        return await ReviewRun.RunAsync(clone, zone, provider, changes, cancellationToken);
     }
 
     /// <summary>Where the bench keeps what it reads and writes.</summary>

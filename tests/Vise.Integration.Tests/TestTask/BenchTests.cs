@@ -27,17 +27,7 @@ public sealed class BenchTests : IDisposable
     [Fact]
     public async Task A_bench_review_reviews_each_entry_in_its_own_workspace_and_scores_it()
     {
-        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
-        repo.Write(File, Discount("> 10"));
-        repo.Commit();
-        var baseRevision = repo.Git("rev-parse", "HEAD").Trim();
-        repo.Write(File, Discount("> 11"));
-        repo.Commit();
-        var work = repo.Git("rev-parse", "HEAD").Trim();
-        repo.Git("checkout", "-q", baseRevision);
-
-        Directory.CreateDirectory(Path.Combine(repo.Root, ".vise", "bench"));
-        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": []}""");
+        var (baseRevision, work) = BaseAndWork();
         System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "bench", "entries.json"), new JsonObject
         {
             ["entries"] = new JsonArray(new JsonObject
@@ -49,27 +39,7 @@ public sealed class BenchTests : IDisposable
             }),
         }.ToJsonString());
 
-        using var reviewer = new ScriptedModelServer(
-        [
-            ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = File }),
-            ScriptedModelServer.Text("""
-                REVIEW: findings
-
-                FINDING 1
-                CLASS: b
-                WHERE: shop/discount.py:8
-                WHAT: an order of eleven no longer gets the bulk rate.
-                SCENARIO: quantity 11 -> bulk_discount returns 0.0
-                EVIDENCE: shop/discount.py:8 - compares with > 11; shop/discount.py:1 - the rule says more than ten
-                VERDICT: CONFIRMED
-
-                SCENARIOS:
-                S1: an order of 11 | base: the bulk rate | work: full price | WRONG - FINDING 1
-
-                PACK:
-                P1: FINDING 1
-                """),
-        ]);
+        using var reviewer = Reviewer();
         Providers(reviewer.Url);
 
         Assert.Equal(0, await Vise(["bench", "review", "--label", "first", "--provider", "scripted-review", "--workspace", repo.Root]));
@@ -86,6 +56,59 @@ public sealed class BenchTests : IDisposable
         Assert.Equal(baseRevision, repo.Git("rev-parse", "HEAD").Trim());
         Assert.Equal("", repo.Git("status", "--porcelain", "--", "shop"));
     }
+
+    [Fact]
+    public async Task A_pushed_branch_is_reviewed_in_a_workspace_of_its_own()
+    {
+        var (baseRevision, work) = BaseAndWork();
+        repo.Git("branch", "pushed", work);
+        using var reviewer = Reviewer();
+        Providers(reviewer.Url);
+
+        Assert.Equal(1, await Vise(["review", "--zone", "pushed", "--provider", "scripted-review", "--work", "pushed", "--base", baseRevision, "--workspace", repo.Root]));
+
+        Assert.True(Directory.Exists(Path.Combine(repo.Root, ".vise", "cache", "reviews", "pushed", ".git")));
+        Assert.Equal(baseRevision, repo.Git("rev-parse", "HEAD").Trim());
+        Assert.Equal(2, reviewer.Requests.Count);
+    }
+
+    // The base with the rule, the work that moves its bound; the workspace is left at the base.
+    private (string Base, string Work) BaseAndWork()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write(File, Discount("> 10"));
+        repo.Commit();
+        var baseRevision = repo.Git("rev-parse", "HEAD").Trim();
+        repo.Write(File, Discount("> 11"));
+        repo.Commit();
+        var work = repo.Git("rev-parse", "HEAD").Trim();
+        repo.Git("checkout", "-q", baseRevision);
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".vise", "bench"));
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": []}""");
+        return (baseRevision, work);
+    }
+
+    private static ScriptedModelServer Reviewer() => new(
+    [
+        ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = File }),
+        ScriptedModelServer.Text("""
+            REVIEW: findings
+
+            FINDING 1
+            CLASS: b
+            WHERE: shop/discount.py:8
+            WHAT: an order of eleven no longer gets the bulk rate.
+            SCENARIO: quantity 11 -> bulk_discount returns 0.0
+            EVIDENCE: shop/discount.py:8 - compares with > 11; shop/discount.py:1 - the rule says more than ten
+            VERDICT: CONFIRMED
+
+            SCENARIOS:
+            S1: an order of 11 | base: the bulk rate | work: full price | WRONG - FINDING 1
+
+            PACK:
+            P1: FINDING 1
+            """),
+    ]);
 
     [Fact]
     public async Task An_ab_runs_every_task_on_every_arm_and_packs_the_runs_blind()
