@@ -1,3 +1,4 @@
+using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 
 namespace Vise.Workspace;
@@ -50,7 +51,22 @@ public sealed class DirectoryFiles(string root, WorkspacePaths paths, AppliedCha
 
     public void Delete(string path) => File.Delete(Full(path));
 
-    public string Full(string path) => Path.Combine(Root, paths.Normalize(path));
+    public string Full(string path)
+    {
+        var relative = paths.Normalize(path);
+        var full = Path.Combine(Root, relative);
+        // Every part below the root that exists is a plain file or folder: a link could lead out of the workspace.
+        for (var probe = full; probe.Length > Root.Length; probe = Path.GetDirectoryName(probe)!)
+        {
+            FileSystemInfo entry = Directory.Exists(probe) ? new DirectoryInfo(probe) : new FileInfo(probe);
+            if (entry.Exists && DirectoryWalker.IsLink(entry))
+            {
+                throw new ToolInputException($"'{relative}' goes through a link; links are not followed");
+            }
+        }
+
+        return full;
+    }
 
     private (bool Exists, byte[]? Content)? Original(string path) =>
         applied is { Active: true } ? applied.Original(paths.Normalize(path)) : null;

@@ -16,6 +16,28 @@ public class WorkspacePathsTests
     public void Paths_are_made_workspace_relative(string? path, string expected) =>
         Assert.Equal(expected, Paths.Normalize(path));
 
+    [Fact]
+    public void A_link_inside_the_workspace_is_neither_listed_nor_followed()
+    {
+        using var workspace = new Vise.TestSupport.TempWorkspace().With("src/a.cs", "a");
+        using var outside = new Vise.TestSupport.TempWorkspace().With("secret.txt", "s");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(workspace.Root, "src", "out"), outside.Root);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip($"this machine does not let the test make a link: {e.Message}");
+        }
+
+        var files = new DirectoryFiles(workspace.Root, Paths);
+
+        Assert.Equal(["src/a.cs"], files.Files(""));
+        Assert.Throws<ToolInputException>(() => files.Read("src/out/secret.txt"));
+        Assert.Throws<ToolInputException>(() => files.Write("src/out/new.txt", [1]));
+        Assert.False(File.Exists(Path.Combine(outside.Root, "new.txt")));
+    }
+
     [Theory]
     [InlineData("../outside.txt")]
     [InlineData("src/../../outside.txt")]
