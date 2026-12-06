@@ -112,10 +112,31 @@ const KEEP_DAYS = 14;
 
 /**
  * A run lives while its process holds its lock file, which Vise deletes when it lets go: without the lock the run is
- * over even when another process got its id since.
+ * over even when another process got its id since. A run killed on Linux or macOS leaves its lock behind; there a
+ * process that started after the run did is another one with the same id (Linux tells the start; elsewhere the id
+ * alone answers).
  */
-export function runAlive(runFile: string, pid: number, isAlive: (pid: number) => boolean): boolean {
-  return fs.existsSync(runFile.replace(/\.run$/, '.lock')) && isAlive(pid);
+export function runAlive(runFile: string, pid: number, started: string, isAlive: (pid: number) => boolean): boolean {
+  return fs.existsSync(runFile.replace(/\.run$/, '.lock')) && isAlive(pid) && !startedAfter(pid, started);
+}
+
+// Linux: /proc/<pid>/stat gives the start in clock ticks (100 a second) after boot, /proc/stat the boot time. A few
+// seconds of slack: the run writes its start a moment after its process began.
+export function startedAfter(
+  pid: number, started: string, read: (file: string) => string = (f) => fs.readFileSync(f, 'utf8'), platform: string = process.platform,
+): boolean {
+  if (platform !== 'linux') return false;
+  try {
+    const stat = read(`/proc/${pid}/stat`);
+    // The name in parentheses may hold spaces: the fields count from after its closing one (field 3 on).
+    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    const boot = Number(/^btime (\d+)$/m.exec(read('/proc/stat'))?.[1]);
+    const runStart = Date.parse(started) / 1000;
+    if (!Number.isFinite(ticks) || !Number.isFinite(boot) || !Number.isFinite(runStart)) return false;
+    return boot + ticks / 100 > runStart + 5;
+  } catch {
+    return false;
+  }
 }
 
 export function processAlive(pid: number): boolean {
@@ -174,7 +195,7 @@ export class StateBuilder {
     const live = new Map<string, LiveEntry>();
     for (const item of snap.runs) {
       if (!item.value) continue;
-      const alive = runAlive(item.file, item.value.pid, this.isAlive);
+      const alive = runAlive(item.file, item.value.pid, item.value.started, this.isAlive);
       for (const j of item.value.journals) live.set(pathKey(j), { run: item.value, alive });
     }
 
@@ -266,7 +287,7 @@ export class StateBuilder {
   /** Whether a live run file lists the journal and its process lives. */
   isLive(journal: string): boolean {
     for (const item of this.homeReader.read().runs) {
-      if (item.value && item.value.journals.some((j) => pathKey(j) === pathKey(journal))) return runAlive(item.file, item.value.pid, this.isAlive);
+      if (item.value && item.value.journals.some((j) => pathKey(j) === pathKey(journal))) return runAlive(item.file, item.value.pid, item.value.started, this.isAlive);
     }
     return false;
   }

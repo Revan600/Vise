@@ -7,7 +7,7 @@ import { parseJsonc, parseProviders } from '../contract.js';
 import { applyEvent, newSummary, parseEvent } from '../journal.js';
 import { allowedJournal } from '../runcard.js';
 import { localHost } from '../server.js';
-import { type RunRow, projectRows, runAlive } from '../state.js';
+import { type RunRow, projectRows, runAlive, startedAfter } from '../state.js';
 import { NOW, ev } from './fixture.js';
 
 test('a provider named like a property of every object is counted like any other', () => {
@@ -61,10 +61,11 @@ test('a run whose lock is gone is over, even when its process id lives again', (
     const run = path.join(dir, 'a.run');
     fs.writeFileSync(run, '');
 
-    assert.equal(runAlive(run, 1, () => true), false);
+    const started = new Date().toISOString();
+    assert.equal(runAlive(run, 1, started, () => true), false);
     fs.writeFileSync(path.join(dir, 'a.lock'), '');
-    assert.equal(runAlive(run, 1, () => true), true);
-    assert.equal(runAlive(run, 1, () => false), false);
+    assert.equal(runAlive(run, 1, started, () => true), true);
+    assert.equal(runAlive(run, 1, started, () => false), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -82,4 +83,19 @@ test('a review standing alone counts as a run of its project; one under a run do
 
   assert.equal(p.runs, 2);
   assert.equal(p.costUsd, 3);
+});
+
+test('on Linux a process that started after the run is another one with its id', () => {
+  // Booted at 1000 s; the process started 500 s (50000 ticks) later, at 1500 s.
+  const files: Record<string, string> = {
+    '/proc/7/stat': '7 (my (odd) name) S ' + Array.from({ length: 18 }, () => '0').join(' ') + ' 50000 0 0',
+    '/proc/stat': 'cpu 1 2 3\nbtime 1000\nprocesses 9\n',
+  };
+  const read = (f: string): string => files[f];
+  const at = (s: number): string => new Date(s * 1000).toISOString();
+
+  assert.equal(startedAfter(7, at(1400), read, 'linux'), true, 'the run began before this process: another one');
+  assert.equal(startedAfter(7, at(1498), read, 'linux'), false, 'within the slack: the run\'s own process');
+  assert.equal(startedAfter(7, at(1400), read, 'win32'), false, 'elsewhere the id alone answers');
+  assert.equal(startedAfter(8, at(1400), read, 'linux'), false, 'nothing to read: the id alone answers');
 });
