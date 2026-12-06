@@ -11,7 +11,8 @@ namespace Vise.Tools.Files;
 
 /// <summary>Where a card looks for uses: under a file or folder, in the files a glob takes. Definitions are looked up everywhere.</summary>
 /// <param name="Bodies">The most a card may take with the definitions' lines after it; 0 for a card without them.</param>
-internal readonly record struct CardScope(string Under, string? Glob = null, int Bodies = 0)
+/// <param name="Arguments">Only uses that call with this many arguments.</param>
+internal readonly record struct CardScope(string Under, string? Glob = null, int Bodies = 0, int? Arguments = null)
 {
     private readonly Func<string, bool>? takes = Glob is null ? null : Files.Glob.Matcher(Glob);
 
@@ -63,7 +64,8 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         card.Append($"Read one whole with its doc comment: {Outlines.ReadCall(definitions[0].File.Path, "symbol", definitions[0].Definition.Qualified)}\n");
 
         var shown = Math.Min(uses.Count, options.CardUses);
-        card.Append(uses.Count == 0 ? $"Used: nowhere in code{scope.Text}.\n" : $"Used in {Places(uses.Count)}{scope.Text}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
+        var calls = scope.Arguments is { } n ? $" by calls with {n} argument{(n == 1 ? "" : "s")}" : "";
+        card.Append(uses.Count == 0 ? $"Used{calls}: nowhere in code{scope.Text}.\n" : $"Used{calls} in {Places(uses.Count)}{scope.Text}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
         foreach (var use in uses.Take(shown))
         {
             card.Append("  ").Append(use.Line).Append('\n');
@@ -231,7 +233,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         // A line that defines the name is no use of it, whichever definition of the name it holds.
         var defined = definitions.Concat(code.Find(LastSegment(query))).Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
         var uses = new List<(string, string)>();
-        foreach (var r in code.References(query, scope.Under, MaxCounted))
+        foreach (var r in code.References(query, scope.Under, MaxCounted, scope.Arguments))
         {
             if (defined.Contains((r.Path, r.Line)) || r.Why == "other type" || !scope.Takes(r.Path))
             {

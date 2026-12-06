@@ -264,6 +264,40 @@ public sealed class GrepToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Writes_true_says_where_a_name_is_changed_and_who_calls_the_changers()
+    {
+        workspace.With("src/Player.cs", "class Player\n{\n    int level;\n    void Up() { level++; }\n    void Reset() { level = 0; }\n}\n");
+        workspace.With("src/Game.cs", "class Game\n{\n    void Tick(Player p) { p.Up(); }\n}\n");
+
+        var writes = await Grep(new JsonObject { ["pattern"] = "level", ["writes"] = true }, cards: true);
+        var elsewhere = await Grep(new JsonObject { ["pattern"] = "level", ["writes"] = true, ["glob"] = "Game.cs" }, cards: true);
+        var pattern = await Grep(new JsonObject { ["pattern"] = "lev.l", ["writes"] = true }, cards: true);
+        var unindexed = await Grep(new JsonObject { ["pattern"] = "level", ["writes"] = true });
+
+        Assert.StartsWith("Writes of level (2 lines):\n  src/Player.cs:4  in Player.Up  `void Up() { level++; }`\n  src/Player.cs:5  in Player.Reset", writes.Content,
+            StringComparison.Ordinal);
+        Assert.Contains("Player.Up (writes at src/Player.cs:4): 1 call\n    src/Game.cs:3  in Game.Tick  `void Tick(Player p) { p.Up(); }`", writes.Content,
+            StringComparison.Ordinal);
+        Assert.StartsWith("nothing in code (in Game.cs) changes level", elsewhere.Content, StringComparison.Ordinal);
+        Assert.True(pattern.IsError);
+        Assert.Contains("take one name", pattern.Content, StringComparison.Ordinal);
+        Assert.True(unindexed.IsError);
+    }
+
+    [Fact]
+    public async Task Arguments_keep_the_uses_that_call_with_that_many()
+    {
+        workspace.With("src/Math.cs", "class Math\n{\n    int Add(int a) => a;\n    int Add(int a, int b) => a + b;\n    int Both() => Add(1) + Add(1, 2);\n    int Two() => Add(3, 4);\n}\n");
+
+        var two = await Grep(new JsonObject { ["pattern"] = "Add", ["arguments"] = 2 }, cards: true);
+        var all = await Grep(new JsonObject { ["pattern"] = "Add" }, cards: true);
+
+        Assert.Contains("Used by calls with 2 arguments in 2 places:\n  src/Math.cs:5  in Math.Both: int Both() => Add(1) + Add(1, 2);\n  src/Math.cs:6  in Math.Two",
+            two.Content, StringComparison.Ordinal);
+        Assert.Contains("Used in 3 places:", all.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_qualified_name_s_card_shows_its_uses_and_not_those_on_another_type()
     {
         workspace.With("src/Shop.cs", """

@@ -20,6 +20,7 @@ public sealed class GrepTool : ITool
     private readonly GrepOptions options;
     private readonly GrepSearch search;
     private readonly SymbolCards? cards;
+    private readonly Writers? writers;
 
     public GrepTool(IWorkspaceFiles files, SourceText? decoder = null, CodeIndex? code = null, GrepOptions? options = null)
     {
@@ -28,14 +29,17 @@ public sealed class GrepTool : ITool
         this.options = options ?? new GrepOptions();
         search = new GrepSearch(files, text, this.options, new Annotations(this.options.Annotate));
         cards = code is not null && this.options.SymbolCards ? new SymbolCards(files, code, text, this.options) : null;
+        writers = code is null ? null : new Writers(code);
         Schema = new(
             "grep",
             "Search file contents with a .NET regular expression. Returns path:line: text, at most "
             + $"{this.options.MaxPerFile} matches per file and about {this.options.BudgetChars / 1000} KB in all; a broader search returns "
             + "matches per file instead, so search narrowly. "
             + (this.options.Annotate.Count > 0 ? "A match in a structured file shows the named block it stands in (<- name). " : "")
-            + (cards is null ? "" : "A bare name (Total, Prices.Total, game::Player) returns a symbol card: definitions, then uses with the member "
-                + "each stands in and how many more were not shown; raw true returns plain lines instead. ")
+            + (cards is null ? "" : "A bare name (Total, Prices.Total, game::Player), a list of them (A|B) or a declaration (public long Total) "
+                + "returns a symbol card: where it is defined anywhere, then its uses (under path, in glob) with the member each stands in; with "
+                + "context, the definitions' lines too; writes true: where it is changed and who calls the functions that change it; "
+                + "arguments N: only calls with N arguments; raw true returns plain lines instead. ")
             + "path limits the search to a file or folder (ext/<tree> for a reference tree); glob filters files (*.cs matches in any "
             + "folder); context adds lines around each match.",
             (JsonObject)JsonNode.Parse($$$"""
@@ -47,7 +51,9 @@ public sealed class GrepTool : ITool
                   "context":{"type":"integer"},
                   "ignore_case":{"type":"boolean"},
                   "fixed_string":{"type":"boolean"},
-                  "raw":{"type":"boolean"}},
+                  "raw":{"type":"boolean"},
+                  "writes":{"type":"boolean","description":"For a name: where it is changed (assigned, incremented), in which function, and who calls those."},
+                  "arguments":{"type":"integer","description":"For a name: only its uses that call it with this many arguments."}},
                  "required":["pattern"]}
                 """)!);
     }
@@ -111,6 +117,29 @@ public sealed class GrepTool : ITool
         var context = Math.Clamp(ToolInput.Int(input, "context") ?? 0, 0, options.MaxContext);
         var ignoreCase = ToolInput.Bool(input, "ignore_case");
         var fixedString = ToolInput.Bool(input, "fixed_string");
+        var writes = ToolInput.Bool(input, "writes");
+        var arguments = ToolInput.Int(input, "arguments");
+        if (writes || arguments is not null)
+        {
+            // Who changes a name, and calls with a count of arguments, are questions about a name, answered from the code index.
+            if (writers is null || (!writes && cards is null))
+            {
+                return ToolOutcome.Error(writers is null
+                    ? "writes and arguments need the code index, which this search has not"
+                    : "arguments need symbol cards, which the project turned off (tools.grep.symbolCards)");
+            }
+
+            if ((SymbolCards.IsSymbol(pattern) ? pattern : cards?.Declared(pattern, under)) is not { } asked)
+            {
+                return ToolOutcome.Error($"writes and arguments take one name (Total, Cart.Total), not {pattern}");
+            }
+
+            var named = new CardScope(under, glob, context > 0 ? budget : 0, arguments);
+            return writes
+                ? ToolOutcome.Ok(writers.Report(asked, named, cancellationToken))
+                : cards!.Card(asked, named) ?? ToolOutcome.Ok($"no definition of {asked} in code; grep it without arguments to find its text");
+        }
+
         // A path or glob narrows where the card looks for uses; where a name is defined is looked up everywhere. Context asks
         // for the code around a name: the card brings its definitions' lines.
         if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase)
