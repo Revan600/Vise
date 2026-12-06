@@ -20,6 +20,10 @@ public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
     public const int WrapperLines = 6;
     private const int MaxFound = 2_000;
     private const int MaxLineChars = 160;
+    // Definitions with a body that runs: a write in a class body or a namespace sits in no function. A variable over several
+    // lines holds one too (const onTick = () => { left--; }).
+    private static readonly HashSet<string> Callable = new(["function", "method", "func", "property", "singleton"], StringComparer.Ordinal);
+    private static readonly HashSet<string> Bound = new(["variable", "constant", "var", "const"], StringComparer.Ordinal);
 
     public ToolSchema Schema { get; } = new(
         "writers",
@@ -51,6 +55,7 @@ public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
         var writers = new List<(Definition Function, string Path, string At)>();
         foreach (var write in writes.Take(MaxWrites))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var function = Enclosing(write.Path, write.Line, LastSegment(name));
             text.Append($"  {write.Path}:{write.Line}{(function is null ? "" : $"  in {function.Qualified}")}  `{Cut(write.Text)}`\n");
             if (function is not null && !writers.Any(w => w.Function.Qualified == function.Qualified))
@@ -68,8 +73,10 @@ public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
         {
             text.Append("\nCalls of the functions that write it (a caller that runs often keeps the value from running out); by name, the "
                 + "calls on the writer's own type first:\n");
+            var wrappersShown = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (function, _, at) in writers.Take(MaxFunctions))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var calls = Calls(function, under);
                 text.Append($"  {function.Qualified} (writes at {at}): {calls.Count} call{(calls.Count == 1 ? "" : "s")}\n");
                 foreach (var call in calls.Take(CallsPerFunction))
@@ -79,12 +86,23 @@ public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
                     // A wrapper only passes the write on: its callers are the real writers.
                     if (caller is not null && caller.EndLine - caller.Line <= WrapperLines && caller.Name != function.Name)
                     {
+                        if (!wrappersShown.Add(caller.Qualified))
+                        {
+                            text.Append($"      {caller.Name} is a wrapper: its calls are listed above\n");
+                            continue;
+                        }
+
                         var up = Calls(caller, under);
                         text.Append($"      {caller.Name} is a wrapper: {up.Count} call{(up.Count == 1 ? "" : "s")}\n");
                         foreach (var upper in up.Take(CallsPerFunction))
                         {
                             var at2 = Enclosing(upper.Path, upper.Line);
                             text.Append($"        {upper.Path}:{upper.Line}{(at2 is null ? "" : $"  in {at2.Qualified}")}  `{Cut(upper.Text)}`\n");
+                        }
+
+                        if (up.Count > CallsPerFunction)
+                        {
+                            text.Append($"        ... {up.Count - CallsPerFunction} more\n");
                         }
                     }
                 }
@@ -105,21 +123,23 @@ public sealed class WritersTool(IWorkspaceFiles files, CodeIndex index) : ITool
         return Task.FromResult(ToolOutcome.Ok(text.ToString()));
     }
 
-    // Calls of a function by name, without its own definition lines; with a qualified name, those on its own type come first.
+    // Calls of a function by name, without its own definition lines; with a qualified name, those on its own type come first,
+    // and those known to be another function (a receiver of another type, a count of arguments it does not take) are left out.
     private List<Reference> Calls(Definition function, string under)
     {
         var defined = index.Find(function.Name).Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
         var query = function.Qualified.Contains('.', StringComparison.Ordinal) || function.Qualified.Contains("::", StringComparison.Ordinal)
             ? function.Qualified
             : function.Name;
-        return [.. index.References(query, under, MaxFound).Where(r => r.Arguments is not null && !defined.Contains((r.Path, r.Line)))];
+        return [.. index.References(query, under, MaxFound)
+            .Where(r => r.Arguments is not null && r.Why is not ("other type" or "arguments") && !defined.Contains((r.Path, r.Line)))];
     }
 
-    // The innermost definition that holds the line, other than the written name's own declaration.
+    // The innermost function that holds the line, other than the written name's own declaration.
     private Definition? Enclosing(string path, int line, string? written = null) =>
-        index.File(path)?.Definitions.Where(d => d.Line <= line && line <= d.EndLine && d.Name != written).MaxBy(d => d.Line);
+        index.File(path)?.Definitions.Where(d => (Callable.Contains(d.Kind) || (Bound.Contains(d.Kind) && d.EndLine > d.Line)) && d.Line <= line && line <= d.EndLine && d.Name != written).MaxBy(d => d.Line);
 
-    private static string LastSegment(string name) => name.Split('.', ':').Last(s => s.Length > 0);
+    private static string LastSegment(string name) => name.Split('.', ':').LastOrDefault(s => s.Length > 0) ?? name;
 
     private static string Cut(string line)
     {

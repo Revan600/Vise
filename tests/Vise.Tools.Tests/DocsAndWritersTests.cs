@@ -83,4 +83,36 @@ public sealed class DocsAndWritersTests : IDisposable
         Assert.Contains("  Player::Up (writes at p.cpp:3): 1 call\n    p.cpp:4  in Player::Bump  `void Bump() { Up(); }`\n", writers.Content);
         Assert.Contains("      Bump is a wrapper: 1 call\n        p.cpp:7  in Tick  `p.Bump();`\n", writers.Content);
     }
+
+    private CodeIndex Index(string path, string code)
+    {
+        workspace.With(path, code);
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([builder.Parse(path, "h", Encoding.UTF8.GetBytes(code), catalog.ForFile(path)!)]);
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), _ => Encoding.UTF8.GetBytes(code), builder);
+    }
+
+    [Fact]
+    public async Task Writers_lists_a_wrapper_called_twice_once_and_no_class_as_a_writer()
+    {
+        const string code = "class Player {\n  int level = 0;\n  void Up() { level++; }\n  void Bump() { Up(); Up(); }\n};\nvoid Tick(Player p) {\n  p.Bump();\n}\n";
+
+        var writers = await new WritersTool(Files, Index("p.cpp", code)).InvokeAsync(new JsonObject { ["name"] = "level" }, Token);
+
+        Assert.Contains("      Bump is a wrapper: 1 call\n", writers.Content);
+        Assert.Contains("      Bump is a wrapper: its calls are listed above\n", writers.Content);
+        Assert.Contains("  p.cpp:2  `int level = 0;`\n", writers.Content);
+        Assert.DoesNotContain("Player (writes at", writers.Content);
+    }
+
+    [Theory]
+    [InlineData("::")]
+    [InlineData("...")]
+    public async Task Writers_takes_a_name_of_separators_only_without_a_crash(string name)
+    {
+        var writers = await new WritersTool(Files, Index("p.cpp", "int level;\n")).InvokeAsync(new JsonObject { ["name"] = name }, Token);
+
+        Assert.False(writers.IsError);
+    }
 }
