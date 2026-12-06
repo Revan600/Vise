@@ -25,6 +25,9 @@ internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, Source
     public ToolsConfig Settings { get; init; } = new();
 
     public Action<string> Warn { get; init; } = _ => { };
+
+    /// <summary>Names of the reference trees under <c>ext/</c>.</summary>
+    public IReadOnlyCollection<string> Trees { get; init; } = [];
 }
 
 /// <summary>The built-in tools, grouped by what a mode needs.</summary>
@@ -70,7 +73,7 @@ internal static class ToolSets
 
     private static ITool[] Reading(ToolContext c) =>
     [
-        new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files),
+        new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files, c.Trees),
         new MarkdownOutlineTool(c.Files, c.Text), new MarkdownSectionTool(c.Files, c.Text), new YamlOutlineTool(c.Files, c.Text),
         new SymbolsTool(c.Files, c.Code), new FindTool(c.Code), new RefsTool(c.Files, c.Code), new WritersTool(c.Files, c.Code),
         new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision),
