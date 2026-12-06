@@ -57,7 +57,7 @@ public sealed class DefinitionTests
         Assert.Equal(
         [
             "enum Color 1-1", "enumerator Color::RED 1-1", "enumerator Color::GREEN 1-1", "enumerator Color::BLUE 1-1",
-            "enumerator A_ONE 2-2", "enumerator A_TWO 2-2", "typedef DWORD 3-3", "typedef Handler 4-4", "variable counter 5-5",
+            "enumerator A_ONE 2-2", "enumerator A_TWO 2-2", "typedef Kind 2-2", "typedef DWORD 3-3", "typedef Handler 4-4", "variable counter 5-5",
             "variable names 6-6", "function main 8-8",
         ], defs);
     }

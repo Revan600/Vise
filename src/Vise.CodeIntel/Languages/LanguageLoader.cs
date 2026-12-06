@@ -12,8 +12,8 @@ public static class LanguageLoader
 {
     private static readonly HashSet<string> TopKeys =
     [
-        "name", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "keywords", "qualifiers",
-        "definitions",
+        "name", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "valueBracesAfter", "labels",
+        "keywords", "qualifiers", "definitions",
     ];
 
     public static LanguageDefinition Parse(string yaml, string source)
@@ -63,6 +63,8 @@ public static class LanguageLoader
             BlockOpeners = openers,
             BlockOpenersAnywhere = anywhere,
             BlockClosers = closers,
+            ValueBracesAfter = reader.List(root, "valueBracesAfter"),
+            Labels = reader.List(root, "labels"),
             Conditionals = conditionals is null
                 ? null
                 : new Conditionals(reader.List(conditionals, "start"), reader.List(conditionals, "alternative"), reader.List(conditionals, "end")),
@@ -191,7 +193,9 @@ public static class LanguageLoader
                 },
                 List(map, "exclude"),
                 Optional(map, "split"),
-                Bool(map, "directive"));
+                Bool(map, "directive"),
+                Optional(map, "after"),
+                List(map, "cut"));
         }
     }
 }

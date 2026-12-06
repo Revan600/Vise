@@ -31,4 +31,7 @@
     <Project Path="tests/Vise.Tools.Tests/Vise.Tools.Tests.csproj" />
     <Project Path="tests/Vise.Vcs.Tests/Vise.Vcs.Tests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Vise.CtagsParity/Vise.CtagsParity.csproj" />
+  </Folder>
 </Solution>

@@ -8,9 +8,11 @@ public readonly record struct NameMatch(int Start, int End, string Name, string 
 /// <summary>
 /// A pattern over tokens, space-separated elements:
 /// <list type="bullet">
-/// <item><c>{name}</c> captures the defined name (never a keyword); <c>{name:qualified}</c> takes <c>A::B::f</c>, <c>~A</c>,
-/// <c>operator==</c> too.</item>
-/// <item><c>{ident}</c> any identifier, keywords included; <c>{ident:qualified}</c> a qualified one.</item>
+/// <item><c>{name}</c> captures the defined name (never a keyword); <c>{name:word}</c> any word, keywords included;
+/// <c>{name:qualified}</c> takes <c>A::B::f</c>, <c>~A</c>, <c>operator ==</c> too; <c>{name:scoped}</c> only a name
+/// with a qualifier.</item>
+/// <item><c>{ident}</c> any identifier, keywords included; <c>{ident:qualified}</c> a qualified one; <c>{literal}</c> a
+/// number or a string.</item>
 /// <item><c>(...)</c>, <c>[...]</c>, <c>{...}</c>, <c>&lt;...&gt;</c> a balanced group.</item>
 /// <item><c>*</c> any tokens, as few as possible.</item>
 /// <item><c>a|b</c> one of the words or symbols; anything else is itself.</item>
@@ -23,9 +25,12 @@ public sealed class TokenPattern
     {
         Literal,
         Name,
+        WordName,
         QualifiedName,
+        ScopedName,
         Ident,
         QualifiedIdent,
+        Value,
         Group,
         Any,
     }
@@ -39,12 +44,12 @@ public sealed class TokenPattern
     {
         this.language = language;
         elements = [.. pattern.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Parse)];
-        if (elements.Count(e => e.Kind is Kind.Name or Kind.QualifiedName) > 1)
+        if (elements.Count(e => e.Kind is Kind.Name or Kind.WordName or Kind.QualifiedName or Kind.ScopedName) > 1)
         {
             throw new LanguageDefinitionException($"{language.Name}: pattern '{pattern}' captures more than one {{name}}");
         }
 
-        Captures = elements.Any(e => e.Kind is Kind.Name or Kind.QualifiedName);
+        Captures = elements.Any(e => e.Kind is Kind.Name or Kind.WordName or Kind.QualifiedName or Kind.ScopedName);
     }
 
     /// <summary>False for a pattern that only marks an unnamed block, such as <c>enum {</c>.</summary>
@@ -123,24 +128,32 @@ public sealed class TokenPattern
                 return -1;
             case Kind.Ident:
                 return tokens[at].Kind == TokenKind.Identifier ? at + 1 : -1;
-            case Kind.Name:
-                if (tokens[at].Kind != TokenKind.Identifier || IsKeyword(tokens[at], text))
+            case Kind.Value:
+                return tokens[at].Kind is TokenKind.Number or TokenKind.StringLiteral ? at + 1 : -1;
+            case Kind.Name or Kind.WordName:
+                if (tokens[at].Kind != TokenKind.Identifier || (element.Kind == Kind.Name && IsKeyword(tokens[at], text)))
                 {
                     return -1;
                 }
 
                 name = new NameMatch(at, at + 1, text.Substring(tokens[at].Start, tokens[at].Length), "");
                 return at + 1;
-            case Kind.QualifiedName or Kind.QualifiedIdent:
-                var end = Qualified(tokens, text, at, element.Kind == Kind.QualifiedName, out var last);
-                if (end < 0)
+            case Kind.QualifiedName or Kind.ScopedName or Kind.QualifiedIdent:
+                var end = Qualified(tokens, text, at, element.Kind != Kind.QualifiedIdent, out var last);
+                if (end < 0 || (element.Kind == Kind.ScopedName && last == at))
                 {
                     return -1;
                 }
 
-                if (element.Kind == Kind.QualifiedName)
+                // A type name takes its template arguments: AArray<BYTE, BYTE>.
+                if (element.Kind == Kind.QualifiedIdent && end < tokens.Length && Is(tokens[end], text, "<") && Group(tokens, text, end, '<', '>') is > 0 and var afterArgs)
                 {
-                    name = new NameMatch(at, end, Join(tokens, text, last, end), last > at ? Join(tokens, text, at, Separator(tokens, text, last)) : "");
+                    end = afterArgs;
+                }
+
+                if (element.Kind != Kind.QualifiedIdent)
+                {
+                    name = new NameMatch(at, end, SegmentName(tokens, text, last, end), last > at ? Join(tokens, text, at, Separator(tokens, text, last)) : "");
                 }
 
                 return end;
@@ -202,6 +215,11 @@ public sealed class TokenPattern
                 return i + 2;
             }
 
+            if (i < tokens.Length && tokens[i].Kind == TokenKind.Identifier)
+            {
+                return i + 1;
+            }
+
             while (i < tokens.Length && tokens[i].Kind != TokenKind.Identifier && !Is(tokens[i], text, "("))
             {
                 i++;
@@ -254,6 +272,34 @@ public sealed class TokenPattern
         return i;
     }
 
+    // ctags spelling: "~A" and "operator <<", whatever the spacing in the source.
+    private static string SegmentName(ReadOnlySpan<Token> tokens, string text, int start, int end)
+    {
+        var first = text.AsSpan(tokens[start].Start, tokens[start].Length);
+        if (first.SequenceEqual("~") && end - start == 2)
+        {
+            return string.Concat("~", text.AsSpan(tokens[start + 1].Start, tokens[start + 1].Length));
+        }
+
+        if (first.SequenceEqual("operator") && end - start > 1)
+        {
+            var symbols = new System.Text.StringBuilder("operator ");
+            for (var i = start + 1; i < end; i++)
+            {
+                if (tokens[i].Kind == TokenKind.Identifier && i > start + 1)
+                {
+                    symbols.Append(' ');
+                }
+
+                symbols.Append(text, tokens[i].Start, tokens[i].Length);
+            }
+
+            return symbols.ToString();
+        }
+
+        return Join(tokens, text, start, end);
+    }
+
     private static string Join(ReadOnlySpan<Token> tokens, string text, int start, int end) =>
         end <= start ? "" : text.Substring(tokens[start].Start, tokens[end - 1].Start + tokens[end - 1].Length - tokens[start].Start);
 
@@ -284,7 +330,10 @@ public sealed class TokenPattern
         return body switch
         {
             "{name}" => new Element(Kind.Name, [], default, default, optional),
+            "{name:word}" => new Element(Kind.WordName, [], default, default, optional),
             "{name:qualified}" => new Element(Kind.QualifiedName, [], default, default, optional),
+            "{name:scoped}" => new Element(Kind.ScopedName, [], default, default, optional),
+            "{literal}" => new Element(Kind.Value, [], default, default, optional),
             "{ident}" => new Element(Kind.Ident, [], default, default, optional),
             "{ident:qualified}" => new Element(Kind.QualifiedIdent, [], default, default, optional),
             "*" => new Element(Kind.Any, [], default, default, false),

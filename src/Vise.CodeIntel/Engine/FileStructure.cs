@@ -7,7 +7,8 @@ namespace Vise.CodeIntel.Engine;
 /// <param name="Parent">The statement whose block holds this one; -1 at the top level.</param>
 /// <param name="Opens">The statement opens a block: its header ends where the block starts.</param>
 /// <param name="EndLine">The last line of the statement, or of its block when it opens one.</param>
-public readonly record struct Statement(int Start, int End, int Parent, bool Opens, bool IsDirective, int EndLine);
+/// <param name="Follows">The statement whose block closed right before this one started; -1 otherwise.</param>
+public readonly record struct Statement(int Start, int End, int Parent, bool Opens, bool IsDirective, int EndLine, int Follows = -1);
 
 /// <summary>A file's tokens cut into statements and nested blocks, by the language's block style.</summary>
 public sealed class FileStructure
@@ -18,6 +19,7 @@ public sealed class FileStructure
     private readonly List<Token> code = [];
     private readonly List<Token> directives = [];
     private List<int> stack = [];
+    private int closedBlock = -1;
 
     // Conditional branches: the blocks open at the start of each conditional, and after its first branch.
     private readonly Stack<(List<int> AtStart, List<int>? AfterFirst)> conditionals = new();
@@ -123,7 +125,7 @@ public sealed class FileStructure
             case ')' or ']':
                 brackets = Math.Max(0, brackets - 1);
                 break;
-            case '{' when brackets > 0 || expressionBraces > 0:
+            case '{' when brackets > 0 || expressionBraces > 0 || (j > 0 && IsAny(code[j - 1], language.ValueBracesAfter)):
                 expressionBraces++;
                 break;
             case '{':
@@ -137,14 +139,20 @@ public sealed class FileStructure
                 Add(start, j, opens: false);
                 if (stack.Count > 0)
                 {
+                    closedBlock = stack[^1];
                     Close(token.Line);
                 }
 
                 start = j + 1;
                 break;
+            case ':' when j == start + 1 && brackets == 0 && expressionBraces == 0 && IsAny(code[start], language.Labels):
+                Add(start, j + 1, opens: false);
+                start = j + 1;
+                break;
             case ';' when brackets == 0 && expressionBraces == 0:
                 Add(start, j, opens: false);
                 start = j + 1;
+                closedBlock = -1;
                 break;
         }
     }
@@ -246,7 +254,8 @@ public sealed class FileStructure
         }
 
         var line = end > start ? code[end - 1].Line : code[Math.Min(end, code.Count - 1)].Line;
-        statements.Add(new Statement(start, end, Parent(), opens, false, line));
+        statements.Add(new Statement(start, end, Parent(), opens, false, line, closedBlock));
+        closedBlock = -1;
         if (opens)
         {
             stack.Add(statements.Count - 1);
@@ -261,6 +270,19 @@ public sealed class FileStructure
     }
 
     private int Parent() => stack.Count > 0 ? stack[^1] : -1;
+
+    private bool IsAny(Token token, IReadOnlyList<string> words)
+    {
+        foreach (var word in words)
+        {
+            if (text.AsSpan(token.Start, token.Length).SequenceEqual(word))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private bool Is(Token token, string symbol) => token.Kind == TokenKind.Symbol && text.AsSpan(token.Start, token.Length).SequenceEqual(symbol);
 

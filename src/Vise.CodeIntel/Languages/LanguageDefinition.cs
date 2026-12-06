@@ -52,9 +52,14 @@ public sealed record StringRule(
 /// <param name="Exclude">Tokens that rule a match out when they stand outside brackets before the name, such as <c>=</c>.</param>
 /// <param name="Split">Splits the statement at this token outside brackets and matches every part (<c>,</c> for enumerators).</param>
 /// <param name="Directive">The rule reads preprocessor directives (<c>define {name}</c>) instead of code.</param>
+/// <param name="After">
+/// A pattern for the start of the statement whose block closed right before this one: the rule reads what follows a
+/// block, such as the names after <c>typedef struct { ... }</c>. Null for ordinary statements.
+/// </param>
+/// <param name="Cut">Each part ends before the first of these outside brackets: <c>=</c> drops an initialiser.</param>
 public sealed record DefinitionRule(
     string Kind, string Pattern, bool Scope, BodyRule Body, IReadOnlyList<string> Inside, Anchor Anchor, IReadOnlyList<string> Exclude, string? Split,
-    bool Directive);
+    bool Directive, string? After, IReadOnlyList<string> Cut);
 
 /// <summary>Preprocessor directives that start, switch and end conditional branches; only the first branch shapes blocks.</summary>
 public sealed record Conditionals(IReadOnlyList<string> Start, IReadOnlyList<string> Alternative, IReadOnlyList<string> End);
@@ -97,6 +102,12 @@ public sealed record LanguageDefinition
     public IReadOnlyList<string> BlockClosers { get; init; } = ["end"];
 
     public Conditionals? Conditionals { get; init; }
+
+    /// <summary>Words that, followed by <c>:</c> at the start of a statement, form a statement of their own (<c>public:</c>).</summary>
+    public IReadOnlyList<string> Labels { get; init; } = [];
+
+    /// <summary>A brace right after one of these holds values, not a block (<c>= { 1, 2 }</c>, <c>return { a, b }</c>).</summary>
+    public IReadOnlyList<string> ValueBracesAfter { get; init; } = [];
 
     /// <summary>Words that never name a definition.</summary>
     public IReadOnlySet<string> Keywords { get; init; } = new HashSet<string>();

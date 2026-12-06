@@ -10,12 +10,12 @@ public sealed record Definition(string Kind, string Name, string Qualified, int 
 public sealed class DefinitionFinder
 {
     private const string TopLevel = "file";
-    private readonly (DefinitionRule Rule, TokenPattern Pattern)[] rules;
+    private readonly (DefinitionRule Rule, TokenPattern Pattern, TokenPattern? After)[] rules;
     private readonly string separator;
 
     public DefinitionFinder(LanguageDefinition language)
     {
-        rules = [.. language.Definitions.Select(r => (r, new TokenPattern(r.Pattern, language)))];
+        rules = [.. language.Definitions.Select(r => (r, new TokenPattern(r.Pattern, language), r.After is null ? null : new TokenPattern(r.After, language)))];
         separator = language.Qualifiers.Count > 0 ? language.Qualifiers[0] : ".";
     }
 
@@ -31,9 +31,11 @@ public sealed class DefinitionFinder
             var (parentKind, scope) = statement.Parent < 0 ? (TopLevel, "") : owners[statement.Parent];
             owners[s] = (parentKind, scope);
             var tokens = structure.TokensOf(statement);
-            foreach (var (rule, pattern) in rules)
+            foreach (var (rule, pattern, after) in rules)
             {
-                if (rule.Directive != statement.IsDirective
+                if ((after is not null && (statement.Follows < 0
+                        || after.Match(structure.TokensOf(statements[statement.Follows]), text, 0, toEnd: false, out _) < 0))
+                    || rule.Directive != statement.IsDirective
                     || (rule.Body == BodyRule.Required && !statement.Opens)
                     || (rule.Body == BodyRule.None && statement.Opens)
                     || (rule.Inside.Count > 0 && !rule.Inside.Contains(parentKind)))
@@ -68,6 +70,7 @@ public sealed class DefinitionFinder
 
     private bool Add(List<Definition> found, TokenPattern pattern, DefinitionRule rule, ReadOnlySpan<Token> tokens, string text, string scope, Statement statement)
     {
+        tokens = tokens[..Cut(tokens, text, rule.Cut)];
         if (Find(pattern, rule.Anchor, tokens, text) is not { } name || Excluded(tokens[..name.Start], text, rule.Exclude))
         {
             return false;
@@ -105,6 +108,33 @@ public sealed class DefinitionFinder
         }
 
         return null;
+    }
+
+    private static int Cut(ReadOnlySpan<Token> tokens, string text, IReadOnlyList<string> cut)
+    {
+        if (cut.Count == 0)
+        {
+            return tokens.Length;
+        }
+
+        var depth = 0;
+        for (var k = 0; k < tokens.Length; k++)
+        {
+            if (depth == 0 && tokens[k].Kind == TokenKind.Symbol)
+            {
+                foreach (var word in cut)
+                {
+                    if (text.AsSpan(tokens[k].Start, tokens[k].Length).SequenceEqual(word))
+                    {
+                        return k;
+                    }
+                }
+            }
+
+            depth += Depth(tokens[k], text);
+        }
+
+        return tokens.Length;
     }
 
     private static bool Excluded(ReadOnlySpan<Token> tokens, string text, IReadOnlyList<string> exclude)
@@ -147,7 +177,10 @@ public sealed class DefinitionFinder
                 start = k + 1;
             }
 
-            depth += Depth(tokens[k], text);
+            // Angle brackets count here: a comma in A<B, C> does not separate declarations.
+            depth += Depth(tokens[k], text) + (tokens[k].Kind == TokenKind.Symbol && tokens[k].Length == 1
+                ? text[tokens[k].Start] == '<' ? 1 : text[tokens[k].Start] == '>' && depth > 0 ? -1 : 0
+                : 0);
         }
 
         parts.Add((start, tokens.Length));
