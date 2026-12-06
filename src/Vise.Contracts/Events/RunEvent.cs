@@ -21,6 +21,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(PromptFiles), "prompt_files")]
 [JsonDerivedType(typeof(SeatTaken), "seat")]
 [JsonDerivedType(typeof(SeatWaiting), "seat_wait")]
+[JsonDerivedType(typeof(SeatReleased), "seat_free")]
 [JsonDerivedType(typeof(ProviderSwitched), "provider_switch")]
 [JsonDerivedType(typeof(ContextTrimmed), "context_trim")]
 public abstract record RunEvent(DateTimeOffset Ts)
@@ -72,6 +73,9 @@ public sealed record RunnerEnd(DateTimeOffset Ts, string Status, long WallMs, do
 
 /// <param name="Seat">The seat's number, or -1 for a provider without a limit of runs at once.</param>
 public sealed record SeatTaken(DateTimeOffset Ts, string Provider, int Seat, long WaitedMs) : RunEvent(Ts);
+
+/// <summary>The run gave its seat back while it does not talk to the model (its gates); the next request takes one again.</summary>
+public sealed record SeatReleased(DateTimeOffset Ts, string Provider, int Seat) : RunEvent(Ts);
 
 /// <summary>All seats of the provider are taken by other runs; said again every minute of the wait.</summary>
 public sealed record SeatWaiting(DateTimeOffset Ts, string Provider, int Seats, long WaitedMs) : RunEvent(Ts);

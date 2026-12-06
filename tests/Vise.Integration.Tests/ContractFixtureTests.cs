@@ -65,9 +65,11 @@ public sealed class ContractFixtureTests : IDisposable
         using var sink = new JsonlEventSink(journal);
         sink.Write(new SessionStarted(Now, RunEvent.SchemaVersion, "pricing", "implement", "p1", "m1"));
         sink.Write(new ModelResponded(Now.AddSeconds(5), 1, 1000, 800, 10, 50, 20, 0.0123, "Upstream", "gen-1", 900));
+        sink.Write(new SeatTaken(Now.AddSeconds(1), "p1", 0, 0));
         sink.Write(new ToolCalled(Now.AddSeconds(6), 1, "read", """{"path":"a.cs"}"""));
         sink.Write(new ProviderSwitched(Now.AddSeconds(7), 2, "p1", "p2", "m2", "HTTP 502"));
         sink.Write(new ModelResponded(Now.AddSeconds(9), 2, 500, 0, 0, 20, 0, 0.002, null, null, 400));
+        sink.Write(new SeatReleased(Now.AddSeconds(9), "p2", 1));
         sink.Write(new GateChecked(Now.AddSeconds(10), "full-run", true, ""));
         sink.Write(new RunnerEnd(Now.AddSeconds(11), "ok", 11_000, 0.0143));
     }

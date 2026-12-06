@@ -165,6 +165,10 @@ export function applyEvent(s: JournalSummary, e: RunEvent): void {
     case 'seat':
       s.seat = { provider: str(e.provider) ?? '?', seat: num(e.seat) };
       break;
+    // Given back while the run is in its gates; a 'seat' comes again with its next request.
+    case 'seat_free':
+      s.seat = null;
+      break;
     case 'context_trim':
       s.trims.push({ step: num(e.step), freed: num(e.freedTokens) });
       break;

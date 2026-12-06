@@ -11,6 +11,8 @@ public interface IPoolObserver
 
     void SeatWaiting(string provider, int seats, TimeSpan waited);
 
+    void SeatReleased(string provider, int seat);
+
     void Switched(int atStep, string from, string target, string model, string reason);
 }
 
@@ -77,7 +79,12 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     /// </summary>
     public void ReleaseSeat()
     {
-        seat?.Dispose();
+        if (seat is { } held)
+        {
+            held.Dispose();
+            observer.SeatReleased(held.Provider, held.Index);
+        }
+
         seat = null;
     }
 

@@ -142,6 +142,8 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     void IPoolObserver.SeatTaken(string provider, int seat, TimeSpan waited) =>
         events.Write(new SeatTaken(time.GetUtcNow(), provider, seat, (long)waited.TotalMilliseconds));
 
+    void IPoolObserver.SeatReleased(string provider, int seat) => events.Write(new SeatReleased(time.GetUtcNow(), provider, seat));
+
     void IPoolObserver.SeatWaiting(string provider, int seats, TimeSpan waited)
     {
         events.Write(new SeatWaiting(time.GetUtcNow(), provider, seats, (long)waited.TotalMilliseconds));

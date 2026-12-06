@@ -39,5 +39,6 @@ test('a journal as Vise writes it', () => {
   assert.equal(s.provider, 'p2');
   assert.equal(s.switches, 1);
   assert.equal(s.end?.status, 'ok');
+  assert.equal(s.seat, null, 'the seat was given back before the gates');
   assert.deepEqual(s.tokens, { input: 1500, cacheRead: 800, cacheWrite: 10, output: 70 });
 });

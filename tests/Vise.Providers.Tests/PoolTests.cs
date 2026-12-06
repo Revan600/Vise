@@ -44,6 +44,8 @@ public sealed class PoolTests : IDisposable
 
         public void SeatWaiting(string provider, int seats, TimeSpan waited) => Lines.Add($"wait {provider}");
 
+        public void SeatReleased(string provider, int seat) => Lines.Add($"free {provider} {seat}");
+
         public void Switched(int atStep, string from, string target, string model, string reason) => Lines.Add($"switch {atStep} {from}>{target}");
     }
 
@@ -269,7 +271,7 @@ public sealed class PoolTests : IDisposable
         }
 
         await author.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
-        Assert.Equal(["seat a 0", "seat a 0"], authorSays.Lines);
+        Assert.Equal(["seat a 0", "free a 0", "seat a 0"], authorSays.Lines);
         Assert.Null(ProviderSeat.TryTake(Seats, single, "third"));
     }
 

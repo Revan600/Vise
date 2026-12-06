@@ -1,7 +1,9 @@
 {"type":"session","schema":1,"zone":"pricing","mode":"implement","provider":"p1","model":"m1","ts":"2026-12-06T10:00:00+00:00"}
 {"type":"response","step":1,"inputTokens":1000,"cacheReadTokens":800,"cacheWriteTokens":10,"outputTokens":50,"reasoningTokens":20,"costUsd":0.0123,"servedBy":"Upstream","generationId":"gen-1","modelMs":900,"ts":"2026-12-06T10:00:05+00:00"}
+{"type":"seat","provider":"p1","seat":0,"waitedMs":0,"ts":"2026-12-06T10:00:01+00:00"}
 {"type":"tool_call","step":1,"tool":"read","input":"{\u0022path\u0022:\u0022a.cs\u0022}","ts":"2026-12-06T10:00:06+00:00"}
 {"type":"provider_switch","step":2,"from":"p1","to":"p2","model":"m2","reason":"HTTP 502","ts":"2026-12-06T10:00:07+00:00"}
 {"type":"response","step":2,"inputTokens":500,"cacheReadTokens":0,"cacheWriteTokens":0,"outputTokens":20,"reasoningTokens":0,"costUsd":0.002,"modelMs":400,"ts":"2026-12-06T10:00:09+00:00"}
+{"type":"seat_free","provider":"p2","seat":1,"ts":"2026-12-06T10:00:09+00:00"}
 {"type":"gate","gate":"full-run","passed":true,"feedback":"","ts":"2026-12-06T10:00:10+00:00"}
 {"type":"runner_end","status":"ok","wallMs":11000,"costUsd":0.0143,"ts":"2026-12-06T10:00:11+00:00"}
