@@ -51,13 +51,14 @@ internal static class ResearchCommand
             result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
                 ToolSets.Read(SessionContext.ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn)), ToolAccess.Read, control.Token, trim: RunControls.Trim(config));
         }
-        catch (OperationCanceledException) when (control.EndStatus is not null)
+        catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
-            result = RunControls.Ended(control);
+            result = RunControls.Ended(control, runner);
         }
 
-        var status = control.EndStatus ?? (result.Status == AgentStatus.Ok ? "ok" : "fail");
-        await runner.FinishAsync(status, result, [], cancellationToken);
+        var interrupted = control.EndStatus is null && cancellationToken.IsCancellationRequested;
+        var status = control.EndStatus ?? (interrupted ? RunControl.Stopped : result.Status == AgentStatus.Ok ? "ok" : "fail");
+        await runner.FinishAsync(status, result, [], interrupted ? CancellationToken.None : cancellationToken);
         return status switch { "ok" => 0, RunControl.Stalled or RunControl.Stopped => RunControls.ExitCode(status), _ => 1 };
     }
 }

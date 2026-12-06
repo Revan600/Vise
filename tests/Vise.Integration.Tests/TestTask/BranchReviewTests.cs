@@ -38,7 +38,9 @@ public sealed class BranchReviewTests : IDisposable
         repo.Git("branch", "pushed", "HEAD");
         repo.Git("checkout", "-q", baseRevision);
         Directory.CreateDirectory(Path.Combine(repo.Root, ".vise"));
-        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": []}""");
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{"gates": [], "trees": {"ref": "refsrc"}, "prompts": {"includeRoots": ["docs"]}}""");
+        Directory.CreateDirectory(Path.Combine(repo.Root, "refsrc"));
+        System.IO.File.WriteAllText(Path.Combine(repo.Root, "refsrc", "lib.c"), "int f(void);");
         using var reviewer = new ScriptedModelServer(
         [
             ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = File }),
@@ -69,7 +71,13 @@ public sealed class BranchReviewTests : IDisposable
 
         Assert.Equal(1, await Vise(["review", "--zone", "pushed", "--provider", "scripted-review", "--work", "pushed", "--base", baseRevision, "--workspace", repo.Root]));
 
-        Assert.True(Directory.Exists(Path.Combine(repo.Root, ".vise", "cache", "reviews", "pushed", ".git")));
+        var clone = Path.Combine(repo.Root, ".vise", "cache", "reviews", "pushed");
+        Assert.True(Directory.Exists(Path.Combine(clone, ".git")));
+        var cloneConfig = JsonNode.Parse(System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "vise.json")))!;
+        Assert.Equal(Path.Combine(repo.Root, "refsrc"), cloneConfig["trees"]!["ref"]!.GetValue<string>());
+        Assert.Equal(Path.Combine(repo.Root, "docs"), cloneConfig["prompts"]!["includeRoots"]![0]!.GetValue<string>());
+        Assert.All(Directory.GetFiles(Path.Combine(clone, ".vise", "sessions", "pushed", "review"), "*.jsonl"),
+            journal => Assert.Contains("runner_end", System.IO.File.ReadLines(journal).Last(), StringComparison.Ordinal));
         Assert.Equal(2, reviewer.Requests.Count);
         var seen = JsonNode.Parse(reviewer.Requests[0])!["messages"]!.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         Assert.Contains("+    return 0.1 if quantity > 11 else 0.0", seen, StringComparison.Ordinal);

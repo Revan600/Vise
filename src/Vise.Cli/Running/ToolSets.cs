@@ -4,6 +4,7 @@ using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Text;
 using Vise.Config.Project;
+using Vise.Testing;
 using Vise.Tools.Code;
 using Vise.Tools.Docs;
 using Vise.Tools.Edit;
@@ -36,16 +37,21 @@ internal static class ToolSets
     public static ITool[] Review(ToolContext c, IWorkChanges work) =>
         [.. Configured(c, [.. Reading(c), new ChangesTool(work)]), .. c.Project("review", BuiltIn(c))];
 
-    public static ITool[] Implement(ToolContext c, IWorkChanges work) => [.. Configured(c, Implementing(c, work)), .. c.Project("implement", BuiltIn(c))];
+    /// <param name="runTests">The project's tests, when it has them.</param>
+    public static ITool[] Implement(ToolContext c, IWorkChanges work, ITool? runTests = null) =>
+        [.. Configured(c, [.. Implementing(c, work), .. runTests is null ? [] : new[] { runTests }]), .. c.Project("implement", BuiltIn(c))];
 
     // A disabled built-in name is free for a project tool, so a project can replace a built-in tool with its own.
     private static HashSet<string> BuiltIn(ToolContext c) =>
-        [.. Implementing(c, new NoWork()).Select(t => t.Schema.Name).Except(c.Settings.Disable)];
+        [.. Names(c).Except(c.Settings.Disable)];
+
+    private static HashSet<string> Names(ToolContext c) =>
+        [.. Implementing(c, new NoWork()).Select(t => t.Schema.Name), RunTestsTool.Name];
 
     /// <summary>The project's changes to the built-in tools: some left out, some described its way.</summary>
     private static IEnumerable<ITool> Configured(ToolContext c, ITool[] tools)
     {
-        var names = Implementing(c, new NoWork()).Select(t => t.Schema.Name).ToHashSet(StringComparer.Ordinal);
+        var names = Names(c);
         foreach (var unknown in c.Settings.Disable.Concat(c.Settings.Describe.Keys).Where(n => !names.Contains(n)).Distinct())
         {
             c.Warn($"tools: no built-in tool {unknown}");

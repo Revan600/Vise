@@ -74,7 +74,7 @@ internal static class ImplementRun
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
         var context = opened.Tools;
         var code = opened.Code;
-        ITool[] tools = [.. ToolSets.Implement(context, session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
+        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session));
         var prompts = new ProjectPrompts(project, config, runner);
         var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
 
@@ -123,10 +123,13 @@ internal static class ImplementRun
             result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
                 tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config));
         }
-        catch (OperationCanceledException) when (control.EndStatus is not null)
+        catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
-            result = RunControls.Ended(control);
+            result = RunControls.Ended(control, runner);
         }
+
+        // Ctrl+C: the run winds down as a stop does, keeping its work and its end in the journal.
+        var interrupted = control.EndStatus is null && cancellationToken.IsCancellationRequested;
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
         session.SnapshotIfChanged(FinalSnapshotMessage);
@@ -136,7 +139,7 @@ internal static class ImplementRun
             runner.Warn($"changed in the workspace while the agent worked on them: {string.Join(", ", drift)}");
         }
 
-        var status = control.EndStatus ?? result.Status switch
+        var status = control.EndStatus ?? (interrupted ? RunControl.Stopped : null) ?? result.Status switch
         {
             AgentStatus.Failed => "fail",
             AgentStatus.Blocked => "blocked",
@@ -157,7 +160,7 @@ internal static class ImplementRun
             lines.Add($"REVIEW COST: {review.CostUsd:0.0000} USD");
         }
 
-        await runner.FinishAsync(status, result, lines, cancellationToken);
+        await runner.FinishAsync(status, result, lines, interrupted ? CancellationToken.None : cancellationToken);
         return status switch { "ok" => 0, Unreviewed => UnreviewedExit, RunControl.Stalled or RunControl.Stopped => RunControls.ExitCode(status), _ => 1 };
     }
 

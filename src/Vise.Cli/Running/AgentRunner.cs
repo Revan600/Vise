@@ -60,6 +60,11 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         started = time.GetTimestamp();
     }
 
+    private AgentLoop? loop;
+
+    /// <summary>How far the last run got, also when it ended by an exception (a stop, a provider failure).</summary>
+    public LoopProgress Progress => loop?.Progress ?? LoopProgress.None;
+
     /// <param name="conversation">Where the conversation is kept as it grows, for a later run to go on with it.</param>
     /// <param name="history">The earlier conversation the task continues.</param>
     public Task<AgentResult> RunAsync(
@@ -79,8 +84,8 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
             model ??= await OpenAsync(zone, mode, cancellationToken);
             var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
             var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read);
-            return await new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer)
-                .RunAsync(system, task, cancellationToken, history, message =>
+            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer);
+            return await loop.RunAsync(system, task, cancellationToken, history, message =>
                 {
                     conversation?.Append(message);
                     transcript.Append(message);
@@ -88,7 +93,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         }
         catch (ProviderException e)
         {
-            return new AgentResult(AgentStatus.Failed, e.Message, 0, new(0, 0, 0, 0, 0), 0);
+            return new AgentResult(AgentStatus.Failed, e.Message, Progress.Steps, Progress.Usage, Progress.CostUsd);
         }
     }
 

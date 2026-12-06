@@ -32,6 +32,9 @@ internal static class RunControls
 
     public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
 
-    /// <summary>The result of a run ended from outside: its usage is in the journal, not here.</summary>
-    public static AgentResult Ended(RunControl control) => new(AgentStatus.Failed, control.EndReason ?? control.EndStatus!, 0, new(0, 0, 0, 0, 0), 0);
+    public const string InterruptedReason = "interrupted (Ctrl+C)";
+
+    /// <summary>The result of a run ended from outside (a stop, a stall, Ctrl+C), with the steps and cost it got to.</summary>
+    public static AgentResult Ended(RunControl control, AgentRunner runner) =>
+        new(AgentStatus.Failed, control.EndReason ?? control.EndStatus ?? InterruptedReason, runner.Progress.Steps, runner.Progress.Usage, runner.Progress.CostUsd);
 }

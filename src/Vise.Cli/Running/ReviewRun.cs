@@ -1,8 +1,11 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Vise.Abstractions.Vcs;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Sessions;
+using Vise.Core.Agent;
 using Vise.Review;
 
 namespace Vise.Cli.Running;
@@ -46,6 +49,9 @@ internal static class ReviewRun
             // The outcome says it ended from outside.
         }
 
+        // The host's journal (index, warnings) ends as the review does, so no reader takes it for a run still going.
+        var status = control.EndStatus ?? gate.State switch { ReviewState.Green => "ok", ReviewState.Open => "open", _ => "unreviewed" };
+        await host.CloseAsync(status, new AgentResult(AgentStatus.Ok, string.Join('\n', gate.Lines), 0, new(0, 0, 0, 0, 0), gate.CostUsd), CancellationToken.None);
         return new ReviewOutcome(gate, control.EndStatus, control.EndReason, [.. control.JournalFiles]);
     }
 
@@ -92,6 +98,41 @@ internal static class ReviewRun
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, overwrite: true);
         }
+
+        AnchorFolders(project, Path.Combine(clone.ViseDir, ProjectConfigLoader.FileName));
+    }
+
+    // Folders the config names relative to the project root (reference trees, include roots) are the project's, not the clone's.
+    private static void AnchorFolders(ProjectPaths project, string configPath)
+    {
+        if (!File.Exists(configPath))
+        {
+            return;
+        }
+
+        var config = JsonNode.Parse(File.ReadAllText(configPath), documentOptions: new JsonDocumentOptions
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        })!.AsObject();
+        string Anchored(string folder) => Path.GetFullPath(Path.Combine(project.Root, folder));
+        foreach (var (key, value) in config)
+        {
+            if (key.Equals("trees", StringComparison.OrdinalIgnoreCase) && value is JsonObject trees)
+            {
+                foreach (var name in trees.Select(t => t.Key).ToList())
+                {
+                    trees[name] = Anchored(trees[name]!.GetValue<string>());
+                }
+            }
+            else if (key.Equals("prompts", StringComparison.OrdinalIgnoreCase) && value is JsonObject prompts
+                && prompts.FirstOrDefault(p => p.Key.Equals("includeRoots", StringComparison.OrdinalIgnoreCase)) is { Value: JsonArray roots } entry)
+            {
+                prompts[entry.Key] = new JsonArray([.. roots.Select(r => (JsonNode)Anchored(r!.GetValue<string>()))]);
+            }
+        }
+
+        File.WriteAllText(configPath, config.ToJsonString());
     }
 
     // Git marks its object files read-only; a workspace of an earlier review goes whole.

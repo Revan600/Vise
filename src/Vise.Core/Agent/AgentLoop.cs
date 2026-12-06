@@ -30,6 +30,9 @@ public sealed class AgentLoop(
 
     private readonly CallMemory memory = new();
 
+    /// <summary>Steps, tokens and cost so far: what a run that ends by an exception still reports.</summary>
+    public LoopProgress Progress { get; private set; } = LoopProgress.None;
+
     /// <param name="history">An earlier conversation of the same work, which the task continues.</param>
     /// <param name="record">Receives every message the conversation gains, the task first, to keep it for a later run.</param>
     public async Task<AgentResult> RunAsync(
@@ -71,6 +74,7 @@ public sealed class AgentLoop(
             var reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
             usage = Add(usage, reply.Usage);
             cost += reply.CostUsd ?? 0;
+            Progress = new LoopProgress(step, usage, cost);
             var u = reply.Usage;
             promptTokens = u.Input + u.CacheRead + u.CacheWrite;
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
@@ -204,4 +208,10 @@ public sealed class AgentLoop(
 
     private static TokenUsage Add(TokenUsage a, TokenUsage b) =>
         new(a.Input + b.Input, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Output + b.Output, a.Reasoning + b.Reasoning);
+}
+
+/// <summary>How far a loop got: model steps, tokens and cost.</summary>
+public sealed record LoopProgress(int Steps, TokenUsage Usage, double CostUsd)
+{
+    public static LoopProgress None { get; } = new(0, new TokenUsage(0, 0, 0, 0, 0), 0);
 }
