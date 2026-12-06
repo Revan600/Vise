@@ -241,6 +241,53 @@ public sealed class GrepToolTests : IDisposable
             several.Content, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Price", null, "*.yaml", 1, "data/shop.yaml-1- items:\ndata/shop.yaml:2:   Price: 10")]
+    [InlineData("Price", "docs/guide.md", null, 0, "docs/guide.md:1: Price is per piece.\n")]
+    [InlineData("Price", "src/Order.cs", null, 1, "src/Order.cs-4-     {\nsrc/Order.cs:5:         return new Price(1).Value;\n")]
+    public async Task Text_files_and_uses_searched_with_context_keep_their_plain_lines(string pattern, string? path, string? glob, int context, string start)
+    {
+        workspace.With("src/Price.cs", "class Price\n{\n    public int Value;\n}\n");
+        workspace.With("src/Order.cs", "class Order\n{\n    int Cost()\n    {\n        return new Price(1).Value;\n    }\n}\n");
+        workspace.With("data/shop.yaml", "items:\n  Price: 10\n");
+        workspace.With("docs/guide.md", "Price is per piece.\n");
+        var input = new JsonObject { ["pattern"] = pattern, ["context"] = context };
+        if (path is not null)
+        {
+            input["path"] = path;
+        }
+
+        if (glob is not null)
+        {
+            input["glob"] = glob;
+        }
+
+        var found = await Grep(input, cards: true);
+
+        Assert.StartsWith(start, found.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("symbol card", found.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Price", "src/Price.cs")]
+    [InlineData("class Price", "src/Order.cs")]
+    [InlineData("Price", null)]
+    public async Task A_name_searched_with_context_where_it_is_defined_or_as_a_declaration_gets_its_card(string pattern, string? path)
+    {
+        workspace.With("src/Price.cs", "class Price\n{\n    public int Value;\n}\n");
+        workspace.With("src/Order.cs", "class Order\n{\n    int Cost() => new Price(1).Value;\n}\n");
+        var input = new JsonObject { ["pattern"] = pattern, ["context"] = 2 };
+        if (path is not null)
+        {
+            input["path"] = path;
+        }
+
+        var found = await Grep(input, cards: true);
+
+        Assert.StartsWith("Price: symbol card.", found.Content, StringComparison.Ordinal);
+        Assert.Contains("--- src/Price.cs:1-4  class Price\n", found.Content, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_name_with_context_gets_its_card_with_the_definitions_lines()
     {

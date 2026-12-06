@@ -21,6 +21,7 @@ public sealed class GrepTool : ITool
     private readonly GrepSearch search;
     private readonly SymbolCards? cards;
     private readonly Writers? writers;
+    private readonly CodeIndex? code;
 
     public GrepTool(IWorkspaceFiles files, SourceText? decoder = null, CodeIndex? code = null, GrepOptions? options = null)
     {
@@ -30,6 +31,7 @@ public sealed class GrepTool : ITool
         search = new GrepSearch(files, text, this.options, new Annotations(this.options.Annotate));
         cards = code is not null && this.options.SymbolCards ? new SymbolCards(files, code, text, this.options) : null;
         writers = code is null ? null : new Writers(code);
+        this.code = code;
         Schema = new(
             "grep",
             "Search file contents with a .NET regular expression. Returns path:line: text, at most "
@@ -141,21 +143,27 @@ public sealed class GrepTool : ITool
         }
 
         // A path or glob narrows where the card looks for uses; where a name is defined is looked up everywhere. Context asks
-        // for the code around a name: the card brings its definitions' lines.
-        if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase)
+        // for the code around a name: the card brings its definitions' lines. A search only of files the index does not read
+        // (YAML, Markdown) is a search of their text, and a name searched with context where it is only used asks for the
+        // lines around those uses: both get plain lines.
+        List<string>? listed = null;
+        List<string> Listed() => listed ??= Paths(under, glob);
+        var scope = new CardScope(under, glob, context > 0 ? budget : 0);
+        if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase && (!scope.Narrowed || Listed().Any(code!.Indexes)))
         {
-            var scope = new CardScope(under, glob, context > 0 ? budget : 0);
-            if (SymbolCards.IsSymbol(pattern) && cards.Card(pattern, scope) is { } card)
+            var name = fixedString ? null : cards.Declared(pattern, under);
+            var asksCard = context == 0 || !scope.Narrowed || name is not null || cards.DefinedIn(pattern, scope);
+            if (asksCard && SymbolCards.IsSymbol(pattern) && cards.Card(pattern, scope) is { } card)
             {
                 return card;
             }
 
-            if (!fixedString && cards.Declared(pattern, under) is { } name && cards.Card(name, scope) is { } declared)
+            if (name is not null && cards.Card(name, scope) is { } declared)
             {
                 return declared;
             }
 
-            if (!fixedString && pattern.Contains('|', StringComparison.Ordinal) && cards.Multi(pattern, scope) is { } multi)
+            if (asksCard && !fixedString && pattern.Contains('|', StringComparison.Ordinal) && cards.Multi(pattern, scope) is { } multi)
             {
                 return multi;
             }
@@ -166,7 +174,7 @@ public sealed class GrepTool : ITool
             return ToolOutcome.Error($"bad pattern: {error}");
         }
 
-        var paths = Paths(under, glob);
+        var paths = Listed();
         var found = search.Run(regex, paths, context, countOnly: false, cancellationToken);
         if (found.Counts.Count == 0)
         {

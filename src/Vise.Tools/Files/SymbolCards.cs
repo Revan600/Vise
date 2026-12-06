@@ -18,6 +18,13 @@ internal readonly record struct CardScope(string Under, string? Glob = null, int
 
     public bool Takes(string path) => takes is null || takes(path);
 
+    /// <summary>The search was narrowed by a path or a glob.</summary>
+    public bool Narrowed => Under.Length > 0 || Glob is not null;
+
+    /// <summary>The path is under <see cref="Under"/> and the glob takes it.</summary>
+    public bool Holds(string path) =>
+        (Under.Length == 0 || path == Under || path.StartsWith(Under.TrimEnd('/') + "/", StringComparison.Ordinal)) && Takes(path);
+
     /// <summary>" (under src, in *.cs)" when the search was narrowed; empty otherwise.</summary>
     public string Text => Under.Length == 0 && Glob is null ? ""
         : $" ({(Under.Length > 0 ? $"under {Under}" : "")}{(Under.Length > 0 && Glob is not null ? ", " : "")}{(Glob is null ? "" : $"in {Glob}")})";
@@ -97,6 +104,21 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
         var before = words[..^1];
         return Definitions(words[^1], Everywhere(under)).Any(at => before.Any(w => HasWord(at.Definition.Signature, w))) ? words[^1] : null;
+    }
+
+    /// <summary>Some name of the pattern (a name, a declaration, a list of them) is defined in the files the scope holds.</summary>
+    public bool DefinedIn(string pattern, CardScope scope)
+    {
+        foreach (var part in pattern.Split('|'))
+        {
+            var name = Declared(part, scope.Under) ?? part.Trim();
+            if (IsSymbol(name) && Definitions(name, Everywhere(scope.Under)).Any(at => scope.Holds(at.File.Path)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>A short card per name of <c>A|B|C</c> (each name or its declaration), or null when it is not a list of names or none is defined.</summary>
