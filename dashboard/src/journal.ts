@@ -1,0 +1,254 @@
+import fs from 'node:fs';
+import { errorCode } from './paths.js';
+
+// The event journal, as src/Vise.Contracts/Events/RunEvent.cs describes it.
+
+export const JOURNAL_SCHEMA = 1;
+
+export const KNOWN_TYPES = new Set([
+  'session',
+  'response',
+  'tool_call',
+  'tool_result',
+  'warning',
+  'note',
+  'final',
+  'gate',
+  'runner_end',
+  'code_index',
+  'prompt_files',
+  'seat',
+  'seat_wait',
+  'provider_switch',
+]);
+
+export type RunEvent = { type: string; ts: string } & Record<string, unknown>;
+
+export interface Tokens {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export interface JournalSummary {
+  /** Why the journal cannot be read (a schema this reader does not know), or null. */
+  unsupported: string | null;
+  zone: string | null;
+  mode: string | null;
+  provider: string | null;
+  model: string | null;
+  servedBy: string | null;
+  firstTs: string | null;
+  lastTs: string | null;
+  lastType: string | null;
+  lastTool: string | null;
+  lastSeatProvider: string | null;
+  lastGatePassed: boolean | null;
+  steps: number;
+  costUsd: number;
+  tokens: Tokens;
+  /** Cost and steps by the provider that served them. */
+  byProvider: Record<string, { costUsd: number; steps: number }>;
+  end: { status: string; wallMs: number; ts: string } | null;
+  warnings: number;
+  switches: number;
+}
+
+export function newSummary(): JournalSummary {
+  return {
+    unsupported: null,
+    zone: null,
+    mode: null,
+    provider: null,
+    model: null,
+    servedBy: null,
+    firstTs: null,
+    lastTs: null,
+    lastType: null,
+    lastTool: null,
+    lastSeatProvider: null,
+    lastGatePassed: null,
+    steps: 0,
+    costUsd: 0,
+    tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    byProvider: {},
+    end: null,
+    warnings: 0,
+    switches: 0,
+  };
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** Parses one journal line; null for a line that is not an event of a known type. */
+export function parseEvent(line: string): RunEvent | null {
+  if (line.trim().length === 0) return null;
+  let e: unknown;
+  try {
+    e = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof e !== 'object' || e === null) return null;
+  const ev = e as Record<string, unknown>;
+  if (typeof ev.type !== 'string' || !KNOWN_TYPES.has(ev.type) || typeof ev.ts !== 'string') return null;
+  return ev as RunEvent;
+}
+
+export function applyEvent(s: JournalSummary, e: RunEvent): void {
+  if (s.unsupported) return;
+  if (e.type === 'session') {
+    if (e.schema !== JOURNAL_SCHEMA) {
+      s.unsupported = `journal schema ${String(e.schema)}`;
+      return;
+    }
+    s.zone = str(e.zone);
+    s.mode = str(e.mode);
+    s.provider = str(e.provider);
+    s.model = str(e.model);
+  }
+  s.firstTs ??= e.ts;
+  s.lastTs = e.ts;
+  s.lastType = e.type;
+  s.end = null;
+  switch (e.type) {
+    case 'response': {
+      const cost = num(e.costUsd);
+      s.steps++;
+      s.costUsd += cost;
+      s.tokens.input += num(e.inputTokens);
+      s.tokens.cacheRead += num(e.cacheReadTokens);
+      s.tokens.cacheWrite += num(e.cacheWriteTokens);
+      s.tokens.output += num(e.outputTokens);
+      s.servedBy = str(e.servedBy);
+      const p = (s.byProvider[s.provider ?? '?'] ??= { costUsd: 0, steps: 0 });
+      p.costUsd += cost;
+      p.steps++;
+      break;
+    }
+    case 'tool_call':
+      s.lastTool = str(e.tool);
+      break;
+    case 'seat_wait':
+      s.lastSeatProvider = str(e.provider);
+      break;
+    case 'gate':
+      s.lastGatePassed = e.passed === true;
+      break;
+    case 'warning':
+      s.warnings++;
+      break;
+    case 'provider_switch':
+      s.switches++;
+      s.provider = str(e.to) ?? s.provider;
+      s.model = str(e.model) ?? s.model;
+      s.servedBy = null;
+      break;
+    case 'runner_end':
+      s.end = { status: str(e.status) ?? '?', wallMs: num(e.wallMs), ts: e.ts };
+      break;
+  }
+}
+
+/** What a live run is doing, from its last event. */
+export function doing(s: JournalSummary): string {
+  switch (s.lastType) {
+    case 'tool_call':
+      return `running ${s.lastTool ?? 'a tool'}`;
+    case 'seat_wait':
+      return `waiting for a seat${s.lastSeatProvider ? ` (${s.lastSeatProvider})` : ''}`;
+    case 'final':
+      return 'in the gates';
+    case 'gate':
+      return s.lastGatePassed ? 'in the gates' : 'waiting for the model';
+    case 'response':
+      return 'handling the reply';
+    default:
+      return 'waiting for the model';
+  }
+}
+
+interface Tracked {
+  offset: number;
+  rest: Buffer;
+  size: number;
+  mtimeMs: number;
+  summary: JournalSummary;
+}
+
+/**
+ * Keeps a summary per journal and reads only the bytes appended since the last call; a partial last line waits for
+ * its newline. A journal that got shorter is read again from the start.
+ */
+export class JournalTracker {
+  private readonly files = new Map<string, Tracked>();
+  /** Bytes read from journals so far; lets tests check that reading is incremental. */
+  bytesRead = 0;
+
+  read(file: string): JournalSummary | null {
+    let t = this.files.get(file);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(file);
+    } catch (e) {
+      if (errorCode(e) === 'ENOENT') this.files.delete(file);
+      return t?.summary ?? null;
+    }
+    if (t && st.size === t.size && st.mtimeMs === t.mtimeMs) return t.summary;
+    if (!t || st.size < t.offset + t.rest.length) {
+      t = { offset: 0, rest: Buffer.alloc(0), size: 0, mtimeMs: 0, summary: newSummary() };
+      this.files.set(file, t);
+    }
+    const start = t.offset + t.rest.length;
+    const length = st.size - start;
+    let chunk: Buffer;
+    try {
+      chunk = readRange(file, start, length);
+    } catch {
+      return t.summary;
+    }
+    this.bytesRead += chunk.length;
+    const data = t.rest.length > 0 ? Buffer.concat([t.rest, chunk]) : chunk;
+    let from = 0;
+    for (let nl = data.indexOf(0x0a, from); nl >= 0; nl = data.indexOf(0x0a, from)) {
+      const e = parseEvent(data.toString('utf8', from, nl));
+      if (e) applyEvent(t.summary, e);
+      from = nl + 1;
+    }
+    t.offset += from;
+    t.rest = Buffer.from(data.subarray(from));
+    t.size = start + chunk.length;
+    t.mtimeMs = st.mtimeMs;
+    return t.summary;
+  }
+
+  /** Forgets journals that are no longer shown. */
+  keepOnly(files: Set<string>): void {
+    for (const f of this.files.keys()) {
+      if (!files.has(f)) this.files.delete(f);
+    }
+  }
+
+  get size(): number {
+    return this.files.size;
+  }
+}
+
+function readRange(file: string, start: number, length: number): Buffer {
+  if (length <= 0) return Buffer.alloc(0);
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const n = fs.readSync(fd, buf, got, length - got, start + got);
+      if (n === 0) break;
+      got += n;
+    }
+    return got === length ? buf : buf.subarray(0, got);
+  } finally {
+    fs.closeSync(fd);
+  }
+}

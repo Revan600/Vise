@@ -1,0 +1,25 @@
+{
+  "name": "vise-dashboard",
+  "version": "0.1.0",
+  "description": "Local read-only web panel for the runs of every vise process on this machine.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "vise-dashboard": "dist/cli.js"
+  },
+  "files": [
+    "dist/*.js",
+    "static/index.html"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^7.0.2"
+  }
+}

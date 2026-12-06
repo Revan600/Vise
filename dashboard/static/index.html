@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vise runs</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6b6b70; --line: #e3e3e0; --panel: #ffffff;
+    --ok: #1f7a3d; --bad: #b3261e; --warn: #9a6200; --run: #1d5fbf; --hover: #f1f3f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171a; --fg: #e8e8ea; --muted: #9a9aa2; --line: #2e2e33; --panel: #1f1f23;
+      --ok: #5cc27f; --bad: #f2867d; --warn: #e3b04b; --run: #7fb0ff; --hover: #26262c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 14px 20px 6px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 13px; margin: 22px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  main { padding: 0 20px 40px; }
+  .meta { color: var(--muted); }
+  .kpis { display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 20px 0; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-width: 130px; }
+  .kpi .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .problems { color: var(--bad); padding: 4px 20px; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; user-select: none; }
+  th.sortable { cursor: pointer; }
+  th.sorted::after { content: " \25BE"; }
+  th.sorted.asc::after { content: " \25B4"; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr.click { cursor: pointer; }
+  tbody tr.click:hover { background: var(--hover); }
+  tr.child td:first-child { padding-left: 22px; }
+  .empty { color: var(--muted); padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .st-running { color: var(--run); } .st-ok { color: var(--ok); } .st-bad { color: var(--bad); }
+  .st-silent, .st-unsupported { color: var(--warn); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 20px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin: 22px 0 8px; }
+  .toolbar h2 { margin: 0; }
+  select { font: inherit; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  #down { display: none; color: var(--bad); }
+  #card { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; }
+  #card .box { position: absolute; top: 4vh; left: 50%; transform: translateX(-50%); width: min(1100px, 94vw); max-height: 92vh;
+    overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; }
+  #card .close { float: right; cursor: pointer; border: 0; background: none; color: var(--muted); font-size: 18px; }
+  #card td { white-space: normal; vertical-align: top; }
+  #card td.t { white-space: nowrap; color: var(--muted); }
+  pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 50vh; overflow: auto; }
+  .path { color: var(--muted); word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vise runs</h1>
+  <span class="meta" id="meta"></span>
+  <span id="down">disconnected - retrying</span>
+</header>
+<div class="kpis" id="kpis"></div>
+<div class="problems" id="problems"></div>
+<main>
+  <h2>Running now</h2>
+  <div id="running"></div>
+  <div class="toolbar">
+    <h2>All runs</h2>
+    <select id="filter">
+      <option value="">all</option>
+      <option value="running">running</option>
+      <option value="ok">ended ok</option>
+      <option value="notok">ended not ok</option>
+      <option value="silent">silent</option>
+      <option value="unsupported">unsupported format</option>
+    </select>
+  </div>
+  <div id="all"></div>
+  <div class="grid">
+    <div><h2>Cost by provider</h2><div id="providers"></div></div>
+    <div><h2>Seats</h2><div id="seats"></div></div>
+    <div><h2>Cooling providers</h2><div id="cooling"></div></div>
+  </div>
+</main>
+<div id="card"><div class="box" id="cardBox"></div></div>
+<script>
+"use strict";
+let state = null;
+let sort = { key: "start", asc: false };
+let openJournal = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const usd = (v) => "$" + (v || 0).toFixed(v >= 100 ? 0 : v >= 1 ? 2 : 4);
+const kTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0);
+const dur = (ms) => {
+  if (ms == null || ms < 0) return "";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + "m " + (s % 60) + "s";
+  const h = Math.floor(m / 60);
+  return h < 48 ? h + "h " + (m % 60) + "m" : Math.floor(h / 24) + "d " + (h % 24) + "h";
+};
+const time = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toDateString() === now.toDateString() ? t : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + t;
+};
+const base = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+// A reviewer's session event already names its zone "<zone>/review"; only the round is added.
+const zone = (r) => r.round == null ? r.zone
+  : (r.zone.endsWith("/review") ? r.zone : r.zone + "/review") + (r.round > 1 ? " " + r.round : "");
+const provider = (r) => esc(r.provider || "") + (r.servedBy && r.servedBy !== r.provider ? ' <span class="meta">(' + esc(r.servedBy) + ")</span>" : "");
+const tokens = (r) => kTok(r.tokens.input) + " / " + kTok(r.tokens.cacheRead) + " / " + kTok(r.tokens.output);
+function statusText(r) {
+  if (r.status === "ended") return '<span class="' + (r.endStatus === "ok" ? "st-ok" : "st-bad") + '">' + esc(r.endStatus) + "</span>";
+  if (r.status === "silent") return '<span class="st-silent">silent ' + dur(r.silentMs) + "</span>";
+  if (r.status === "unsupported") return '<span class="st-unsupported">unsupported format</span>';
+  return '<span class="st-running">running</span>';
+}
+
+const COLS = {
+  start: { title: "Started", val: (r) => r.start, html: (r) => esc(time(r.start)) },
+  zone: { title: "Zone", val: (r) => zone(r), html: (r) => esc(zone(r)) },
+  project: { title: "Project", val: (r) => base(r.project), html: (r) => '<span title="' + esc(r.project) + '">' + esc(base(r.project)) + "</span>" },
+  mode: { title: "Mode", val: (r) => r.mode || "", html: (r) => esc(r.mode) },
+  provider: { title: "Provider", val: (r) => r.provider || "", html: provider },
+  status: { title: "Status", val: (r) => r.status + ":" + (r.endStatus || ""), html: statusText },
+  steps: { title: "Steps", val: (r) => r.steps, html: (r) => r.steps, n: true },
+  cost: { title: "Cost", val: (r) => r.costUsd, html: (r) => usd(r.costUsd), n: true },
+  tokens: { title: "Tokens in/cache/out", val: (r) => r.tokens.input, html: tokens, n: true },
+  doing: { title: "Doing", val: (r) => r.doing || "", html: (r) => esc(r.doing) },
+  silent: { title: "Silent for", val: (r) => r.silentMs || 0, html: (r) => dur(r.silentMs), n: true },
+  wall: { title: "Wall", val: (r) => r.wallMs || 0, html: (r) => dur(r.wallMs), n: true },
+  pid: { title: "Pid", val: (r) => r.pid || 0, html: (r) => r.pid || "", n: true },
+};
+const RUNNING_COLS = ["zone", "project", "mode", "provider", "steps", "cost", "tokens", "doing", "silent", "pid"];
+const ALL_COLS = ["start", "zone", "project", "mode", "provider", "status", "steps", "cost", "tokens", "wall", "pid"];
+
+// Reviewer rows follow the row of their run when it is in the list.
+function grouped(rows) {
+  const present = new Set(rows.map((r) => r.journal));
+  const kids = new Map();
+  const top = [];
+  for (const r of rows) {
+    if (r.parent && present.has(r.parent)) {
+      if (!kids.has(r.parent)) kids.set(r.parent, []);
+      kids.get(r.parent).push(r);
+    } else top.push(r);
+  }
+  const out = [];
+  for (const r of top) {
+    out.push(r);
+    for (const k of (kids.get(r.journal) || []).sort((a, b) => a.start.localeCompare(b.start))) out.push(Object.assign({ child: true }, k));
+  }
+  return out;
+}
+
+function table(rows, cols, sortable) {
+  if (rows.length === 0) return '<div class="empty">none</div>';
+  let h = "<table><thead><tr>";
+  for (const c of cols) {
+    const cls = [sortable ? "sortable" : "", sortable && sort.key === c ? "sorted" + (sort.asc ? " asc" : "") : "", COLS[c].n ? "n" : ""].join(" ");
+    h += '<th class="' + cls + '" data-col="' + c + '">' + COLS[c].title + "</th>";
+  }
+  h += "</tr></thead><tbody>";
+  for (const r of rows) {
+    h += '<tr class="click' + (r.child ? " child" : "") + '" data-journal="' + esc(r.journal) + '">';
+    for (const c of cols) h += "<td" + (COLS[c].n ? ' class="n"' : "") + ">" + COLS[c].html(r) + "</td>";
+    h += "</tr>";
+  }
+  return h + "</tbody></table>";
+}
+
+function matches(r, f) {
+  if (!f) return true;
+  if (f === "ok") return r.status === "ended" && r.endStatus === "ok";
+  if (f === "notok") return r.status === "ended" && r.endStatus !== "ok";
+  return r.status === f;
+}
+
+function render() {
+  if (!state) return;
+  const k = state.kpis;
+  $("meta").textContent = state.home + " - last " + state.days + " days - " + state.projects.length + " projects - " + time(state.generatedAt);
+  $("kpis").innerHTML = [
+    [k.running, "running now"],
+    ['<span class="st-ok">' + k.endedTodayOk + '</span> / <span class="st-bad">' + k.endedTodayNotOk + "</span>", "ended today ok / not ok"],
+    [usd(k.costToday), "cost today"],
+    [usd(k.costWindow), "cost, last " + state.days + " days"],
+  ].map(([v, l]) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + "</div></div>").join("");
+  $("problems").textContent = state.problems.join("; ");
+
+  const running = state.runs.filter((r) => r.status === "running").sort((a, b) => a.start.localeCompare(b.start));
+  $("running").innerHTML = table(grouped(running), RUNNING_COLS, false);
+
+  const f = $("filter").value;
+  const col = COLS[sort.key];
+  const rows = state.runs.filter((r) => matches(r, f)).sort((a, b) => {
+    const x = col.val(a), y = col.val(b);
+    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y));
+    return sort.asc ? c : -c;
+  });
+  $("all").innerHTML = table(grouped(rows), ALL_COLS, true);
+
+  $("providers").innerHTML = state.costByProvider.length === 0 ? '<div class="empty">none</div>' :
+    "<table><thead><tr><th>Provider</th><th class=n>Steps</th><th class=n>Cost</th></tr></thead><tbody>" +
+    state.costByProvider.map((p) => "<tr><td>" + esc(p.provider) + '</td><td class="n">' + p.steps + '</td><td class="n">' + usd(p.costUsd) + "</td></tr>").join("") +
+    "</tbody></table>";
+  $("seats").innerHTML = state.seats.length === 0 ? '<div class="empty">no seat taken</div>' :
+    "<table><thead><tr><th>Seat</th><th>Pid</th><th>Since</th><th>Run</th></tr></thead><tbody>" +
+    state.seats.map((s) => s.unsupported
+      ? "<tr><td>" + esc(s.provider) + '</td><td colspan="3" class="st-unsupported">unsupported format</td></tr>'
+      : "<tr><td>" + esc(s.provider) + "#" + esc(s.seat) + "</td><td>" + esc(s.pid) + "</td><td>" + esc(time(s.since)) + "</td><td>" + esc(s.run) + "</td></tr>").join("") +
+    "</tbody></table>";
+  $("cooling").innerHTML = state.cooling.length === 0 ? '<div class="empty">none</div>' :
+    "<table><thead><tr><th>Provider</th><th>Until</th><th>Reason</th></tr></thead><tbody>" +
+    state.cooling.map((c) => "<tr><td>" + esc(c.provider) + "</td><td>" + esc(time(c.until)) + '</td><td style="white-space:normal">' + esc(c.reason) + "</td></tr>").join("") +
+    "</tbody></table>";
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    state = await res.json();
+    $("down").style.display = "none";
+    render();
+    const open = openJournal && state.runs.find((r) => r.journal === openJournal);
+    if (open && open.status === "running") loadCard(openJournal);
+  } catch {
+    $("down").style.display = "inline";
+  }
+}
+
+async function loadCard(journal) {
+  openJournal = journal;
+  const box = $("cardBox");
+  const res = await fetch("/api/run?journal=" + encodeURIComponent(journal), { cache: "no-store" });
+  const card = await res.json();
+  if (openJournal !== journal) return;
+  if (!res.ok) { box.innerHTML = '<button class="close">&times;</button><p class="st-bad">' + esc(card.error) + "</p>"; return; }
+  const s = card.summary;
+  const row = state && state.runs.find((r) => r.journal === journal);
+  let h = '<button class="close" title="close">&times;</button>';
+  h += "<h1>" + esc(row ? zone(row) : s.zone) + " - " + esc(s.mode) + " - " + (row ? statusText(row) : "") + "</h1>";
+  h += '<div class="path">' + esc(journal) + "</div>";
+  if (s.unsupported) h += '<p class="st-unsupported">unsupported format: ' + esc(s.unsupported) + "</p>";
+  h += "<p>" + esc(s.provider) + " / " + esc(s.model) + (s.servedBy ? " via " + esc(s.servedBy) : "") + " - " + s.steps + " steps - " + usd(s.costUsd) +
+    " - tokens in " + kTok(s.tokens.input) + ", cache " + kTok(s.tokens.cacheRead) + ", out " + kTok(s.tokens.output) + "</p>";
+  const list = (title, items, fn) => items.length ? "<h2>" + title + "</h2><table><tbody>" + items.map(fn).join("") + "</tbody></table>" : "";
+  h += list("Warnings", card.warnings, (w) => '<tr><td class="t">' + esc(time(w.ts)) + "</td><td>" + esc(w.text) + "</td></tr>");
+  h += list("Gates", card.gates, (g) => '<tr><td class="t">' + esc(time(g.ts)) + "</td><td>" + esc(g.gate) + '</td><td class="' + (g.passed ? "st-ok" : "st-bad") + '">' +
+    (g.passed ? "passed" : "failed") + "</td><td><pre>" + esc(g.feedback) + "</pre></td></tr>");
+  h += list("Provider switches", card.switches, (w) => '<tr><td class="t">' + esc(time(w.ts)) + "</td><td>step " + w.step + "</td><td>" + esc(w.from) + " &rarr; " + esc(w.to) +
+    " (" + esc(w.model) + ")</td><td>" + esc(w.reason) + "</td></tr>");
+  if (card.report != null) h += "<h2>Final report</h2><pre>" + esc(card.report) + "</pre>";
+  h += "<h2>Events" + (card.skipped ? " (first " + card.skipped + " left out)" : "") + "</h2><table><tbody>" +
+    card.events.map((e) => '<tr><td class="t">' + esc(time(e.ts)) + '</td><td class="t">' + esc(e.type) + "</td><td>" + esc(e.detail) + "</td></tr>").join("") + "</tbody></table>";
+  const keep = box.scrollTop;
+  box.innerHTML = h;
+  box.scrollTop = keep;
+  $("card").style.display = "block";
+}
+
+function closeCard() { openJournal = null; $("card").style.display = "none"; }
+
+document.addEventListener("click", (ev) => {
+  const t = ev.target;
+  if (t.closest(".close") || t.id === "card") return closeCard();
+  const th = t.closest("th.sortable");
+  if (th) {
+    const c = th.dataset.col;
+    sort = sort.key === c ? { key: c, asc: !sort.asc } : { key: c, asc: c === "zone" || c === "project" || c === "mode" || c === "provider" };
+    return render();
+  }
+  const tr = t.closest("tr[data-journal]");
+  if (tr && !t.closest("#card")) loadCard(tr.dataset.journal);
+});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCard(); });
+$("filter").addEventListener("change", render);
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
