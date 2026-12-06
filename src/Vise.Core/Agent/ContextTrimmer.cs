@@ -8,6 +8,14 @@ namespace Vise.Core.Agent;
 /// <param name="MinTokens">A trim that frees less is not made (the provider's cache breaks for little); 0 is half the trigger.</param>
 public sealed record TrimSettings(long TriggerTokens = 180_000, long KeepTokens = 40_000, long MinTokens = 0);
 
+/// <summary>What one look at the prompt did: results trimmed (0: none) and, when it backed off, why.</summary>
+public sealed record TrimOutcome(int Results, long PromptTokens, long FreedTokens, string? Raised)
+{
+    public string Text => Results == 0 ? Raised ?? ""
+        : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{(Raised is null ? "" : Raised + "; ")}trimmed {Results} old tool result(s) at {PromptTokens} prompt tokens, about {FreedTokens} tokens freed");
+}
+
 /// <summary>
 /// Keeps a long run's prompt in bounds. When it reaches the trigger, the results of old calls that give the same answer
 /// again (read-only tools) become a one-line stub naming the call, an old test run keeps only its verdict lines, and
@@ -54,7 +62,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     /// <summary>Trims before a request when the last prompt reached the trigger; returns what it did, or null.</summary>
     /// <param name="promptTokens">The tokens of the last prompt (new, cached and cache-written).</param>
     /// <param name="fixedChars">The system prompt and tool schemas, which the prompt carries besides the messages.</param>
-    public string? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
+    public TrimOutcome? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
     {
         if (promptTokens < trigger || promptTokens - lastCheck < min)
         {
@@ -71,7 +79,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             cameBack.Clear();
             if (promptTokens < trigger)
             {
-                return raised;
+                return new TrimOutcome(0, promptTokens, 0, raised);
             }
         }
 
@@ -131,7 +139,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         if (elided == 0 || freed < min)
         {
             lastCheck = promptTokens;
-            return raised;
+            return raised is null ? null : new TrimOutcome(0, promptTokens, 0, raised);
         }
 
         messages.Clear();
@@ -145,9 +153,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             everElided.Add(key);
         }
 
-        var note = string.Create(CultureInfo.InvariantCulture,
-            $"trimmed {elided} old tool result(s) at {promptTokens} prompt tokens, about {freed} tokens freed; the newest {settings.KeepTokens} tokens of results kept");
-        return raised is null ? note : raised + "; " + note;
+        return new TrimOutcome(elided, promptTokens, freed, raised);
     }
 
     // The newest results message is always kept, then older ones while their results stay within the kept tokens.

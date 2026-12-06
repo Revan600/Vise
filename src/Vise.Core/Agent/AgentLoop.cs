@@ -44,7 +44,15 @@ public sealed class AgentLoop(
         {
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
             {
-                events.Write(new RunNote(time.GetUtcNow(), trimmed));
+                if (trimmed.Raised is { } raised)
+                {
+                    events.Write(new RunNote(time.GetUtcNow(), raised));
+                }
+
+                if (trimmed.Results > 0)
+                {
+                    events.Write(new ContextTrimmed(time.GetUtcNow(), step, trimmed.Results, trimmed.PromptTokens, trimmed.FreedTokens));
+                }
             }
 
             var watch = Stopwatch.StartNew();

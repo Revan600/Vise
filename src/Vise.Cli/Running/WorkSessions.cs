@@ -20,5 +20,8 @@ internal static class WorkSessions
         new(project.Root, Paths, Path.Combine(sessionDir, "overlay"), Objects(project), journal);
 
     public static WorkSession Open(ProjectPaths project, string sessionDir, AppliedChanges? journal = null) =>
-        new(Overlay(project, sessionDir, journal), Objects(project), Snapshots(sessionDir), [new TextDiffHandler(), new BinaryDiffHandler()]);
+        new(Overlay(project, sessionDir, journal), Objects(project), Snapshots(sessionDir), [new TextDiffHandler(), new BinaryDiffHandler()])
+        {
+            DiffFile = Path.Combine(sessionDir, Contracts.Host.SessionFiles.ChangesDiff),
+        };
 }

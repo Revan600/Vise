@@ -22,6 +22,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(SeatTaken), "seat")]
 [JsonDerivedType(typeof(SeatWaiting), "seat_wait")]
 [JsonDerivedType(typeof(ProviderSwitched), "provider_switch")]
+[JsonDerivedType(typeof(ContextTrimmed), "context_trim")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
     public const int SchemaVersion = 1;
@@ -77,3 +78,8 @@ public sealed record SeatWaiting(DateTimeOffset Ts, string Provider, int Seats, 
 
 /// <param name="Step">The step whose request moved, or 0 when the run moved before its first request.</param>
 public sealed record ProviderSwitched(DateTimeOffset Ts, int Step, string From, string To, string Model, string Reason) : RunEvent(Ts);
+
+/// <summary>Old tool results became stubs before the request of <paramref name="Step"/>.</summary>
+/// <param name="PromptTokens">The last prompt's size, which reached the trigger.</param>
+/// <param name="FreedTokens">About how many tokens the next prompt is smaller.</param>
+public sealed record ContextTrimmed(DateTimeOffset Ts, int Step, int Results, long PromptTokens, long FreedTokens) : RunEvent(Ts);

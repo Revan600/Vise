@@ -1,6 +1,7 @@
 using System.Globalization;
 using Vise.Abstractions.Models;
 using Vise.Config.Providers;
+using Vise.Contracts.Host;
 
 namespace Vise.Providers.Pool;
 
@@ -15,8 +16,8 @@ public sealed class RateLimiter(string file, ProviderSettings provider, TimeProv
     /// <summary>The longest wait to stay under a limit; beyond it the provider counts as unavailable now.</summary>
     public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(90);
 
-    private const uint Magic = 0x54415256; // VRAT
-    private const byte Version = 1;
+    private const uint Magic = HostFiles.RateMagic;
+    private const byte Version = HostFiles.RateVersion;
     private const long Minute = 60_000;
     private static readonly TimeSpan Margin = TimeSpan.FromMilliseconds(200);
 

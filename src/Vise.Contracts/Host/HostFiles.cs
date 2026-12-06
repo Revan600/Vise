@@ -38,6 +38,25 @@ public static class HostFiles
     public const uint HealthMagic = 0x544C4856;
 
     public const byte HealthVersion = 1;
+
+    /// <summary>
+    /// <c>rate/&lt;provider&gt;.bin</c>, the requests of a provider with limits, shared by every run: little-endian
+    /// <c>uint32</c> <see cref="RateMagic"/>, byte <see cref="RateVersion"/>, <c>int32</c> day (yyyyMMdd, UTC),
+    /// <c>int32</c> requests that day, <c>int32</c> count, then per request of the last minute: <c>int64</c> id,
+    /// <c>int64</c> at (Unix milliseconds), <c>int64</c> input tokens. Held open without sharing for a moment at a time.
+    /// </summary>
+    public const string Rate = "rate";
+
+    public const uint RateMagic = 0x54415256;
+
+    public const byte RateVersion = 1;
+}
+
+/// <summary>What a reader may find in a session folder (<c>&lt;root&gt;/.vise/sessions/&lt;zone&gt;</c>) besides the journals.</summary>
+public static class SessionFiles
+{
+    /// <summary>The work's diff against its base as of the last snapshot, in unified format; replaced at each snapshot.</summary>
+    public const string ChangesDiff = "changes.diff";
 }
 
 /// <summary>The projects Vise ran in, most recent first.</summary>

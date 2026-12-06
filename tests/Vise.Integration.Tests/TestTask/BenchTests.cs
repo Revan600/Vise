@@ -142,6 +142,8 @@ public sealed class BenchTests : IDisposable
         Assert.Contains("[]", System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "vise.json")), StringComparison.Ordinal);
         Assert.Contains("\"rounds\":3", System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "vise.json")), StringComparison.Ordinal);
         Assert.Equal(3, careful.Requests.Count);
+        Assert.Contains("+    return 0.1 if quantity >= 10 else 0.0",
+            System.IO.File.ReadAllText(Path.Combine(clone, ".vise", "sessions", "bound-careful-1", "changes.diff")), StringComparison.Ordinal);
         Assert.Equal(2, quick.Requests.Count);
 
         Assert.Equal(0, await Vise(["bench", "blind", "--label", "ab1", "--workspace", repo.Root]));

@@ -49,9 +49,11 @@ public sealed class ContextTrimmerTests
             (Call("4", "read", "short.cs"), "short"),
             (Call("5", "read", "b.cs"), Big));
 
-        var note = Trimmer().Trim(messages, 20_000, 0);
+        var outcome = Trimmer().Trim(messages, 20_000, 0)!;
 
-        Assert.StartsWith("trimmed 2 old tool result(s)", note, StringComparison.Ordinal);
+        Assert.Equal(2, outcome.Results);
+        Assert.True(outcome.FreedTokens > 0);
+        Assert.StartsWith("trimmed 2 old tool result(s)", outcome.Text, StringComparison.Ordinal);
         Assert.StartsWith("[result elided to save context: read {\"path\":\"a.cs\"}; it was 4000 chars.", Result(messages, "1"), StringComparison.Ordinal);
         Assert.Equal(Big, Result(messages, "2"));
         Assert.Equal("[run_tests output shortened to save context; it was 4063 chars; its verdict lines:]\nRESULT: fail - 1 failed\n[FAIL] DiscountTests.Ten: expected 0.1",
@@ -86,9 +88,10 @@ public sealed class ContextTrimmerTests
         trimmer.Trim(messages, 20_000, 0);
         trimmer.Called(Call("3", "read", "a.cs"));
 
-        var note = trimmer.Trim(messages, 1500, 0);
+        var outcome = trimmer.Trim(messages, 1500, 0)!;
 
-        Assert.Equal("trim trigger raised from 1000 to 2000 tokens: 1 of 1 trimmed results were fetched again", note);
+        Assert.Equal(0, outcome.Results);
+        Assert.Equal("trim trigger raised from 1000 to 2000 tokens: 1 of 1 trimmed results were fetched again", outcome.Raised);
     }
 
     [Fact]

@@ -15,6 +15,9 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
 
     public OverlayFiles Files => overlay;
 
+    /// <summary>Where the work's diff is written at every snapshot, for readers outside the run; null writes none.</summary>
+    public string? DiffFile { get; init; }
+
     /// <summary>Opens the session at its base the first time.</summary>
     public void EnsureBase()
     {
@@ -102,6 +105,14 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
             return null;
         }
 
-        return new SnapshotSummary(snapshots.Add(message, current).Id, message, changed);
+        var summary = new SnapshotSummary(snapshots.Add(message, current).Id, message, changed);
+        if (DiffFile is { } file)
+        {
+            var temp = $"{file}.{Environment.ProcessId}.tmp";
+            File.WriteAllText(temp, Diff());
+            File.Move(temp, file, overwrite: true);
+        }
+
+        return summary;
     }
 }
