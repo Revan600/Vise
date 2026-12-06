@@ -87,7 +87,8 @@ export function newSummary(): JournalSummary {
     steps: 0,
     costUsd: 0,
     tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
-    byProvider: {},
+    // No prototype: a provider named "constructor" or "__proto__" is a provider like any other.
+    byProvider: Object.create(null) as JournalSummary['byProvider'],
     end: null,
     lastEndStatus: null,
     warnings: 0,
