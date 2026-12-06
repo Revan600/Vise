@@ -49,7 +49,7 @@ internal static class ToolSets
     public static BatchNudge? Nudge(ProjectConfig config) => config.Prompts.BatchNudge
         ? new BatchNudge(
         [
-            new Batchable("read", "more", ["path", "start_line", "end_line"], ReadTool.MaxTargets, ReadsOn: true),
+            new Batchable("read", "more", ReadTool.TargetKeys, ReadTool.MaxTargets, ReadsOn: true),
             new Batchable("grep", "more_patterns", ["pattern", "path", "glob", "context", "ignore_case", "fixed_string", "raw"], GrepTool.MaxPatterns, ItemKey: "pattern"),
             new Batchable("edit", "more", ["path", "old_string", "new_string", "replace_all"], EditTool.MaxEdits),
         ])

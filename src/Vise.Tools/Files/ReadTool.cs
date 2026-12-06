@@ -17,6 +17,9 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 {
     public const int MaxLines = 400;
     public const int MaxTargets = 8;
+
+    /// <summary>What one target of a read may give: the top-level call and each item of <c>more</c>.</summary>
+    public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section"];
     private const int MaxOutlineEntries = 300;
     private const int YamlOutlineDepth = 2;
     private const int SampleEvery = 40;

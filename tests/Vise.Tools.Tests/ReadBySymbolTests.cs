@@ -64,6 +64,16 @@ public sealed class ReadBySymbolTests : IDisposable
         new() { ["path"] = path, [key] = value is int n ? JsonValue.Create(n) : JsonValue.Create((string)value) };
 
     [Fact]
+    public void The_keys_of_a_read_target_are_what_its_schema_takes()
+    {
+        var properties = new ReadTool(Files).Schema.InputSchema["properties"]!.AsObject();
+        var item = properties["more"]!["items"]!["properties"]!.AsObject();
+
+        Assert.Equal(ReadTool.TargetKeys, item.Select(p => p.Key));
+        Assert.Equal(ReadTool.TargetKeys.Append("more"), properties.Select(p => p.Key));
+    }
+
+    [Fact]
     public void A_definition_starts_at_its_doc_comment_and_attributes()
     {
         var total = Index().File("src/Cart.cs")!.Definitions.First(d => d.Qualified == "Shop.Cart.Total");
