@@ -22,6 +22,14 @@ public sealed class AgentLoop(
     private const string EmptyReplyNudge =
         "Your reply had neither text nor tool calls. Continue the work with your tools, or give the final document.";
 
+    public const int CutReplyNudges = 3;
+
+    private const string CutReplyNudge =
+        "Your reply was cut off at the output limit, so it is not taken as your answer. Go on with tool calls, or give the final "
+        + "document again, shorter.";
+
+    private readonly CallMemory memory = new();
+
     /// <param name="history">An earlier conversation of the same work, which the task continues.</param>
     /// <param name="record">Receives every message the conversation gains, the task first, to keep it for a later run.</param>
     public async Task<AgentResult> RunAsync(
@@ -40,6 +48,8 @@ public sealed class AgentLoop(
         var usage = new TokenUsage(0, 0, 0, 0, 0);
         var cost = 0d;
         var nudges = 0;
+        var cutReplies = 0;
+        memory.Forget();
         for (var step = 1; ; step++)
         {
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
@@ -51,6 +61,8 @@ public sealed class AgentLoop(
 
                 if (trimmed.Results > 0)
                 {
+                    // Earlier results are stubs now: a repeated call is answered in full again.
+                    memory.Forget();
                     events.Write(new ContextTrimmed(time.GetUtcNow(), step, trimmed.Results, trimmed.PromptTokens, trimmed.FreedTokens));
                 }
             }
@@ -73,6 +85,18 @@ public sealed class AgentLoop(
             }
 
             var text = string.Concat(reply.Content.OfType<TextBlock>().Select(t => t.Text)).Trim();
+            if (reply.StopReason == StopReason.MaxTokens)
+            {
+                if (++cutReplies > CutReplyNudges)
+                {
+                    return new AgentResult(AgentStatus.Failed, "the model's replies were cut off at the output limit", step, usage, cost);
+                }
+
+                events.Write(new RunWarning(time.GetUtcNow(), $"reply cut off at the output limit ({u.Output} tokens), sent back"));
+                Keep(ChatMessage.UserText(CutReplyNudge));
+                continue;
+            }
+
             if (text.Length > 0)
             {
                 events.Write(new FinalAnswer(time.GetUtcNow(), text));
@@ -130,9 +154,24 @@ public sealed class AgentLoop(
         var results = new List<ContentBlock>(calls.Count);
         foreach (var call in calls)
         {
-            events.Write(new ToolCalled(time.GetUtcNow(), step, call.Name, call.Input.ToJsonString()));
+            var input = call.Input.ToJsonString();
+            events.Write(new ToolCalled(time.GetUtcNow(), step, call.Name, input));
             trimmer?.Called(call);
-            var outcome = await InvokeAsync(call, cancellationToken);
+            var readOnly = tools.Find(call.Name)?.Access == ToolAccess.Read;
+            if (!readOnly)
+            {
+                memory.Forget();
+            }
+
+            var outcome = readOnly && memory.Seen(call.Name, input)
+                ? ToolOutcome.Ok(ToolResults.Repeated)
+                : await InvokeAsync(call, step, cancellationToken);
+            if (readOnly && !outcome.IsError)
+            {
+                memory.Remember(call.Name, input);
+            }
+
+            outcome = outcome with { Content = ToolResults.Cap(outcome.Content) };
             events.Write(new ToolReturned(time.GetUtcNow(), step, call.Name, outcome.IsError, outcome.Content.Length));
             results.Add(new ToolResultBlock(call.Id, outcome.Content, outcome.IsError));
         }
@@ -140,7 +179,7 @@ public sealed class AgentLoop(
         return results;
     }
 
-    private async Task<ToolOutcome> InvokeAsync(ToolUseBlock call, CancellationToken cancellationToken)
+    private async Task<ToolOutcome> InvokeAsync(ToolUseBlock call, int step, CancellationToken cancellationToken)
     {
         if (tools.Find(call.Name) is not { } tool)
         {
@@ -155,13 +194,11 @@ public sealed class AgentLoop(
         {
             return ToolOutcome.Error(e.Message);
         }
-        catch (IOException e)
+        catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return ToolOutcome.Error(e.Message);
-        }
-        catch (UnauthorizedAccessException e)
-        {
-            return ToolOutcome.Error(e.Message);
+            // A tool's failure is the model's to see and work around, not the end of the run; the journal keeps its kind.
+            events.Write(new RunWarning(time.GetUtcNow(), $"step {step}: {call.Name} failed with {e.GetType().Name}: {e.Message}"));
+            return ToolOutcome.Error($"{call.Name} failed: {e.Message}");
         }
     }
 

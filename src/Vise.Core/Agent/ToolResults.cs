@@ -1,0 +1,65 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Vise.Core.Agent;
+
+/// <summary>What the loop does with the results of tool calls before the model sees them.</summary>
+public static partial class ToolResults
+{
+    /// <summary>The longest result the model gets; a longer one is cut at a line and says where the rest starts.</summary>
+    public const int MaxChars = 40_000;
+
+    public const string Repeated = "You already made exactly this call and no file has changed since: its earlier result above still holds.";
+
+    public static string Cap(string text)
+    {
+        if (text.Length <= MaxChars)
+        {
+            return text;
+        }
+
+        var cut = text[..MaxChars];
+        var lineEnd = cut.LastIndexOf('\n');
+        if (lineEnd > MaxChars / 2)
+        {
+            cut = cut[..lineEnd];
+        }
+
+        // Numbered output (read's "N<tab>text", outlines' "N-M kind name") can go on where it stopped.
+        var last = cut[(cut.LastIndexOf('\n') + 1)..];
+        int? next = null;
+        if (NumberedLine().Match(last) is { Success: true } numbered)
+        {
+            next = int.Parse(numbered.Groups[1].Value, CultureInfo.InvariantCulture) + 1;
+        }
+        else if (RangeLine().Match(last) is { Success: true } range)
+        {
+            next = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture) + 1;
+        }
+
+        var hint = next is { } n ? $"; the rest starts at line {n}: call again with start_line {n}" : "; narrow the range, path or pattern";
+        return cut + $"\n[output cut: {text.Length - cut.Length} more chars{hint}]";
+    }
+
+    [GeneratedRegex(@"^(\d+)\t")]
+    private static partial Regex NumberedLine();
+
+    [GeneratedRegex(@"^\d+-(\d+) ")]
+    private static partial Regex RangeLine();
+}
+
+/// <summary>Read-only calls answered since the last change: a repeat gets a pointer to its earlier result, not the result again.</summary>
+public sealed class CallMemory
+{
+    private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+
+    /// <summary>The same call was answered, without an error, and nothing changed since.</summary>
+    public bool Seen(string name, string input) => seen.Contains(Key(name, input));
+
+    public void Remember(string name, string input) => seen.Add(Key(name, input));
+
+    /// <summary>A file may have changed, or the earlier results are no longer in the conversation.</summary>
+    public void Forget() => seen.Clear();
+
+    private static string Key(string name, string input) => name + "\n" + input;
+}

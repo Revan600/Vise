@@ -90,6 +90,89 @@ public class AgentLoopTests
         Assert.Equal("bad input", results[1].Content);
     }
 
+    private sealed class ScriptedTool(string name, ToolAccess access, Func<JsonObject, string> answer) : ITool
+    {
+        public int Calls { get; private set; }
+
+        public ToolSchema Schema { get; } = new(name, name, []);
+
+        public ToolAccess Access => access;
+
+        public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(ToolOutcome.Ok(answer(input)));
+        }
+    }
+
+    private static List<ToolResultBlock> Results(ScriptedModel model, int request) => [.. model.Requests[request].Messages[^1].Content.Cast<ToolResultBlock>()];
+
+    [Fact]
+    public async Task A_repeated_lookup_is_answered_by_reference_until_something_writes()
+    {
+        var read = new ScriptedTool("look", ToolAccess.Read, _ => "content");
+        var write = new ScriptedTool("change", ToolAccess.Write, _ => "changed");
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("1", "look", new JsonObject { ["path"] = "a" })),
+            Calls(new ToolUseBlock("2", "look", new JsonObject { ["path"] = "a" }), new ToolUseBlock("3", "look", new JsonObject { ["path"] = "b" })),
+            Calls(new ToolUseBlock("4", "change", []), new ToolUseBlock("5", "look", new JsonObject { ["path"] = "a" })),
+            Says("done"));
+
+        await new AgentLoop(model, new Tools(read, write), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal([ToolResults.Repeated, "content"], Results(model, 2).Select(r => r.Content));
+        Assert.Equal(["changed", "content"], Results(model, 3).Select(r => r.Content));
+        Assert.Equal(3, read.Calls);
+    }
+
+    [Fact]
+    public async Task A_long_result_is_cut_at_a_line_and_says_where_to_go_on()
+    {
+        var lines = string.Concat(Enumerable.Range(1, 5000).Select(n => $"{n}\t{new string('x', 20)}\n"));
+        var model = new ScriptedModel(Calls(new ToolUseBlock("1", "read", [])), Says("done"));
+
+        await new AgentLoop(model, new Tools(new ScriptedTool("read", ToolAccess.Read, _ => lines)), new Journal(), TimeProvider.System)
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var content = Results(model, 1).Single().Content;
+        Assert.True(content.Length < ToolResults.MaxChars + 200);
+        var shown = content.Split('\n')[^2];
+        var next = int.Parse(shown[..shown.IndexOf('\t', StringComparison.Ordinal)], System.Globalization.CultureInfo.InvariantCulture) + 1;
+        Assert.EndsWith($"more chars; the rest starts at line {next}: call again with start_line {next}]", content);
+    }
+
+    [Fact]
+    public async Task A_tool_that_throws_answers_with_an_error_and_the_run_goes_on()
+    {
+        var broken = new ScriptedTool("history", ToolAccess.Read, _ => throw new InvalidOperationException("git said no"));
+        var model = new ScriptedModel(Calls(new ToolUseBlock("1", "history", [])), Says("done"));
+        var journal = new Journal();
+
+        var result = await new AgentLoop(model, new Tools(broken), journal, TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentStatus.Ok, result.Status);
+        var error = Results(model, 1).Single();
+        Assert.True(error.IsError);
+        Assert.Equal("history failed: git said no", error.Content);
+        Assert.Contains(journal.Events, e => e is RunWarning w && w.Text.Contains("InvalidOperationException", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_reply_cut_at_the_output_limit_is_not_the_answer()
+    {
+        var cut = new ModelResponse([new TextBlock("STATUS: done\nSUMMARY: the change is")], StopReason.MaxTokens, OneToken, 0.01, null, null);
+        var model = new ScriptedModel(cut, Says("the whole answer"));
+        var gate = new Gate(true);
+
+        var result = await new AgentLoop(model, new Tools(), new Journal(), TimeProvider.System, [gate]).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+        var always = await new AgentLoop(new ScriptedModel(cut), new Tools(), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(("the whole answer", 0), (result.Text, gate.Checks));
+        Assert.Contains("cut off at the output limit", Assert.IsType<TextBlock>(model.Requests[1].Messages[^1].Content.Single()).Text);
+        Assert.Equal(AgentStatus.Failed, always.Status);
+        Assert.Equal(AgentLoop.CutReplyNudges + 1, always.Steps);
+    }
+
     [Fact]
     public async Task Empty_replies_are_nudged_then_the_run_fails()
     {
