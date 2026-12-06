@@ -165,6 +165,8 @@ public sealed class ReadBySymbolTests : IDisposable
         Assert.True(missing.IsError);
         Assert.Contains("no definition Totl in the code; the closest names: Total", missing.Content, StringComparison.Ordinal);
         Assert.True(unindexed.IsError);
+        // Defined only in a reference tree: the tree's definition is the answer.
+        Assert.StartsWith("ext/lib/Other.cs (4 lines)  method Other.Total\n3\t", (await Read(new JsonObject { ["symbol"] = "Other.Total" })).Content, StringComparison.Ordinal);
     }
 
     [Fact]

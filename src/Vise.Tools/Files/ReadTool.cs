@@ -320,7 +320,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         return true;
     }
 
-    /// <summary>A symbol without a path: its definitions wherever the code has them, outside reference trees.</summary>
+    /// <summary>A symbol without a path: its definitions wherever the work's code has them; only when it has none, in reference trees.</summary>
     /// <param name="whole">The answer is one definition's lines and its file's header, nothing else.</param>
     private bool TreeSymbol(string symbol, StringBuilder output, List<ShownLines> shown, out bool whole)
     {
@@ -331,7 +331,13 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return false;
         }
 
-        var found = code.Find(symbol).Where(at => !at.File.Path.StartsWith(ReferenceTrees, StringComparison.Ordinal)).ToList();
+        var all = code.Find(symbol);
+        var found = all.Where(at => !at.File.Path.StartsWith(ReferenceTrees, StringComparison.Ordinal)).ToList();
+        if (found.Count == 0)
+        {
+            found = [.. all];
+        }
+
         // A qualified name written out whole wins over the names it ends with.
         if (found.Where(at => at.Definition.Qualified == symbol).ToList() is { Count: > 0 } exact)
         {
