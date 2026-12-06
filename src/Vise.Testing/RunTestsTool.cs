@@ -30,8 +30,13 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMe
         var names = (input["tests"] as JsonArray)?.Select(n => n?.ToString() ?? "").Where(n => n.Length > 0).ToList() ?? [];
         var changes = work.PendingChanges();
         var run = await runner.RunAsync(changes, names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
-        memory?.Record(changes, run);
         var text = TestRunText.Format(run) + TestRunText.Adopted(run, work);
+        // Kept against the work as it is now, with what the build wrote; a run refused before it started is no evidence.
+        if (run.Command is not null)
+        {
+            memory?.Record(work.PendingChanges(), run);
+        }
+
         if (input["output"]?.ToString() is "true" or "True" && names.Count > 0)
         {
             text += "--- what the passing tests wrote\n" + TestRunText.Written(run, names, MaxOutputLines);

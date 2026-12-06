@@ -86,14 +86,15 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
             return new TestRun(TestRunState.Error, TestOutcomes.None, last, $"the test results could not be read ({tests.Results.Format}): {e.Message}");
         }
 
-        if (outcomes.Failed.Count > 0)
-        {
-            return new TestRun(TestRunState.Failed, outcomes, last, $"{outcomes.Failed.Count} test(s) failed");
-        }
-
+        // A problem outside any test (a crashed test host) first: failures the base has too must not let it pass as known.
         if (outcomes.Problems.Count > 0)
         {
             return new TestRun(TestRunState.Error, outcomes, last, $"the results report {outcomes.Problems.Count} problem(s) outside any test: {string.Join("; ", outcomes.Problems.Take(3))}");
+        }
+
+        if (outcomes.Failed.Count > 0)
+        {
+            return new TestRun(TestRunState.Failed, outcomes, last, $"{outcomes.Failed.Count} test(s) failed");
         }
 
         if (last.ExitCode != 0)

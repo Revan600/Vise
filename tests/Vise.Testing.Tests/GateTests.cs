@@ -143,6 +143,61 @@ public sealed class GateTests : IDisposable
         Assert.True(changed.Passed);
     }
 
+    [Fact]
+    public async Task A_green_full_run_on_the_same_work_clears_an_earlier_red_run()
+    {
+        var work = new FakeWorkChanges().Change("src/Calc.cs", "a\n", "b\n");
+        var memory = new TestRunMemory();
+        var environment = new ScriptedTests(temp, "FAIL CalcTests.Avg: off by one", "PASS CalcTests.Avg\n");
+        var runner = new TestRunner(Config, environment, Path.Combine(temp.Root, "r"));
+        var fullRun = new FullRunGate(runner, work, new BaseFailures(Path.Combine(temp.Root, "base"), "b", _ => throw new InvalidOperationException()), memory);
+
+        await new RunTestsTool(runner, work, memory).InvokeAsync([], Token);
+        var full = await fullRun.CheckAsync("STATUS: done", Token);
+        var red = await new RedTestsGate(work, memory).CheckAsync("STATUS: done", Token);
+
+        Assert.True(full.Passed);
+        Assert.True(red.Passed);
+    }
+
+    [Fact]
+    public async Task A_run_refused_before_it_started_is_no_red_run()
+    {
+        var work = new FakeWorkChanges().Change("src/Calc.cs", "a\n", "b\n");
+        var memory = new TestRunMemory();
+        var tool = new RunTestsTool(new TestRunner(Config, new ScriptedTests(temp), Path.Combine(temp.Root, "r")), work, memory);
+
+        await tool.InvokeAsync(new System.Text.Json.Nodes.JsonObject { ["tests"] = new System.Text.Json.Nodes.JsonArray("A; rm x") }, Token);
+
+        Assert.True((await new RedTestsGate(work, memory).CheckAsync("STATUS: done", Token)).Passed);
+        Assert.Equal(0, memory.Runs);
+    }
+
+    [Fact]
+    public async Task A_crashed_test_host_is_an_error_even_with_failures_listed()
+    {
+        var config = new ProjectConfig { Tests = new TestConfig { Command = "test", Results = new ResultsConfig { Format = "junit", Files = "*.xml" } } };
+        var results = Path.Combine(temp.Root, "results");
+        var runner = new TestRunner(config, new WritesResults(new ScriptedTests(temp, "done\n"),
+            "<testsuite name=\"s\"><error message=\"the test host crashed\"/><testcase classname=\"c\" name=\"known\"><failure message=\"x\"/></testcase></testsuite>"), results);
+
+        var run = await runner.RunAsync(new Dictionary<string, byte[]?>(), [], build: false, Token);
+
+        Assert.Equal(TestRunState.Error, run.State);
+        Assert.Contains("the test host crashed", run.Reason);
+    }
+
+    private sealed class WritesResults(IEnvironment inner, string xml) : IEnvironment
+    {
+        public string Name => inner.Name;
+
+        public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+        {
+            File.WriteAllText(Path.Combine(resultsDirectory, "report.xml"), xml);
+            return inner.RunAsync(changes, commands, resultsDirectory, cancellationToken);
+        }
+    }
+
     private static TestChangesGate TestChanges(FakeWorkChanges work, string glob = "tests/**") => new(work, new TestConfig { Command = "x", Files = [glob] });
 
     [Fact]

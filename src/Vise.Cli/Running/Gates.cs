@@ -27,7 +27,7 @@ internal static class Gates
                 case "full-run" when runner is not null:
                     var baseFailures = new BaseFailures(Path.Combine(project.ViseDir, "cache", "base-failures"), baseKey,
                         ct => runner.RunAsync(new Dictionary<string, byte[]?>(), [], build: true, ct));
-                    gates.Add(new FullRunGate(runner, work, baseFailures));
+                    gates.Add(new FullRunGate(runner, work, baseFailures, testRuns));
                     break;
                 case "full-run":
                     break;

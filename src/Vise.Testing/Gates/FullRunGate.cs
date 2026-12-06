@@ -9,7 +9,8 @@ namespace Vise.Testing.Gates;
 /// "Done" holds only when the work, merged onto the workspace as it is now, builds and passes the whole suite. Failures
 /// the base already had are not the agent's.
 /// </summary>
-public sealed class FullRunGate(TestRunner runner, IWorkChanges work, BaseFailures baseFailures) : IDoneGate
+/// <param name="testRuns">Where the agent's own runs are kept: a full run on the work is the newest of them.</param>
+public sealed class FullRunGate(TestRunner runner, IWorkChanges work, BaseFailures baseFailures, TestRunMemory? testRuns = null) : IDoneGate
 {
     public string Name => "full-run";
 
@@ -25,6 +26,7 @@ public sealed class FullRunGate(TestRunner runner, IWorkChanges work, BaseFailur
 
         var run = await runner.RunAsync(merged.Changes, [], build: true, cancellationToken);
         var adopted = TestRunText.Adopted(run, work);
+        testRuns?.Record(work.PendingChanges(), run);
         if (run.State == TestRunState.Passed)
         {
             return GateVerdict.Pass(run.Reason + (adopted.Length > 0 ? "; " + adopted.Trim() : ""));
