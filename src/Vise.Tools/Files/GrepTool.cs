@@ -111,23 +111,24 @@ public sealed class GrepTool : ITool
         var context = Math.Clamp(ToolInput.Int(input, "context") ?? 0, 0, options.MaxContext);
         var ignoreCase = ToolInput.Bool(input, "ignore_case");
         var fixedString = ToolInput.Bool(input, "fixed_string");
-        // A path or glob narrows where the card looks for uses; where a name is defined is looked up everywhere.
-        if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase && context == 0)
+        // A path or glob narrows where the card looks for uses; where a name is defined is looked up everywhere. Context asks
+        // for the code around a name: the card brings its definitions' lines.
+        if (cards is not null && !ToolInput.Bool(input, "raw") && !ignoreCase)
         {
-            var scope = new CardScope(under, glob);
+            var scope = new CardScope(under, glob, context > 0 ? budget : 0);
             if (SymbolCards.IsSymbol(pattern) && cards.Card(pattern, scope) is { } card)
             {
-                return ToolOutcome.Ok(card);
+                return card;
             }
 
             if (!fixedString && cards.Declared(pattern, under) is { } name && cards.Card(name, scope) is { } declared)
             {
-                return ToolOutcome.Ok(declared);
+                return declared;
             }
 
             if (!fixedString && pattern.Contains('|', StringComparison.Ordinal) && cards.Multi(pattern, scope) is { } multi)
             {
-                return ToolOutcome.Ok(multi);
+                return multi;
             }
         }
 

@@ -242,6 +242,28 @@ public sealed class GrepToolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_name_with_context_gets_its_card_with_the_definitions_lines()
+    {
+        workspace.With("src/Cart.cs", "class Cart\n{\n    /// <summary>Sums it.</summary>\n    public int Total() => 1;\n}\n");
+        workspace.With("src/Till.cs", "class Till\n{\n    int Ring(Cart cart)\n    {\n        return cart.Total();\n    }\n}\n");
+
+        var one = await Grep(new JsonObject { ["pattern"] = "Total", ["context"] = 5 }, cards: true);
+        var several = await Grep(new JsonObject { ["pattern"] = "Total|Ring", ["context"] = 2 }, cards: true);
+        var small = await Grep(new JsonObject { ["pattern"] = "Total", ["context"] = 5 }, new GrepOptions { BudgetChars = 300 }, cards: true);
+        var plain = await Grep(new JsonObject { ["pattern"] = "Total" }, cards: true);
+
+        Assert.StartsWith("Total: symbol card.", one.Content, StringComparison.Ordinal);
+        Assert.EndsWith("--- src/Cart.cs:3-4  method Cart.Total\n3\t    /// <summary>Sums it.</summary>\n4\t    public int Total() => 1;\n", one.Content,
+            StringComparison.Ordinal);
+        Assert.Equal(("src/Cart.cs", 3, 2), (one.Lines.Single().Path, one.Lines.Single().First, one.Lines.Single().Lines.Count));
+        Assert.Contains("--- src/Till.cs:3-6  method Till.Ring\n3\t    int Ring(Cart cart)\n", several.Content, StringComparison.Ordinal);
+        Assert.Contains("--- src/Cart.cs:3-4  method Cart.Total\n", several.Content, StringComparison.Ordinal);
+        Assert.EndsWith("[left out, over one answer's size: read {\"path\": \"src/Cart.cs\", \"symbol\": \"Cart.Total\"}]\n", small.Content, StringComparison.Ordinal);
+        Assert.Empty(small.Lines);
+        Assert.DoesNotContain("---", plain.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_qualified_name_s_card_shows_its_uses_and_not_those_on_another_type()
     {
         workspace.With("src/Shop.cs", """

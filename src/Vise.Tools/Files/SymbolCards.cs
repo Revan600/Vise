@@ -10,7 +10,8 @@ using Vise.Workspace;
 namespace Vise.Tools.Files;
 
 /// <summary>Where a card looks for uses: under a file or folder, in the files a glob takes. Definitions are looked up everywhere.</summary>
-internal readonly record struct CardScope(string Under, string? Glob = null)
+/// <param name="Bodies">The most a card may take with the definitions' lines after it; 0 for a card without them.</param>
+internal readonly record struct CardScope(string Under, string? Glob = null, int Bodies = 0)
 {
     private readonly Func<string, bool>? takes = Glob is null ? null : Files.Glob.Matcher(Glob);
 
@@ -31,13 +32,14 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     private const int MaxCounted = 5_000;
     private const int MaxLineChars = 220;
     private const int MaxNamed = 8;
+    private const int MaxBodiesPerName = 3;
     private const string External = "ext/";
 
     /// <summary>Name, Type.Member or Type::Member.</summary>
     public static bool IsSymbol(string pattern) => Bare().IsMatch(pattern) || Qualified().IsMatch(pattern);
 
     /// <summary>The card of one name: its definitions anywhere, its uses in the scope; null when the code defines no such name.</summary>
-    public string? Card(string pattern, CardScope scope)
+    public ToolOutcome? Card(string pattern, CardScope scope)
     {
         var definitions = Definitions(pattern, Everywhere(scope.Under));
         if (definitions.Count == 0)
@@ -73,7 +75,9 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         }
 
         Mentions(name, scope, card);
-        return card.ToString();
+        var lines = new List<ShownLines>();
+        Bodies(card, definitions.Take(MaxDefinitions), scope, lines);
+        return ToolOutcome.Ok(card.ToString()) with { Lines = lines };
     }
 
     /// <summary>
@@ -94,7 +98,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     }
 
     /// <summary>A short card per name of <c>A|B|C</c> (each name or its declaration), or null when it is not a list of names or none is defined.</summary>
-    public string? Multi(string pattern, CardScope scope)
+    public ToolOutcome? Multi(string pattern, CardScope scope)
     {
         var names = pattern.Split('|').Select(s => Declared(s, scope.Under) ?? s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
         if (names.Count == 1)
@@ -111,6 +115,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         var card = new StringBuilder($"{pattern}: one short symbol card per name. grep one name for its full card, raw true for plain lines.\n");
         var known = 0;
         DefinitionAt? first = null;
+        var all = new List<DefinitionAt>();
         foreach (var name in names)
         {
             var definitions = Definitions(name, Everywhere(scope.Under));
@@ -122,6 +127,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
             known++;
             first ??= definitions[0];
+            all.AddRange(definitions.Take(MaxBodiesPerName));
             var uses = Uses(name, scope, definitions);
             card.Append($"{name}: defined {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}\n");
             var byFile = uses.GroupBy(u => u.Path).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ({g.Count()})");
@@ -133,7 +139,57 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             card.Append($"Read one whole with its doc comment: {Outlines.ReadCall(read.File.Path, "symbol", read.Definition.Qualified)}\n");
         }
 
-        return known == 0 ? null : card.ToString();
+        if (known == 0)
+        {
+            return null;
+        }
+
+        var lines = new List<ShownLines>();
+        Bodies(card, all, scope, lines);
+        return ToolOutcome.Ok(card.ToString()) with { Lines = lines };
+    }
+
+    // A search for a name with context wants its code: the definitions' lines, doc comments with them, while the card stays
+    // within one answer; those left out are named with the read that gives each.
+    private void Bodies(StringBuilder card, IEnumerable<DefinitionAt> definitions, CardScope scope, List<ShownLines> shown)
+    {
+        if (scope.Bodies <= 0)
+        {
+            return;
+        }
+
+        var texts = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var left = new List<DefinitionAt>();
+        foreach (var at in definitions)
+        {
+            if (!texts.TryGetValue(at.File.Path, out var lines))
+            {
+                texts[at.File.Path] = lines = TextFiles.Lines(text.DecodeText(files.Read(at.File.Path)).Text);
+            }
+
+            var first = Math.Max(1, Math.Min(at.Definition.FirstLine, lines.Length));
+            var last = Math.Min(at.Definition.EndLine, lines.Length);
+            var body = new StringBuilder($"--- {at.File.Path}:{first}-{last}  {at.Definition.Kind} {at.Definition.Qualified}\n");
+            for (var n = first; n <= last; n++)
+            {
+                body.Append(n).Append('\t').Append(lines[n - 1]).Append('\n');
+            }
+
+            if (card.Length + body.Length > scope.Bodies)
+            {
+                left.Add(at);
+                continue;
+            }
+
+            card.Append(body);
+            shown.Add(new ShownLines(at.File.Path, first, lines[(first - 1)..last]));
+        }
+
+        if (left.Count > 0)
+        {
+            card.Append($"[left out, over one answer's size: {string.Join("; ", left.Take(MaxNamed).Select(at => Outlines.ReadCall(at.File.Path, "symbol", at.Definition.Qualified)))}"
+                + $"{(left.Count > MaxNamed ? $"; {left.Count - MaxNamed} more" : "")}]\n");
+        }
     }
 
     /// <summary>
