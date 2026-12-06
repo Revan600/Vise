@@ -1,6 +1,7 @@
 using System.Text;
 using Vise.Abstractions.Models;
 using Vise.Config.Providers;
+using Vise.Contracts.Host;
 
 namespace Vise.Providers.Pool;
 
@@ -12,8 +13,8 @@ public sealed record Cooldown(DateTimeOffset Until, string Reason);
 /// </summary>
 public sealed class ProviderHealth(string file, TimeProvider time)
 {
-    private const uint Magic = 0x544C4856; // VHLT
-    private const byte Version = 1;
+    private const uint Magic = HostFiles.HealthMagic;
+    private const byte Version = HostFiles.HealthVersion;
     private const int MaxReason = 300;
 
     /// <summary>The providers cooling down now.</summary>

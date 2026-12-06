@@ -1,5 +1,6 @@
 using Vise.Config.Paths;
 using Vise.Config.Project;
+using Vise.Contracts.Host;
 using Vise.Core.Agent;
 using Vise.Events.Runs;
 
@@ -14,7 +15,7 @@ internal static class RunControls
     // Time for the run to notice a limit of its own (a model request, a command) and write an event about it.
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
 
-    public static RunRegistry Registry() => new(Path.Combine(UserPaths.FromEnvironment().Home, "runs"));
+    public static RunRegistry Registry() => new(Path.Combine(UserPaths.FromEnvironment().Home, HostFiles.Runs));
 
     public static RunControl Start(string zone, string workspace, ProjectConfig config, CancellationToken cancellationToken)
     {

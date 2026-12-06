@@ -1,6 +1,7 @@
 using Vise.Abstractions.Vcs;
 using Vise.Config;
 using Vise.Config.Paths;
+using Vise.Events.Runs;
 using Vise.Vcs.Git;
 
 namespace Vise.Cli.Running;
@@ -18,6 +19,7 @@ internal static class ProjectSetup
         var vcs = DetectVcs(project);
         Directory.CreateDirectory(project.ViseDir);
         await vcs.IgnoreAsync(project.ViseDir, ProjectPaths.Untracked, cancellationToken);
+        KnownProjects.Add(UserPaths.FromEnvironment().Home, project.Root);
         return vcs;
     }
 }

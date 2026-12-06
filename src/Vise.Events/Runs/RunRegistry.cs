@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vise.Contracts.Host;
 
 namespace Vise.Events.Runs;
 
@@ -94,9 +95,9 @@ public sealed class RunRegistry(string dir)
         }
     }
 
-    // Lines: id, process, started, zone, workspace, then one journal a line.
+    // The format is the contract of HostFiles.Runs.
     internal static string Format(RunRecord record) => string.Join('\n',
-        [record.Id, record.ProcessId.ToString(CultureInfo.InvariantCulture), record.Started.ToString("O", CultureInfo.InvariantCulture),
+        [HostFiles.RunHeader, record.Id, record.ProcessId.ToString(CultureInfo.InvariantCulture), record.Started.ToString("O", CultureInfo.InvariantCulture),
          record.Zone, record.Workspace, .. record.Journals]) + "\n";
 
     private static RunRecord? Read(string file)
@@ -111,9 +112,9 @@ public sealed class RunRegistry(string dir)
             return null;
         }
 
-        return lines.Length >= 5 && int.TryParse(lines[1], CultureInfo.InvariantCulture, out var pid)
-            && DateTimeOffset.TryParse(lines[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var started)
-            ? new RunRecord(lines[0], pid, started, lines[3], lines[4], [.. lines.Skip(5).Where(l => l.Length > 0)])
+        return lines.Length >= 6 && lines[0] == HostFiles.RunHeader && int.TryParse(lines[2], CultureInfo.InvariantCulture, out var pid)
+            && DateTimeOffset.TryParse(lines[3], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var started)
+            ? new RunRecord(lines[1], pid, started, lines[4], lines[5], [.. lines.Skip(6).Where(l => l.Length > 0)])
             : null;
     }
 }

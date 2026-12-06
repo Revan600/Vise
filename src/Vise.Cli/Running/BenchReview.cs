@@ -1,0 +1,120 @@
+using Vise.Bench;
+using Vise.Bench.Review;
+using Vise.Config;
+using Vise.Config.Paths;
+using Vise.Config.Sessions;
+using Vise.Review;
+
+namespace Vise.Cli.Running;
+
+/// <summary>
+/// The reviewer bench: every entry's work reviewed blind by one provider in a workspace of its own (a clone at the
+/// entry's base with the project's current <c>.vise</c>), the summary of each review written as
+/// <c>&lt;label&gt;/out-&lt;entry&gt;-&lt;provider&gt;.txt</c>, then all of it scored.
+/// </summary>
+internal static class BenchReview
+{
+    private const string Zone = "bench";
+
+    /// <param name="runs">Repeats: one label folder each, <c>&lt;label&gt;-r&lt;n&gt;</c> when more than one.</param>
+    /// <param name="reviewPrompt">A variant of the project's review prompt (<c>.vise/review.md</c>), or null.</param>
+    public static async Task<string> RunAsync(
+        ProjectPaths project, string label, string provider, IReadOnlyList<string> only, int runs, int parallel, FileInfo? reviewPrompt,
+        Action<string> progress, CancellationToken cancellationToken)
+    {
+        var all = BenchEntries.Load(Paths.EntriesFile(project));
+        var entries = all.Where(e => only.Count == 0 || only.Contains(e.Name)).ToList();
+        if (entries.Count == 0)
+        {
+            throw new ConfigException($"no bench entries{(only.Count > 0 ? " named " + string.Join(", ", only) : "")} in {Paths.EntriesFile(project)}");
+        }
+
+        if (entries.FirstOrDefault(e => e.Base is null || e.Work is null) is { } incomplete)
+        {
+            throw new ConfigException($"bench entry '{incomplete.Name}' needs both base and work revisions");
+        }
+
+        var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
+        var root = Paths.RunsRoot(project);
+        var labels = runs <= 1 ? [label] : Enumerable.Range(1, runs).Select(n => $"{label}-r{n}").ToList();
+        using var gate = new SemaphoreSlim(Math.Max(1, parallel));
+        await Task.WhenAll(labels.SelectMany(l => entries.Select(async entry =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                var line = await ReviewEntryAsync(project, vcs, Path.Combine(root, l), entry, provider, reviewPrompt, cancellationToken);
+                progress($"{l} {entry.Name}: {line}");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        })));
+
+        return ReviewScore.Score(root, labels, all).Text;
+    }
+
+    private static async Task<string> ReviewEntryAsync(
+        ProjectPaths project, Abstractions.Vcs.IVcs vcs, string folder, BenchEntry entry, string provider, FileInfo? reviewPrompt,
+        CancellationToken cancellationToken)
+    {
+        var work = Path.Combine(folder, "work", $"{entry.Name}-{provider}");
+        Paths.DeleteTree(work);
+        Directory.CreateDirectory(Path.GetDirectoryName(work)!);
+        await vcs.CloneAsync(entry.Base!, work, cancellationToken);
+
+        // The project's configuration as it is now, whatever the base held.
+        var clone = new ProjectPaths(work);
+        Directory.CreateDirectory(clone.ViseDir);
+        foreach (var file in Directory.EnumerateFiles(project.ViseDir))
+        {
+            File.Copy(file, Path.Combine(clone.ViseDir, Path.GetFileName(file)), overwrite: true);
+        }
+
+        if (reviewPrompt is not null)
+        {
+            File.Copy(reviewPrompt.FullName, Path.Combine(clone.ViseDir, ProjectPrompts.ReviewFile), overwrite: true);
+        }
+
+        var cloneVcs = await ProjectSetup.EnsureAsync(clone, cancellationToken);
+        var baseRevision = await cloneVcs.ResolveAsync(entry.Base!, cancellationToken);
+        SessionFile.Save(clone.SessionDir(Zone), new SessionInfo(Zone, "review", cloneVcs.Name, clone.Root, entry.Base!, baseRevision, DateTimeOffset.UtcNow));
+        var changes = await vcs.ChangesAsync(entry.Base!, entry.Work!, cancellationToken);
+
+        var outcome = await ReviewRun.RunAsync(clone, Zone, provider, changes, cancellationToken);
+        var review = outcome.Gate;
+        var reviewer = outcome.Journals.Where(j => j.Contains($"{Path.DirectorySeparatorChar}round-", StringComparison.Ordinal)).LastOrDefault();
+        var error = outcome.EndStatus is { } ended ? $"{ended}: {outcome.EndReason}"
+            : review.State is ReviewState.Unusable or ReviewState.NotRun ? string.Join("; ", review.Lines)
+            : null;
+        var text = ReviewOutput.Write(provider, error, [.. review.Findings.Select(f => new BenchFinding(f.Id, f.Class, f.Where, f.What))], review.Facts,
+            reviewer is null ? null : JournalStats.Of(reviewer), review.CostUsd);
+        await File.WriteAllTextAsync(Path.Combine(folder, $"out-{entry.Name}-{provider}.txt"), text, cancellationToken);
+        return text[..text.IndexOf('\n', StringComparison.Ordinal)];
+    }
+
+    /// <summary>Where the bench keeps what it reads and writes.</summary>
+    internal static class Paths
+    {
+        public static string RunsRoot(ProjectPaths project) => Path.Combine(project.ViseDir, "cache", "bench");
+
+        public static string EntriesFile(ProjectPaths project) => Path.Combine(project.ViseDir, "bench", "entries.json");
+
+        // Git marks its object files read-only; a folder of an earlier run goes whole.
+        public static void DeleteTree(string path)
+        {
+            if (!Directory.Exists(path))
+            {
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+    }
+}

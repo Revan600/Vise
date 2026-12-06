@@ -2,7 +2,11 @@ using System.Text.Json.Serialization;
 
 namespace Vise.Contracts.Events;
 
-/// <summary>One line of a run's event journal. External readers (the dashboard) check <see cref="SchemaVersion"/>.</summary>
+/// <summary>
+/// One line of a run's event journal (<c>.vise/sessions/&lt;zone&gt;/&lt;stamp&gt;.jsonl</c>, a reviewer's under
+/// <c>review/round-&lt;n&gt;</c>). External readers (the dashboard) check <see cref="SchemaVersion"/> in the <c>session</c>
+/// event. A new event type leaves the version as it is - readers skip types they do not know; a changed field raises it.
+/// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(SessionStarted), "session")]
 [JsonDerivedType(typeof(ModelResponded), "response")]

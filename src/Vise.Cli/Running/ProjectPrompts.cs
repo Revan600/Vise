@@ -11,7 +11,7 @@ namespace Vise.Cli.Running;
 internal sealed class ProjectPrompts(ProjectPaths project, ProjectConfig config, AgentRunner runner)
 {
     private const string RulesFile = "rules.md";
-    private const string ReviewFile = "review.md";
+    public const string ReviewFile = "review.md";
 
     private readonly MarkdownIncludes includes = new(
         [project.Root, UserPaths.FromEnvironment().Home, .. config.Prompts.IncludeRoots.Select(r => Path.Combine(project.Root, UserPaths.FromEnvironment().Expand(r)))],

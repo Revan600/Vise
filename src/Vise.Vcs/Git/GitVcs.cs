@@ -31,6 +31,40 @@ public sealed class GitVcs(string repository) : IVcs
         await TarFile.ExtractToDirectoryAsync(archive, directory, overwriteFiles: false, cancellationToken);
     }
 
+    // Objects are shared with the repository, not copied; the clone stays detached at the revision.
+    public async Task CloneAsync(string revision, string directory, CancellationToken cancellationToken)
+    {
+        var commit = await ResolveAsync(revision, cancellationToken);
+        if (commit.Length == 0)
+        {
+            throw new VcsException($"no revision {revision}");
+        }
+
+        await git.RunAsync(["clone", "--quiet", "--shared", "--no-checkout", repository, directory], cancellationToken);
+        await new GitProcess(directory).RunAsync(["checkout", "--quiet", "--detach", commit], cancellationToken);
+    }
+
+    public async Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken)
+    {
+        var listing = await git.RunAsync(["diff", "--name-status", "--no-renames", "-z", source, target], cancellationToken);
+        var parts = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var changes = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
+        for (var i = 0; i + 1 < parts.Length; i += 2)
+        {
+            if (parts[i] == "D")
+            {
+                changes[parts[i + 1]] = null;
+                continue;
+            }
+
+            using var content = new MemoryStream();
+            await git.RunAsync(["show", $"{target}:{parts[i + 1]}"], content, cancellationToken);
+            changes[parts[i + 1]] = content.ToArray();
+        }
+
+        return changes;
+    }
+
     // Builds the commits in a private index, so the user's working tree and index stay untouched.
     public async Task<string> PublishBranchAsync(string baseRevision, string branch, IReadOnlyList<PublishedCommit> commits, CancellationToken cancellationToken)
     {

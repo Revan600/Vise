@@ -25,6 +25,12 @@ public interface IVcs
     /// <summary>Writes the files of a revision into an empty folder.</summary>
     Task MaterializeAsync(string revision, string directory, CancellationToken cancellationToken);
 
+    /// <summary>A working copy at a revision in a new folder, with the repository's history (a bench's workspace).</summary>
+    Task CloneAsync(string revision, string directory, CancellationToken cancellationToken);
+
+    /// <summary>The files that differ between two revisions, with their content at <paramref name="target"/>; null for a deleted file.</summary>
+    Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken);
+
     /// <summary>Creates a new branch on top of a revision, one commit per entry; returns the branch head.</summary>
     Task<string> PublishBranchAsync(string baseRevision, string branch, IReadOnlyList<PublishedCommit> commits, CancellationToken cancellationToken);
 

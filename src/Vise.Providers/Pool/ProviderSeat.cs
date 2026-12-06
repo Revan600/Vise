@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Vise.Config.Providers;
+using Vise.Contracts.Host;
 
 namespace Vise.Providers.Pool;
 
@@ -54,7 +55,7 @@ public sealed class ProviderSeat : IDisposable
 
             var holder = Path.ChangeExtension(path, ".holder");
             File.WriteAllText(holder, string.Create(CultureInfo.InvariantCulture,
-                $"{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
+                $"{HostFiles.SeatHeader}\n{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
             return new ProviderSeat(stream, holder, provider.Name, i);
         }
 
@@ -83,11 +84,11 @@ public sealed class ProviderSeat : IDisposable
             }
 
             var name = Path.GetFileNameWithoutExtension(file);
-            if (lines.Length >= 4 && int.TryParse(lines[0], CultureInfo.InvariantCulture, out var pid) && Alive(pid)
-                && DateTimeOffset.TryParse(lines[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var since)
+            if (lines.Length >= 5 && lines[0] == HostFiles.SeatHeader && int.TryParse(lines[1], CultureInfo.InvariantCulture, out var pid) && Alive(pid)
+                && DateTimeOffset.TryParse(lines[2], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var since)
                 && int.TryParse(name[(name.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture, out var seat))
             {
-                holders.Add(new SeatHolder(lines[2], seat, pid, since, lines[3]));
+                holders.Add(new SeatHolder(lines[3], seat, pid, since, lines[4]));
             }
         }
 

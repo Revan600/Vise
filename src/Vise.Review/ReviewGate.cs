@@ -33,6 +33,12 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack p
 
     public double CostUsd { get; private set; }
 
+    /// <summary>The findings open now: after the first round, every finding the reviewer confirmed.</summary>
+    public IReadOnlyList<ReviewFinding> Findings => open;
+
+    /// <summary>Items in the pack of facts of the last round.</summary>
+    public int Facts { get; private set; }
+
     /// <summary>The summary lines of the review for the run's report: REVIEW, and OPEN FINDING lines.</summary>
     public IReadOnlyList<string> Lines => State switch
     {
@@ -48,6 +54,7 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack p
         var diff = work.Diff();
         var files = UnifiedDiffReader.Read(diff);
         var facts = pack.Build(files);
+        Facts = facts.Count;
         var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
         var mustRule = open.Select(f => f.Id).ToList();
         var mustOpen = files.Where(f => !f.Deleted).Select(f => f.Path).ToList();

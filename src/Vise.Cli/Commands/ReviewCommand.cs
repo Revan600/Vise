@@ -25,31 +25,14 @@ internal static class ReviewCommand
 
     private static async Task<int> RunAsync(string zone, DirectoryInfo workspace, string provider, CancellationToken cancellationToken)
     {
-        var project = new ProjectPaths(workspace.FullName);
-        var sessionDir = project.SessionDir(zone);
-        if (!SessionFile.Exists(sessionDir))
+        var outcome = await ReviewRun.RunAsync(new ProjectPaths(workspace.FullName), zone, provider, adopt: null, cancellationToken);
+        if (outcome.EndStatus is { } ended)
         {
-            throw new ConfigException($"no session '{zone}' to review");
+            Console.WriteLine($"VISE STATUS: {ended} ({outcome.EndReason})");
+            return RunControls.ExitCode(ended);
         }
 
-        var info = SessionFile.Load(sessionDir);
-        var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
-        var config = ProjectConfigLoader.Load(project.ViseDir);
-        using var control = RunControls.Start(zone, project.Root, config, cancellationToken);
-        using var host = new AgentRunner(provider, Path.Combine(sessionDir, "review"), pooled: false, control);
-        var opened = SessionContext.Open(project, config, sessionDir, vcs, info.BaseRevision, host, control.Token);
-        var gate = Reviews.Create(config, zone, sessionDir, provider, opened.Tools, opened.Session, new ProjectPrompts(project, config, host), info.Briefs,
-            control, rounds: 1)!;
-
-        try
-        {
-            await gate.CheckAsync("", control.Token);
-        }
-        catch (OperationCanceledException) when (control.EndStatus is not null)
-        {
-            Console.WriteLine($"VISE STATUS: {control.EndStatus} ({control.EndReason})");
-            return RunControls.ExitCode(control.EndStatus);
-        }
+        var gate = outcome.Gate;
         foreach (var line in gate.Lines)
         {
             Console.WriteLine(line);

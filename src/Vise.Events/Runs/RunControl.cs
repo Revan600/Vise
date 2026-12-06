@@ -56,6 +56,9 @@ public sealed class RunControl : IDisposable
 
     public string Id => entry.Id;
 
+    /// <summary>The journals of the run: its own and its reviewers'.</summary>
+    public IReadOnlyList<string> JournalFiles => entry.Record.Journals;
+
     /// <summary>A sink that tells this control of every event it writes.</summary>
     public IEventSink Watch(IEventSink inner, string journal)
     {
