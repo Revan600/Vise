@@ -331,7 +331,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return false;
         }
 
-        var all = code.Find(symbol);
+        // The index may know files the tools may not read (a brief hidden from a reviewer) or that left the disk.
+        var all = code.Find(symbol).Where(at => files.FileExists(at.File.Path)).ToList();
         var found = all.Where(at => !at.File.Path.StartsWith(ReferenceTrees, StringComparison.Ordinal)).ToList();
         if (found.Count == 0)
         {
@@ -356,9 +357,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return false;
         }
 
-        var texts = found.Select(at => at.File.Path).Distinct(StringComparer.Ordinal)
-            .ToDictionary(path => path, path => TextFiles.Lines(text.DecodeText(files.Read(path)).Text), StringComparer.Ordinal);
-        var total = found.Sum(at => Math.Min(at.Definition.EndLine, texts[at.File.Path].Length) - Math.Min(at.Definition.FirstLine, texts[at.File.Path].Length) + 1);
+        // Whether they fit in one answer the index says; only the files shown are read.
+        var total = found.Sum(at => at.Definition.EndLine - at.Definition.FirstLine + 1);
         if (found.Count > 1 && total > MaxLines)
         {
             output.Append($"[{found.Count} definitions match {symbol}, {total} lines in all: read one with its path, or by a qualified name]\n");
@@ -374,6 +374,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return true;
         }
 
+        var texts = found.Select(at => at.File.Path).Distinct(StringComparer.Ordinal)
+            .ToDictionary(path => path, path => TextFiles.Lines(text.DecodeText(files.Read(path)).Text), StringComparer.Ordinal);
         whole = found.Count == 1;
         foreach (var at in found)
         {

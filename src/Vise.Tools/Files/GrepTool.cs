@@ -30,7 +30,7 @@ public sealed class GrepTool : ITool
         this.options = options ?? new GrepOptions();
         search = new GrepSearch(files, text, this.options, new Annotations(this.options.Annotate));
         cards = code is not null && this.options.SymbolCards ? new SymbolCards(files, code, text, this.options) : null;
-        writers = code is null ? null : new Writers(code);
+        writers = code is null ? null : new Writers(files, code);
         this.code = code;
         Schema = new(
             "grep",

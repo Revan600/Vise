@@ -186,6 +186,12 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         var left = new List<DefinitionAt>();
         foreach (var at in definitions)
         {
+            // The index may know files the tools may not read (a brief hidden from a reviewer) or that left the disk.
+            if (!files.FileExists(at.File.Path))
+            {
+                continue;
+            }
+
             if (!texts.TryGetValue(at.File.Path, out var lines))
             {
                 texts[at.File.Path] = lines = TextFiles.Lines(text.DecodeText(files.Read(at.File.Path)).Text);
@@ -246,8 +252,9 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     // Reference trees take part only when the search is under them.
     private static string Everywhere(string under) => under.StartsWith(External, StringComparison.Ordinal) ? under : "";
 
+    // What the tools may not read (a brief hidden from a reviewer, a file gone from the disk) no card shows.
     private List<DefinitionAt> Definitions(string pattern, string under) =>
-        [.. code.Find(pattern.Replace("::", ".", StringComparison.Ordinal)).Where(a => Under(a.File.Path, under))];
+        [.. code.Find(pattern.Replace("::", ".", StringComparison.Ordinal)).Where(a => Under(a.File.Path, under) && files.FileExists(a.File.Path))];
 
     /// <param name="query">The name as asked: a qualified one puts the uses that are surely of it first and leaves out those on a receiver of another type.</param>
     private List<(string Path, string Line)> Uses(string query, CardScope scope, List<DefinitionAt> definitions)
@@ -258,7 +265,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         var qualified = !Bare().IsMatch(query);
         foreach (var r in code.References(query, scope.Under, MaxCounted, scope.Arguments))
         {
-            if (defined.Contains((r.Path, r.Line)) || r.Why == "other type" || !scope.Takes(r.Path))
+            if (defined.Contains((r.Path, r.Line)) || r.Why == "other type" || !scope.Takes(r.Path) || !files.FileExists(r.Path))
             {
                 continue;
             }

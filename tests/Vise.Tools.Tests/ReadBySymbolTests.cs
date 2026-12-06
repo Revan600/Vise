@@ -170,6 +170,21 @@ public sealed class ReadBySymbolTests : IDisposable
     }
 
     [Fact]
+    public async Task Definitions_in_files_the_tools_may_not_read_are_left_out_without_a_failure()
+    {
+        var hidden = new HiddenFiles(Files, new HashSet<string>(["src/Cart.cs"], StringComparer.Ordinal));
+
+        var read = await new ReadTool(hidden, code: Index()).InvokeAsync(new JsonObject { ["symbol"] = "Cart.Total" }, Token);
+        var card = await new GrepTool(hidden, null, Index()).InvokeAsync(new JsonObject { ["pattern"] = "Total", ["context"] = 2 }, Token);
+
+        Assert.True(read.IsError);
+        Assert.StartsWith("no definition Cart.Total in the code", read.Content, StringComparison.Ordinal);
+        Assert.False(card.IsError);
+        Assert.DoesNotContain("--- src/Cart.cs", card.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sums the cart", card.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task More_definitions_of_a_name_in_the_tree_than_one_read_holds_answer_with_their_outline()
     {
         workspace.With("src/Many.cs", "class Many\n{\n" + string.Concat(Enumerable.Range(1, 3).Select(n => $"    void Run({n})\n    {{\n{new string('\n', 200)}    }}\n")) + "}\n");

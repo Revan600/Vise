@@ -1,4 +1,5 @@
 using System.Text;
+using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Engine;
 
@@ -8,7 +9,7 @@ namespace Vise.Tools.Files;
 /// Every place that changes a field or variable, the function each sits in, and where those functions are called: a rule
 /// about a timer, counter or state holds only when every writer is known, not only the code that counts it down.
 /// </summary>
-internal sealed class Writers(CodeIndex index)
+internal sealed class Writers(IWorkspaceFiles files, CodeIndex index)
 {
     public const int MaxWrites = 40;
     public const int MaxFunctions = 8;
@@ -24,7 +25,8 @@ internal sealed class Writers(CodeIndex index)
     /// <summary>Where <paramref name="name"/> is changed in the scope, the functions that change it, and their callers.</summary>
     public string Report(string name, CardScope scope, CancellationToken cancellationToken)
     {
-        var writes = index.References(name, scope.Under, MaxFound, writesOnly: true).Where(r => scope.Takes(r.Path)).ToList();
+        // What the tools may not read (a brief hidden from a reviewer, a file gone from the disk) is not shown.
+        var writes = index.References(name, scope.Under, MaxFound, writesOnly: true).Where(r => scope.Takes(r.Path) && files.FileExists(r.Path)).ToList();
         if (writes.Count == 0)
         {
             return $"nothing in code{scope.Text} changes {name}. Writes through a pointer or reference passed elsewhere, and in macros, are not "
@@ -111,7 +113,7 @@ internal sealed class Writers(CodeIndex index)
             ? function.Qualified
             : function.Name;
         return [.. index.References(query, scope.Under, MaxFound)
-            .Where(r => r.Arguments is not null && r.Why is not ("other type" or "arguments") && !defined.Contains((r.Path, r.Line)) && scope.Takes(r.Path))];
+            .Where(r => r.Arguments is not null && r.Why is not ("other type" or "arguments") && !defined.Contains((r.Path, r.Line)) && scope.Takes(r.Path) && files.FileExists(r.Path))];
     }
 
     // The innermost function that holds the line, other than the written name's own declaration.
