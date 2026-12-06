@@ -52,8 +52,9 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
     public IReadOnlyDictionary<string, byte[]?> PendingChanges() =>
         overlay.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : objects.Get(c.Value), StringComparer.Ordinal);
 
+    // A file the work never touched is recorded nowhere: its base is the workspace's file as it is.
     public byte[]? BaseContent(string path) =>
-        overlay.BaseHashes.TryGetValue(path, out var hash) && hash is not null ? objects.Get(hash) : null;
+        overlay.BaseHashes.TryGetValue(path, out var hash) ? hash is null ? null : objects.Get(hash) : overlay.LiveContent(path);
 
     public MergedWork MergeOntoLatestBase()
     {

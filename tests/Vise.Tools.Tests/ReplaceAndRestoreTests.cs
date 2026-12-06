@@ -35,6 +35,22 @@ public sealed class ReplaceAndRestoreTests : IDisposable
     private static string Read(OverlayFiles files, string path) => Encoding.UTF8.GetString(files.Read(path));
 
     [Fact]
+    public async Task Write_guards_a_base_file_the_work_never_touched()
+    {
+        live.With("big.cs", string.Concat(Enumerable.Range(1, 100).Select(n => $"line {n}\n")));
+        var (files, work) = Session();
+        // As the run wires it: the base has the file when the work's base content of it exists.
+        var tool = new WriteTool(files, inBase: p => work.BaseContent(p) is not null);
+
+        var refused = await tool.InvokeAsync(new JsonObject { ["path"] = "big.cs", ["content"] = "x\n" }, Token);
+        var created = await tool.InvokeAsync(new JsonObject { ["path"] = "new.cs", ["content"] = "x\n" }, Token);
+
+        Assert.True(refused.IsError);
+        Assert.False(created.IsError);
+        Assert.StartsWith("line 1", Read(files, "big.cs"));
+    }
+
+    [Fact]
     public async Task Restore_goes_back_to_the_last_snapshot_by_default_and_to_the_base_when_asked()
     {
         live.With("a.txt", "original");
