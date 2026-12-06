@@ -106,7 +106,7 @@ public sealed class ReviewGateTests
         Assert.False(first.Passed, string.Join(" | ", gate.Lines));
         Assert.False(first.Stops);
         Assert.Contains("WHAT: the order total still uses the old rule.", first.Feedback);
-        Assert.Contains("the work removes or rewrites the condition", reviewer.Tasks[0]);
+        Assert.Contains("The comparison changed: > -> >=", reviewer.Tasks[0]);
         Assert.DoesNotContain("STATUS: done", reviewer.Tasks[0]);
         Assert.Contains("# Findings of the round before", reviewer.Tasks[1]);
         Assert.True(second.Passed);

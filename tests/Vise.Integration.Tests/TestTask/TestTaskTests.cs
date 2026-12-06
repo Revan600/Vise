@@ -275,7 +275,7 @@ public sealed class TestTaskTests : IDisposable
         Assert.True(exit == 0, $"vise run exited {exit}; the reviewer saw:\n{(reviews.Count > 0 ? reviews[^1][^Math.Min(3000, reviews[^1].Length)..] : "nothing")}");
         Assert.Equal(Agent.Length, requests.Count);
         Assert.Equal(Reviewer.Length, reviews.Count);
-        Assert.Contains("the work removes or rewrites the condition", reviews[0], StringComparison.Ordinal);
+        Assert.Contains("A condition the work removed or changed", reviews[0], StringComparison.Ordinal);
         Assert.DoesNotContain("Bulk discount misses orders", reviews[0], StringComparison.Ordinal);
         Assert.Contains("no file brief.md", reviews[1], StringComparison.Ordinal);
         Assert.Contains("BASE CHECK", requests[0], StringComparison.Ordinal);

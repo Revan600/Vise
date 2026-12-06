@@ -8,7 +8,9 @@ public static class ReviewTask
     /// <summary>A diff larger than this is not quoted: the reviewer reads it with the changes tool.</summary>
     public const int MaxDiffChars = 60_000;
 
-    public static string Build(string diff, IReadOnlyList<string> changedTests, IReadOnlyList<string> pack, IReadOnlyList<ReviewFinding> open)
+    /// <param name="notes">What the pack left out: said once, not numbered, nothing to answer.</param>
+    public static string Build(
+        string diff, IReadOnlyList<string> changedTests, IReadOnlyList<string> pack, IReadOnlyList<ReviewFinding> open, IReadOnlyList<string>? notes = null)
     {
         var text = new StringBuilder("# The work\n\n");
         // A fence longer than any run of backticks in the diff: a changed Markdown file cannot close it early.
@@ -26,6 +28,11 @@ public static class ReviewTask
             for (var i = 0; i < pack.Count; i++)
             {
                 text.Append('P').Append(i + 1).Append(": ").Append(pack[i]).Append('\n');
+            }
+
+            foreach (var note in notes ?? [])
+            {
+                text.Append("Note: ").Append(note).Append('\n');
             }
         }
 

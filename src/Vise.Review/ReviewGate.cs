@@ -56,13 +56,14 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
         round++;
         var diff = work.Diff();
         var files = UnifiedDiffReader.Read(diff);
-        var facts = pack is null ? [] : pack.Build(files);
+        var built = pack?.Build(files) ?? Pack.Empty;
+        var facts = built.Items;
         Facts = facts.Count;
         var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
         var mustRule = open.Select(f => f.Id).ToList();
         var mustOpen = files.Where(f => !f.Deleted).Select(f => f.Path).ToList();
 
-        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open), (text, opened) =>
+        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open, built.Notes), (text, opened) =>
         {
             var problems = ReviewAnswer.Parse(text, mustRule, fileLines, facts.Count).Problems.ToList();
             problems.AddRange(mustOpen.Where(p => !opened.Contains(p)).Select(p => $"you never opened {p}, which the work changes: read it before you judge it"));
