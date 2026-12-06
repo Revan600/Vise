@@ -70,14 +70,17 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     public Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
-        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null) =>
-        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim, nudge: nudge);
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
+        IReadOnlyList<ShownLines>? shown = null) =>
+        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim,
+            nudge: nudge, shown: shown);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
-        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null)
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
+        IReadOnlyList<ShownLines>? shown = null)
     {
         try
         {
@@ -89,7 +92,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
                 {
                     conversation?.Append(message);
                     transcript.Append(message);
-                });
+                }, shown);
         }
         catch (ProviderException e)
         {

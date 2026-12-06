@@ -97,6 +97,24 @@ public sealed class EncodingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_says_its_answer_is_only_lines_when_nothing_else_is_in_it()
+    {
+        workspace.With("a.txt", "a1\na2\na3\n").With("sub/b.txt", "b1\n");
+        var tool = new ReadTool(Files);
+        Task<ToolOutcome> Read(JsonObject input) => tool.InvokeAsync(input, Token);
+
+        var plain = await Read(new JsonObject { ["path"] = "a.txt", ["start_line"] = 2 });
+        var withMissing = await Read(new JsonObject { ["path"] = "a.txt", ["more"] = new JsonArray(new JsonObject { ["path"] = "missing.txt" }) });
+        var otherFolder = await Read(new JsonObject { ["path"] = "b.txt" });
+
+        Assert.True(plain.LinesOnly);
+        Assert.Equal(["a2", "a3"], Assert.Single(plain.Lines).Lines);
+        Assert.False(withMissing.LinesOnly);
+        Assert.Contains("[b.txt does not exist; this is sub/b.txt]", otherFolder.Content);
+        Assert.False(otherFolder.LinesOnly);
+    }
+
+    [Fact]
     public async Task Read_takes_several_files_in_one_call_and_says_which_were_left_out()
     {
         workspace.With("a.txt", "a1\na2\na3\n").With("b.txt", "b1\nb2\n");

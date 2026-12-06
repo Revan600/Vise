@@ -92,6 +92,35 @@ public sealed class PreloadTests : IDisposable
         Assert.DoesNotContain("zq_stand_in", task, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Lines_read_in_advance_are_a_pointer_when_read_again_and_other_lines_are_shown()
+    {
+        repo.Write("discount.py", string.Concat(Enumerable.Range(1, 40).Select(n => $"line_{n} = {n}\n")));
+        File.WriteAllText(Path.Combine(repo.Root, "brief.md"), "Look at `discount.py:30`.\n");
+        Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
+        File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{ "gates": [] }""");
+        repo.Commit();
+        using var model = new ScriptedModelServer([
+            ScriptedModelServer.ToolCall("r1", "read", new JsonObject { ["path"] = "discount.py", ["start_line"] = 25, ["end_line"] = 35 }),
+            ScriptedModelServer.ToolCall("r2", "read", new JsonObject { ["path"] = "discount.py", ["start_line"] = 1, ["end_line"] = 5 }),
+            ScriptedModelServer.Text("STATUS: done"),
+        ]);
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted", ["api"] = "openAi", ["url"] = model.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", "scripted"), "test-key");
+
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--provider", "scripted", "--workspace", repo.Root]));
+
+        var again = JsonNode.Parse(model.Requests[1])!["messages"]!.AsArray()[^1]!.ToJsonString(Relaxed);
+        Assert.Contains("Nothing new: discount.py lines 25-35", again, StringComparison.Ordinal);
+        Assert.DoesNotContain("line_30 = 30", again, StringComparison.Ordinal);
+        var other = JsonNode.Parse(model.Requests[2])!["messages"]!.AsArray()[^1]!.ToJsonString(Relaxed);
+        Assert.Contains("line_3 = 3", other, StringComparison.Ordinal);
+    }
+
     private static readonly JsonSerializerOptions Relaxed =new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);

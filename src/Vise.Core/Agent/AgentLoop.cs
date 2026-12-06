@@ -28,15 +28,17 @@ public sealed class AgentLoop(
         "Your reply was cut off at the output limit, so it is not taken as your answer. Go on with tool calls, or give the final "
         + "document again, shorter.";
 
-    private readonly CallMemory memory = new();
+    private readonly ResultMemory memory = new();
 
     /// <summary>Steps, tokens and cost so far: what a run that ends by an exception still reports.</summary>
     public LoopProgress Progress { get; private set; } = LoopProgress.None;
 
     /// <param name="history">An earlier conversation of the same work, which the task continues.</param>
     /// <param name="record">Receives every message the conversation gains, the task first, to keep it for a later run.</param>
+    /// <param name="shown">Numbered lines the task already shows (read for the agent before its first step).</param>
     public async Task<AgentResult> RunAsync(
-        string system, string task, CancellationToken cancellationToken, IReadOnlyList<ChatMessage>? history = null, Action<ChatMessage>? record = null)
+        string system, string task, CancellationToken cancellationToken, IReadOnlyList<ChatMessage>? history = null, Action<ChatMessage>? record = null,
+        IReadOnlyList<ShownLines>? shown = null)
     {
         var messages = new List<ChatMessage>(history ?? []);
         void Keep(ChatMessage message)
@@ -53,6 +55,7 @@ public sealed class AgentLoop(
         var nudges = 0;
         var cutReplies = 0;
         memory.Forget();
+        memory.Keep(shown ?? []);
         for (var step = 1; ; step++)
         {
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
@@ -107,8 +110,6 @@ public sealed class AgentLoop(
                 if (gateEveryAnswer || FinalReport.Status(text) == ReportStatus.Done)
                 {
                     var (refusal, stop) = await GatesAsync(text, cancellationToken);
-                    // A gate may change the work (a full run takes the files its build wrote): earlier answers may no longer hold.
-                    memory.Forget();
                     if (stop is not null)
                     {
                         return new AgentResult(AgentStatus.Blocked, $"{text}\n\n{stop}", step, usage, cost);
@@ -164,20 +165,23 @@ public sealed class AgentLoop(
             events.Write(new ToolCalled(time.GetUtcNow(), step, call.Name, input));
             trimmer?.Called(call);
             var readOnly = tools.Find(call.Name)?.Access == ToolAccess.Read;
-            if (!readOnly)
+            // Every call runs: what it returns, not what it asked, says whether it repeats what is above.
+            var outcome = await InvokeAsync(call, step, cancellationToken);
+            if (readOnly && memory.Repeat(call.Name, outcome) is { } pointer)
             {
-                memory.Forget();
+                outcome = ToolOutcome.Ok(pointer);
             }
-
-            var outcome = readOnly && memory.Seen(call.Name, input)
-                ? ToolOutcome.Ok(ToolResults.Repeated)
-                : await InvokeAsync(call, step, cancellationToken);
-            if (readOnly && !outcome.IsError)
+            else
             {
-                memory.Remember(call.Name, input);
-            }
+                var cut = ToolResults.Cap(outcome.Content);
+                // A cut result shows less than it says: it is not remembered.
+                if (readOnly && cut.Length == outcome.Content.Length)
+                {
+                    memory.Remember(call.Name, outcome);
+                }
 
-            outcome = outcome with { Content = ToolResults.Cap(outcome.Content) };
+                outcome = outcome with { Content = cut };
+            }
             events.Write(new ToolReturned(time.GetUtcNow(), step, call.Name, outcome.IsError, outcome.Content.Length));
             results.Add(new ToolResultBlock(call.Id, outcome.Content, outcome.IsError));
         }

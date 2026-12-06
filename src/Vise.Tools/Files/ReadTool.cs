@@ -67,7 +67,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         var output = new StringBuilder();
         var left = new List<string>();
         int shown = 0, failed = 0;
-        var texts = new List<string>();
+        var texts = new List<ShownLines>();
+        var plain = true;
         byName = null;
         foreach (var (target, i) in targets.Select((t, i) => (t, i)))
         {
@@ -78,7 +79,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             }
 
             var part = new StringBuilder();
-            var read = ReadOne(target, part, out var text);
+            var read = ReadOne(target, part, out var text, out var onlyLines);
             if (output.Length > 0 && output.Length + part.Length > ToolOutcome.MaxChars)
             {
                 left.Add(Label(target));
@@ -92,6 +93,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             {
                 texts.Add(text);
             }
+
+            plain &= onlyLines;
         }
 
         if (left.Count > 0)
@@ -100,13 +103,19 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         }
 
         // Every file this call answered for failed: that is an error, whatever was left for another call.
-        return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString()) : ToolOutcome.Ok(output.ToString()) with { Shown = texts });
+        return Task.FromResult(failed == shown ? ToolOutcome.Error(output.ToString())
+            : ToolOutcome.Ok(output.ToString()) with
+            {
+                Shown = [.. texts.Select(t => t.Path).Distinct(StringComparer.Ordinal)], Lines = texts, LinesOnly = plain && left.Count == 0,
+            });
     }
 
-    /// <param name="shown">The file whose lines the output shows; null for an outline or a failure.</param>
-    private bool ReadOne(JsonObject target, StringBuilder output, out string? shown)
+    /// <param name="shown">The lines the output shows; null for an outline or a failure.</param>
+    /// <param name="onlyLines">The output is its lines and their header, nothing else to say (no failure, outline, other file or stop).</param>
+    private bool ReadOne(JsonObject target, StringBuilder output, out ShownLines? shown, out bool onlyLines)
     {
         shown = null;
+        onlyLines = false;
         var asked = files.Normalize(ToolInput.RequiredString(target, "path"));
         if (files.DirectoryExists(asked) && !files.FileExists(asked))
         {
@@ -175,7 +184,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append($"[stopped at line {end}; read on with start_line {end + 1}]\n");
         }
 
-        shown = path;
+        shown = new ShownLines(path, start, lines[(start - 1)..end]);
+        onlyLines = path == asked && end == askedEnd;
         return true;
     }
 

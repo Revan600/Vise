@@ -15,6 +15,9 @@ public class AgentLoopTests
     {
         public List<ModelRequest> Requests { get; } = [];
 
+        /// <summary>Runs as a request comes in, with its number from 1: lets a test change the world between steps.</summary>
+        public Action<int>? BeforeRequest { get; set; }
+
         public string Provider => "scripted";
 
         public string Model => "m";
@@ -22,6 +25,7 @@ public class AgentLoopTests
         public Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request with { Messages = [.. request.Messages] });
+            BeforeRequest?.Invoke(Requests.Count);
             return Task.FromResult(replies[Math.Min(Requests.Count - 1, replies.Length - 1)]);
         }
     }
@@ -108,21 +112,108 @@ public class AgentLoopTests
     private static List<ToolResultBlock> Results(ScriptedModel model, int request) => [.. model.Requests[request].Messages[^1].Content.Cast<ToolResultBlock>()];
 
     [Fact]
-    public async Task A_repeated_lookup_is_answered_by_reference_until_something_writes()
+    public async Task A_lookup_that_returns_the_same_again_is_a_pointer_and_one_that_returns_more_is_not()
     {
-        var read = new ScriptedTool("look", ToolAccess.Read, _ => "content");
+        var answers = new Queue<string>(["content " + new string('x', 100), "content " + new string('x', 100), "changed under the work " + new string('y', 100)]);
+        var read = new ScriptedTool("look", ToolAccess.Read, _ => answers.Dequeue());
         var write = new ScriptedTool("change", ToolAccess.Write, _ => "changed");
         var model = new ScriptedModel(
             Calls(new ToolUseBlock("1", "look", new JsonObject { ["path"] = "a" })),
-            Calls(new ToolUseBlock("2", "look", new JsonObject { ["path"] = "a" }), new ToolUseBlock("3", "look", new JsonObject { ["path"] = "b" })),
-            Calls(new ToolUseBlock("4", "change", []), new ToolUseBlock("5", "look", new JsonObject { ["path"] = "a" })),
+            Calls(new ToolUseBlock("2", "change", []), new ToolUseBlock("3", "look", new JsonObject { ["path"] = "a" })),
+            Calls(new ToolUseBlock("4", "look", new JsonObject { ["path"] = "a" })),
             Says("done"));
 
         await new AgentLoop(model, new Tools(read, write), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
 
-        Assert.Equal([ToolResults.Repeated, "content"], Results(model, 2).Select(r => r.Content));
-        Assert.Equal(["changed", "content"], Results(model, 3).Select(r => r.Content));
+        // A write does not make the same answer new; a lookup whose answer changed (the live folder moved) is no repeat.
+        Assert.Equal(["changed", "Nothing new: an earlier look call above returned exactly this."], Results(model, 2).Select(r => r.Content));
+        Assert.StartsWith("changed under the work", Assert.Single(Results(model, 3)).Content);
         Assert.Equal(3, read.Calls);
+    }
+
+    [Fact]
+    public async Task A_short_answer_is_never_a_pointer_and_an_error_never_repeats()
+    {
+        var read = new ScriptedTool("look", ToolAccess.Read, _ => "no matches");
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("1", "look", [])),
+            Calls(new ToolUseBlock("2", "look", [])),
+            Says("done"));
+
+        await new AgentLoop(model, new Tools(read), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal("no matches", Assert.Single(Results(model, 2)).Content);
+    }
+
+    // Shows the numbered lines it is asked for from a file it holds.
+    private sealed class LinesTool(Dictionary<int, string> file) : ITool
+    {
+        public ToolSchema Schema { get; } = new("read", "read", []);
+
+        public ToolAccess Access => ToolAccess.Read;
+
+        public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
+        {
+            var (from, to) = (input["from"]!.GetValue<int>(), input["to"]!.GetValue<int>());
+            var lines = Enumerable.Range(from, to - from + 1).Select(n => file[n]).ToList();
+            var note = input["note"]?.GetValue<string>();
+            return Task.FromResult(ToolOutcome.Ok(string.Concat(lines.Select((l, i) => $"{from + i}\t{l}\n")) + (note ?? "")) with
+            {
+                Lines = [new ShownLines("a.cs", from, lines)],
+                LinesOnly = note is null,
+            });
+        }
+    }
+
+    private static ToolUseBlock Read(string id, int from, int to) => new(id, "read", new JsonObject { ["from"] = from, ["to"] = to });
+
+    [Fact]
+    public async Task Lines_shown_before_with_the_same_text_are_a_pointer_and_lines_that_changed_are_shown_again()
+    {
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var model = new ScriptedModel(
+            Calls(Read("1", 1, 10)),
+            Calls(Read("2", 3, 5), Read("3", 8, 12)),
+            Calls(Read("4", 3, 5)),
+            Says("done"));
+        var tools = new Tools(new LinesTool(file));
+        var loop = new AgentLoop(model, tools, new Journal(), TimeProvider.System);
+
+        model.BeforeRequest = (request) => { if (request == 3) { file[4] = "line 4 edited"; } };
+        await loop.RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var second = Results(model, 2);
+        Assert.Equal("Nothing new: a.cs lines 3-5 are above already with this same text.", second[0].Content);
+        Assert.StartsWith("8\tline 8", second[1].Content);
+        Assert.Contains("4\tline 4 edited", Assert.Single(Results(model, 3)).Content);
+    }
+
+    [Fact]
+    public async Task Lines_shown_before_with_something_else_to_say_are_not_a_pointer()
+    {
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var model = new ScriptedModel(
+            Calls(Read("1", 1, 10)),
+            Calls(new ToolUseBlock("2", "read", new JsonObject { ["from"] = 3, ["to"] = 5, ["note"] = "no file missing.cs" })),
+            Says("done"));
+
+        await new AgentLoop(model, new Tools(new LinesTool(file)), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.EndsWith("no file missing.cs", Assert.Single(Results(model, 2)).Content);
+    }
+
+    [Fact]
+    public async Task Lines_the_task_shows_already_are_a_pointer_from_the_first_step()
+    {
+        var file = Enumerable.Range(1, 20).ToDictionary(n => n, n => $"line {n}");
+        var model = new ScriptedModel(Calls(Read("1", 5, 7), Read("2", 15, 16)), Says("done"));
+
+        await new AgentLoop(model, new Tools(new LinesTool(file)), new Journal(), TimeProvider.System).RunAsync("sys", "task with lines 1-10",
+            TestContext.Current.CancellationToken, shown: [new ShownLines("a.cs", 1, [.. Enumerable.Range(1, 10).Select(n => $"line {n}")])]);
+
+        var results = Results(model, 1);
+        Assert.Equal("Nothing new: a.cs lines 5-7 are above already with this same text.", results[0].Content);
+        Assert.StartsWith("15\tline 15", results[1].Content);
     }
 
     [Fact]

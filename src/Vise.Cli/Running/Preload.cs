@@ -20,7 +20,8 @@ internal static partial class Preload
     private const int Around = 10;
     private const int MaxRangeLines = 150;
 
-    public static async Task<(string Text, IReadOnlyList<string> Held)> BuildAsync(
+    /// <returns>The text for the task, the targets it holds, and the numbered lines it shows (the run need not show them again).</returns>
+    public static async Task<(string Text, IReadOnlyList<string> Held, IReadOnlyList<ShownLines> Lines)> BuildAsync(
         string brief, ToolContext tools, ProjectConfig config, int budgetChars, CancellationToken cancellationToken)
     {
         var targets = new List<(string Path, int? Start, int? End)>();
@@ -60,6 +61,7 @@ internal static partial class Preload
         var text = new StringBuilder();
         var held = new List<string>();
         var left = new List<string>();
+        var shown = new List<ShownLines>();
         foreach (var (path, start, end) in targets)
         {
             var input = new JsonObject { ["path"] = path };
@@ -88,18 +90,19 @@ internal static partial class Preload
 
             text.Append("\n\n").Append(outcome.Content);
             held.Add(label);
+            shown.AddRange(outcome.Lines);
         }
 
         if (held.Count == 0)
         {
-            return ("", held);
+            return ("", held, []);
         }
 
         var head = "# Read for you before your first step\n\nThe files, line ranges and test classes the brief names, as read answers them "
             + "(a range with 10 lines around it). The brief's line numbers may be older than the code; these are the current lines. "
             + "They are above you now: do not read them again."
             + (left.Count > 0 ? $" Left out, over the size budget: {string.Join(", ", left)}." : "");
-        return (head + text, held);
+        return (head + text, held, shown);
     }
 
     [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]

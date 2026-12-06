@@ -104,14 +104,16 @@ internal static class ImplementRun
             : history.Count > 0 ? Rework(brief)
             : GoOn(brief, session.Files.Changes().Keys);
         AgentResult result;
+        IReadOnlyList<ShownLines> shown = [];
         try
         {
             if (!request.Continuing && config.Prompts.PreloadChars > 0)
             {
-                var (preloaded, held) = await Preload.BuildAsync(brief, context, config, config.Prompts.PreloadChars, token);
+                var (preloaded, held, preloadedLines) = await Preload.BuildAsync(brief, context, config, config.Prompts.PreloadChars, token);
                 if (held.Count > 0)
                 {
                     task += "\n\n" + preloaded;
+                    shown = preloadedLines;
                     runner.Record(new RunNote(DateTimeOffset.UtcNow, $"preloaded {held.Count} target(s) the brief names, {preloaded.Length} chars: {string.Join(", ", held)}"));
                 }
             }
@@ -122,7 +124,7 @@ internal static class ImplementRun
             }
 
             result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
-                tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config), ToolSets.Nudge(config));
+                tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config), ToolSets.Nudge(config), shown);
         }
         catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
