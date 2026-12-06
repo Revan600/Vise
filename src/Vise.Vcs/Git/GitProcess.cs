@@ -14,7 +14,13 @@ internal sealed class GitProcess(string repository)
         return Encoding.UTF8.GetString(output.ToArray());
     }
 
-    public async Task RunAsync(IReadOnlyList<string> args, Stream output, CancellationToken cancellationToken, byte[]? input = null, IReadOnlyDictionary<string, string>? environment = null)
+    public Task RunAsync(IReadOnlyList<string> args, Stream output, CancellationToken cancellationToken, byte[]? input = null, IReadOnlyDictionary<string, string>? environment = null) =>
+        RunAcceptingAsync(args, output, [0], cancellationToken, input, environment);
+
+    /// <summary>Runs git and returns its exit code, which must be one of <paramref name="accepted"/>.</summary>
+    public async Task<int> RunAcceptingAsync(
+        IReadOnlyList<string> args, Stream output, IReadOnlyCollection<int> accepted, CancellationToken cancellationToken, byte[]? input = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo("git")
         {
@@ -35,18 +41,41 @@ internal sealed class GitProcess(string repository)
         }
 
         using var process = Process.Start(start) ?? throw new VcsException("git could not be started");
-        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+        using var stop = cancellationToken.Register(() => Kill(process));
+        // Both outputs are read while the input is written: git may answer before it has read all of it, and a full pipe
+        // on either side would leave both processes waiting for each other.
+        var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var copied = process.StandardOutput.BaseStream.CopyToAsync(output, CancellationToken.None);
         if (input is not null)
         {
-            await process.StandardInput.BaseStream.WriteAsync(input, cancellationToken);
+            try
+            {
+                await process.StandardInput.BaseStream.WriteAsync(input, cancellationToken);
+            }
+            catch (IOException)
+            {
+                // git stopped reading; its exit code and message say why.
+            }
         }
 
         process.StandardInput.Close();
-        await process.StandardOutput.BaseStream.CopyToAsync(output, cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        if (process.ExitCode != 0)
+        await copied;
+        await process.WaitForExitAsync(CancellationToken.None);
+        cancellationToken.ThrowIfCancellationRequested();
+        return accepted.Contains(process.ExitCode)
+            ? process.ExitCode
+            : throw new VcsException($"git {string.Join(' ', args)} failed: {(await error).Trim()}");
+    }
+
+    private static void Kill(Process process)
+    {
+        try
         {
-            throw new VcsException($"git {string.Join(' ', args)} failed: {(await error).Trim()}");
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // It has exited already.
         }
     }
 }
