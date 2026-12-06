@@ -97,7 +97,7 @@ public sealed class RunRegistry(string dir)
     }
 
     // The format is the contract of HostFiles.Runs.
-    internal static string Format(RunRecord record) => string.Join('\n',
+    public static string Format(RunRecord record) => string.Join('\n',
         [HostFiles.RunHeader, record.Id, record.ProcessId.ToString(CultureInfo.InvariantCulture), record.Started.ToString("O", CultureInfo.InvariantCulture),
          record.Zone, record.Workspace, .. record.Journals]) + "\n";
 

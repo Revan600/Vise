@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
+# Files Vise writes for the panel, compared byte for byte.
+tests/fixtures/contract/** -text
