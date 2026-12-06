@@ -197,6 +197,8 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         return null;
     }
 
+    internal const string ReasoningOnly = "(a step of reasoning by another model, not carried over)";
+
     private ModelRequest Clean(ModelRequest request)
     {
         if (foreignBefore == 0)
@@ -208,10 +210,15 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         for (var i = 0; i < request.Messages.Count; i++)
         {
             var message = request.Messages[i];
-            messages.Add(i >= foreignBefore || message.Role != ChatRole.Assistant ? message : message with
+            if (i >= foreignBefore || message.Role != ChatRole.Assistant)
             {
-                Content = [.. message.Content.Where(b => b is not ThinkingBlock).Select(b => b is ToolUseBlock t ? t with { ProviderData = null } : b)],
-            });
+                messages.Add(message);
+                continue;
+            }
+
+            List<ContentBlock> kept = [.. message.Content.Where(b => b is not ThinkingBlock).Select(b => b is ToolUseBlock t ? t with { ProviderData = null } : b)];
+            // A turn that was only reasoning would go out empty, which the APIs refuse.
+            messages.Add(message with { Content = kept.Count > 0 ? kept : [new TextBlock(ReasoningOnly)] });
         }
 
         return request with { Messages = messages };

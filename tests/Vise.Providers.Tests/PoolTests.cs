@@ -247,6 +247,19 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_turn_of_reasoning_only_from_another_model_goes_on_with_a_stand_in_text()
+    {
+        var models = new Dictionary<string, FakeModel> { ["a"] = new("a", new ProviderException("a: 3 failed requests in a row")), ["b"] = new("b") };
+        using var client = await Open(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("b")]), models, new Observer());
+        var request = new ModelRequest("s", [], [ChatMessage.UserText("task"), new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("hm")]), ChatMessage.UserText("go on")]);
+
+        await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        var sent = Assert.Single(models["b"].Requests.Single().Messages[1].Content);
+        Assert.Equal(PooledModelClient.ReasoningOnly, Assert.IsType<TextBlock>(sent).Text);
+    }
+
+    [Fact]
     public async Task Providers_found_busy_at_the_start_are_still_there_for_a_failure_later()
     {
         var a = Provider("a", seats: 1);
