@@ -235,5 +235,34 @@ public sealed class ReviewGateTests
             [("img/logo.png", true, false), ("old.bin", false, true), ("empty.txt", true, false), ("src/b.py", false, false), ("docs/my notes.md", false, false)],
             files.Select(f => (f.Path, f.Added, f.Deleted)));
         Assert.Equal(2, files[^1].Lines.Count);
+        Assert.Equal("src/a.py", files[3].OldPath);
+    }
+
+    [Fact]
+    public void The_diff_reader_reads_this_tools_own_binary_lines_and_bad_escapes()
+    {
+        // As this tool's binary handler writes them: the paths as they are, the sizes after.
+        var diff = "diff --git a/img/my logo.png b/img/my logo.png\nBinary files /dev/null and b/img/my logo.png differ (0 -> 2 bytes)\n"
+            + "diff --git a/old.bin b/old.bin\nBinary files a/old.bin and /dev/null differ (1 -> 0 bytes)\n"
+            + "diff --git \"a/x\\9y\" \"b/x\\9y\"\n--- \"a/x\\9y\"\n+++ \"b/x\\9y\"\n@@ -1 +1 @@\n-a\n+b\n";
+
+        var files = UnifiedDiffReader.Read(diff);
+
+        Assert.Equal(
+            [("img/my logo.png", true, false, true), ("old.bin", false, true, true), ("x\\9y", false, false, false)],
+            files.Select(f => (f.Path, f.Added, f.Deleted, f.Binary)));
+    }
+
+    [Fact]
+    public async Task A_changed_binary_file_is_not_one_the_reviewer_must_open()
+    {
+        var diff = "diff --git a/img/logo.png b/img/logo.png\nBinary files a/img/logo.png and b/img/logo.png differ (1 -> 1 bytes)\n" + Diff;
+        const string firstRoundGreen = "REVIEW: green\n\nSCENARIOS:\nS1: an order of 11 | base: discount | work: discount | right (shop/discount.py:7)\n";
+        var gate = new ReviewGate(new ScriptedReviewer(OpenedAll, firstRoundGreen), new FakeWorkChanges { DiffText = diff }, null, [new Regex("^tests/")],
+            p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null, 3);
+
+        var verdict = await gate.CheckAsync("STATUS: done", Token);
+
+        Assert.True(verdict.Passed, string.Join("; ", gate.Lines));
     }
 }

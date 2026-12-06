@@ -61,7 +61,8 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
         Facts = facts.Count;
         var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
         var mustRule = open.Select(f => f.Id).ToList();
-        var mustOpen = files.Where(f => !f.Deleted).Select(f => f.Path).ToList();
+        // A binary file has no lines to read: the reviewer cannot open it, and is not asked to.
+        var mustOpen = files.Where(f => !f.Deleted && !f.Binary).Select(f => f.Path).ToList();
 
         var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open, built.Notes), (text, opened) =>
         {

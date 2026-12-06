@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Vise.Review;
@@ -8,16 +9,19 @@ namespace Vise.Review;
 /// <param name="NewLine">The line in the work, 0 for a removed line.</param>
 public readonly record struct DiffLine(char Kind, int OldLine, int NewLine, string Text);
 
-public sealed record FileDiff(string Path, bool Added, bool Deleted, IReadOnlyList<DiffLine> Lines);
+/// <param name="OldPath">The path on the base when the work renamed the file, else null.</param>
+/// <param name="Binary">The diff says only that the file changed: there are no lines to read.</param>
+public sealed record FileDiff(string Path, bool Added, bool Deleted, IReadOnlyList<DiffLine> Lines, string? OldPath = null, bool Binary = false);
 
-/// <summary>Reads a unified diff (git's form) into files and numbered lines.</summary>
+/// <summary>Reads a unified diff (git's form, and the one this tool writes) into files and numbered lines.</summary>
 public static partial class UnifiedDiffReader
 {
     public static IReadOnlyList<FileDiff> Read(string diff)
     {
         var files = new List<FileDiff>();
         string? path = null;
-        bool added = false, deleted = false;
+        string? oldPath = null;
+        bool added = false, deleted = false, binary = false;
         var lines = new List<DiffLine>();
         int oldLine = 0, newLine = 0;
         var inHunk = false;
@@ -26,12 +30,12 @@ public static partial class UnifiedDiffReader
         {
             if (path is not null)
             {
-                files.Add(new FileDiff(path, added, deleted, [.. lines]));
+                files.Add(new FileDiff(path, added, deleted, [.. lines], oldPath, binary));
             }
 
             lines.Clear();
-            path = null;
-            added = deleted = false;
+            path = oldPath = null;
+            added = deleted = binary = false;
         }
 
         foreach (var raw in diff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
@@ -42,7 +46,7 @@ public static partial class UnifiedDiffReader
                 inHunk = false;
                 var b = raw.LastIndexOf(" b/", StringComparison.Ordinal);
                 var quoted = raw.LastIndexOf(" \"b/", StringComparison.Ordinal);
-                path = quoted >= 0 ? Unquote(raw[(quoted + 1)..])[2..] : b >= 0 ? raw[(b + 3)..] : null;
+                path = quoted >= 0 && Unquote(raw[(quoted + 1)..]) is { Length: > 2 } unquoted ? unquoted[2..] : b >= 0 ? raw[(b + 3)..] : null;
             }
             else if (!inHunk && raw.StartsWith("new file mode", StringComparison.Ordinal))
             {
@@ -52,15 +56,20 @@ public static partial class UnifiedDiffReader
             {
                 deleted = true;
             }
+            else if (!inHunk && raw.StartsWith("rename from ", StringComparison.Ordinal))
+            {
+                oldPath = Unquote(raw["rename from ".Length..]);
+            }
             else if (!inHunk && raw.StartsWith("rename to ", StringComparison.Ordinal))
             {
                 path = Unquote(raw["rename to ".Length..]);
             }
-            else if (!inHunk && raw.StartsWith("Binary files ", StringComparison.Ordinal))
+            else if (!inHunk && BinaryLine().Match(raw) is { Success: true } binaryLine)
             {
-                // Binary files a/x and /dev/null differ: no hunks follow, the header says what happened.
-                added |= raw.StartsWith("Binary files /dev/null ", StringComparison.Ordinal);
-                deleted |= raw.EndsWith(" /dev/null differ", StringComparison.Ordinal);
+                // "Binary files a/x and /dev/null differ", git's or ours with " (n -> m bytes)": no hunks follow.
+                binary = true;
+                added |= binaryLine.Groups[1].Value == "/dev/null";
+                deleted |= binaryLine.Groups[2].Value == "/dev/null";
             }
             else if (!inHunk && raw.StartsWith("--- ", StringComparison.Ordinal))
             {
@@ -105,7 +114,8 @@ public static partial class UnifiedDiffReader
     private static int Number(string digits) =>
         int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
 
-    // git puts a path with spaces or other bytes in quotes, with C escapes and octal bytes of UTF-8.
+    // git puts a path with spaces or other bytes in quotes, with C escapes and octal bytes of UTF-8; an escape that is
+    // none of those stays as it is written.
     private static string Unquote(string text)
     {
         if (text.Length < 2 || text[0] != '"' || text[^1] != '"')
@@ -114,28 +124,52 @@ public static partial class UnifiedDiffReader
         }
 
         var bytes = new List<byte>();
-        for (var i = 1; i < text.Length - 1; i++)
+        var plain = new StringBuilder();
+        void Plain()
         {
-            if (text[i] != '\\' || i + 1 >= text.Length - 1)
-            {
-                bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(text[i].ToString()));
-                continue;
-            }
-
-            var c = text[++i];
-            if (c is >= '0' and <= '7' && i + 2 < text.Length - 1)
-            {
-                bytes.Add(Convert.ToByte(text.Substring(i, 3), 8));
-                i += 2;
-                continue;
-            }
-
-            bytes.Add((byte)(c switch { 't' => '\t', 'n' => '\n', 'r' => '\r', 'a' => '\a', 'b' => '\b', 'f' => '\f', 'v' => '\v', _ => c }));
+            bytes.AddRange(Encoding.UTF8.GetBytes(plain.ToString()));
+            plain.Clear();
         }
 
-        return System.Text.Encoding.UTF8.GetString([.. bytes]);
+        var end = text.Length - 1;
+        for (var i = 1; i < end; i++)
+        {
+            if (text[i] != '\\' || i + 1 >= end)
+            {
+                plain.Append(text[i]);
+                continue;
+            }
+
+            var c = text[i + 1];
+            if (i + 3 < end && OctalByte().IsMatch(text.AsSpan(i + 1, 3)))
+            {
+                Plain();
+                bytes.Add((byte)Convert.ToInt32(text.Substring(i + 1, 3), 8));
+                i += 3;
+                continue;
+            }
+
+            if (c is 't' or 'n' or 'r' or 'a' or 'b' or 'f' or 'v' or '\\' or '"')
+            {
+                plain.Append(c switch { 't' => '\t', 'n' => '\n', 'r' => '\r', 'a' => '\a', 'b' => '\b', 'f' => '\f', 'v' => '\v', _ => c });
+                i++;
+                continue;
+            }
+
+            plain.Append('\\');
+        }
+
+        Plain();
+        return Encoding.UTF8.GetString([.. bytes]);
     }
 
     [GeneratedRegex(@"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")]
     private static partial Regex HunkHeader();
+
+    // Paths may hold spaces: this tool writes them as they are.
+    [GeneratedRegex(@"^Binary files (.+?) and (.+?) differ(?: \(|$)")]
+    private static partial Regex BinaryLine();
+
+    [GeneratedRegex(@"\A[0-3][0-7]{2}\z")]
+    private static partial Regex OctalByte();
 }
