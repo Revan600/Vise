@@ -175,6 +175,27 @@ public sealed class GrepToolTests : IDisposable
         Assert.Contains("src/Cart.cs:5:         var t = p.Total(3);\n", raw.Content);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_search_that_finds_nothing_says_where_the_names_it_holds_are_defined(bool indexed)
+    {
+        workspace.With("src/Economy/ExchangeSnapshot.cs", "class ExchangeSnapshot\n{\n    public long Quote(double hours) => 0;\n    public double Exp(long points) => 0;\n}\n");
+        workspace.With("src/Bricks/Exchange.cs", "class Exchange\n{\n}\n");
+
+        // The declaration written with another return type, in the wrong file, with an escape that names nothing (\w).
+        var nothing = await Grep(new JsonObject { ["pattern"] = @"public double Quote|Exp\(|HasHour|\w+Rate", ["glob"] = "Exchange.cs", ["context"] = 4 },
+            cards: indexed);
+
+        Assert.StartsWith("no matches", nothing.Content, StringComparison.Ordinal);
+        Assert.Equal(indexed, nothing.Content.Contains(
+            "[the code defines names of the pattern, maybe not as the pattern writes them:\n"
+            + "  Quote: src/Economy/ExchangeSnapshot.cs:3  method ExchangeSnapshot.Quote  public long Quote(double hours)\n"
+            + "  Exp: src/Economy/ExchangeSnapshot.cs:4  method ExchangeSnapshot.Exp  public double Exp(long points)]", StringComparison.Ordinal));
+        Assert.DoesNotContain("HasHour:", nothing.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("public:", nothing.Content, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_qualified_name_s_card_shows_its_uses_and_not_those_on_another_type()
     {

@@ -133,7 +133,7 @@ public sealed class GrepTool : ITool
         var found = search.Run(regex, paths, context, countOnly: false, cancellationToken);
         if (found.Counts.Count == 0)
         {
-            return ToolOutcome.Ok("no matches" + Hint(pattern, under, glob, fixedString, ignoreCase, cancellationToken));
+            return ToolOutcome.Ok("no matches" + Hint(pattern, under, glob, fixedString, ignoreCase, cancellationToken) + cards?.Defined(pattern, under));
         }
 
         if (found.Text.Length <= budget)

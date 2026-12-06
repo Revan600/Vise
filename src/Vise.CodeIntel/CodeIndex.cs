@@ -45,6 +45,20 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
     internal Languages.LanguageDefinition? Language(string path) => builder.Catalog.ForFile(path);
 
+    /// <summary>A keyword of some language the index reads: never a name a definition can have.</summary>
+    public bool IsKeyword(string word)
+    {
+        foreach (var language in builder.Catalog.Languages)
+        {
+            if (language.IsKeyword(word))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The path is in a reference tree: searched only when asked for by path.</summary>
     internal static bool External(string path) => path.StartsWith(ExternalPrefix, StringComparison.Ordinal);
 

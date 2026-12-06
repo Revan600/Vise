@@ -18,6 +18,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     private const int MaxDefinitions = 10;
     private const int MaxCounted = 5_000;
     private const int MaxLineChars = 220;
+    private const int MaxNamed = 8;
     private const string External = "ext/";
 
     /// <summary>Name, Type.Member or Type::Member.</summary>
@@ -89,6 +90,32 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         }
 
         return known == 0 ? null : card.ToString();
+    }
+
+    /// <summary>
+    /// For a search that found nothing: where the code defines the names the pattern holds, which it may have written in
+    /// another way than the code (another return type, another file); null when it holds no name the code defines.
+    /// </summary>
+    public string? Defined(string pattern, string under)
+    {
+        // The search may have looked in the wrong place: the names are looked up everywhere but in reference trees not asked for.
+        var scope = under.StartsWith(External, StringComparison.Ordinal) ? under : "";
+        var lines = new List<string>();
+        foreach (var name in Identifier().Matches(pattern).Select(m => m.Value).Distinct(StringComparer.Ordinal))
+        {
+            if (code.IsKeyword(name) || Definitions(name, scope) is not { Count: > 0 } definitions)
+            {
+                continue;
+            }
+
+            lines.Add($"  {name}: {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}");
+            if (lines.Count == MaxNamed)
+            {
+                break;
+            }
+        }
+
+        return lines.Count == 0 ? null : "\n[the code defines names of the pattern, maybe not as the pattern writes them:\n" + string.Join("\n", lines) + "]";
     }
 
     private List<DefinitionAt> Definitions(string pattern, string under) =>
@@ -179,6 +206,10 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
     [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex Bare();
+
+    // A name in a pattern: two characters at least, not an escape (\w, \d) or a part of one.
+    [GeneratedRegex(@"(?<![\\\w])[A-Za-z_]\w+")]
+    private static partial Regex Identifier();
 
     // Type.Member with a capital type (a lower-case dotted name is more often a key or a fact), or any scope::name.
     [GeneratedRegex(@"\A(?:[A-Z]\w*\.~?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)+)\z")]
