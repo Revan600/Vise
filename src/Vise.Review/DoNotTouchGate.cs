@@ -28,10 +28,10 @@ public sealed partial class DoNotTouchGate(string brief, IWorkChanges work, Code
             return Task.FromResult(GateVerdict.Pass("the brief names nothing not to touch"));
         }
 
-        var explained = report.Contains(Section, StringComparison.OrdinalIgnoreCase) ? report[report.IndexOf(Section, StringComparison.OrdinalIgnoreCase)..] : "";
+        var explained = SectionOf(report);
         var files = UnifiedDiffReader.Read(work.Diff());
         var touched = new List<string>();
-        foreach (var item in Items.Where(i => !explained.Contains(i, StringComparison.Ordinal)))
+        foreach (var item in Items.Where(i => !Names(explained, i)))
         {
             if (LooksLikePath(item))
             {
@@ -40,18 +40,7 @@ public sealed partial class DoNotTouchGate(string brief, IWorkChanges work, Code
                 continue;
             }
 
-            foreach (var file in files.Where(f => !f.Deleted))
-            {
-                var lines = file.Lines.Where(l => l.Kind == '+').Select(l => l.NewLine).ToList();
-                foreach (var definition in code.File(file.Path)?.Definitions ?? [])
-                {
-                    if ((definition.Name == item || definition.Qualified.EndsWith(item, StringComparison.Ordinal))
-                        && lines.Any(n => definition.Line <= n && n <= definition.EndLine))
-                    {
-                        touched.Add($"`{item}`: you change {definition.Qualified} at {file.Path}:{definition.Line}");
-                    }
-                }
-            }
+            touched.AddRange(DefinitionsTouched(item, files));
         }
 
         if (touched.Count == 0)
@@ -102,8 +91,76 @@ public sealed partial class DoNotTouchGate(string brief, IWorkChanges work, Code
         return [.. items.Distinct(StringComparer.Ordinal)];
     }
 
-    private static bool LooksLikePath(string item) => item.Contains('/', StringComparison.Ordinal) || item.Contains('*', StringComparison.Ordinal)
-        || Extension().IsMatch(item);
+    // Lines the work adds or removes inside a definition of the name, and a definition the work takes away (a deleted
+    // file, a renamed member): either changes what the brief keeps.
+    private IEnumerable<string> DefinitionsTouched(string item, IReadOnlyList<FileDiff> files)
+    {
+        var name = item.Split('.', ':').Last(s => s.Length > 0);
+        var word = new Regex($@"\b{Regex.Escape(name)}\b", RegexOptions.CultureInvariant);
+        var stillDefined = code.Find(item).Count > 0;
+        foreach (var file in files)
+        {
+            if (!stillDefined && file.Lines.Any(l => l.Kind == '-' && word.IsMatch(l.Text)))
+            {
+                yield return $"`{item}`: you remove its definition at {file.Path}";
+                continue;
+            }
+
+            if (file.Deleted)
+            {
+                continue;
+            }
+
+            // A removed line belongs to the block of the line it followed (the first line of the file when none).
+            var changed = new List<int>();
+            var next = 1;
+            foreach (var line in file.Lines)
+            {
+                if (line.Kind == '-')
+                {
+                    changed.Add(Math.Max(1, next - 1));
+                    continue;
+                }
+
+                if (line.Kind == '+')
+                {
+                    changed.Add(line.NewLine);
+                }
+
+                next = line.NewLine + 1;
+            }
+
+            foreach (var definition in code.File(file.Path)?.Definitions ?? [])
+            {
+                if ((definition.Name == item || definition.Qualified.EndsWith(item, StringComparison.Ordinal))
+                    && changed.Any(n => definition.Line <= n && n <= definition.EndLine))
+                {
+                    yield return $"`{item}`: you change {definition.Qualified} at {file.Path}:{definition.Line}";
+                }
+            }
+        }
+    }
+
+    // A dotted name with an extension-like end (Order.total) is a member when the code defines it; a file otherwise.
+    private bool LooksLikePath(string item) => item.Contains('/', StringComparison.Ordinal) || item.Contains('*', StringComparison.Ordinal)
+        || (Extension().IsMatch(item) && code.Find(item).Count == 0);
+
+    // The section runs to the next field of the report (NOTES:, SUMMARY:) or its end.
+    private static string SectionOf(string report)
+    {
+        var at = report.IndexOf(Section, StringComparison.OrdinalIgnoreCase);
+        if (at < 0)
+        {
+            return "";
+        }
+
+        var rest = report[(at + Section.Length)..];
+        return NextField().Match(rest) is { Success: true } next ? rest[..next.Index] : rest;
+    }
+
+    // The item as a name of its own: `Order.total` is not explained by "Order.totals" or "MyOrder.total".
+    private static bool Names(string section, string item) =>
+        Regex.IsMatch(section, $@"(?<![\w./-]){Regex.Escape(item)}(?![\w/-]|\.\w)", RegexOptions.CultureInvariant);
 
     // `src/market/` names a folder, `**/*.yaml` a glob, `a/b.cs` a file.
     private static Regex Glob(string item)
@@ -137,4 +194,7 @@ public sealed partial class DoNotTouchGate(string brief, IWorkChanges work, Code
 
     [GeneratedRegex(@"\.[a-z0-9]{1,6}$")]
     private static partial Regex Extension();
+
+    [GeneratedRegex(@"^[A-Z][A-Z ]{2,}:", RegexOptions.Multiline)]
+    private static partial Regex NextField();
 }
