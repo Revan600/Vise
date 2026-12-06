@@ -144,8 +144,8 @@ public sealed class RunControlTests : IDisposable
         var journal = Path.Combine(dir, "run.jsonl");
         using var sink = new JsonlEventSink(journal);
         using var control = Control(registry.Register("task", "/work", Now));
+        // The run's writer still holds the journal, as a run that does not wind down does.
         control.Watch(sink, journal).Write(new ModelResponded(Now, 1, 0, 0, 0, 0, 0, null, null, null, 0));
-        sink.Dispose();
 
         registry.RequestStop(control.Id);
         control.Look();

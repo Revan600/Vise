@@ -23,7 +23,9 @@ public static class Journals
         var line = JsonSerializer.Serialize<RunEvent>(new RunnerEnd(now, status, 0, 0), RunEventJsonContext.Default.RunEvent);
         try
         {
-            File.AppendAllText(path, line + "\n");
+            // The run's own writer may still hold the journal open: share it for writing, as the writer does.
+            using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(line + "\n"));
             return true;
         }
         catch (IOException)
