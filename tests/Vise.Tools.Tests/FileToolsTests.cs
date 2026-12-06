@@ -19,7 +19,20 @@ public class FileToolsTests
         var outcome = await new ReadTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = "a.txt", ["start_line"] = 3, ["end_line"] = 4 }, TestContext.Current.CancellationToken);
 
         Assert.False(outcome.IsError);
-        Assert.Equal("3\tline 3\n4\tline 4\n", outcome.Content);
+        Assert.Equal("a.txt (10 lines, 70 bytes)\n3\tline 3\n4\tline 4\n", outcome.Content);
+    }
+
+    [Fact]
+    public async Task A_wrong_folder_reads_the_one_file_of_that_name_and_a_folder_points_to_files()
+    {
+        using var workspace = new TempWorkspace().With("src/deep/Prices.cs", "class Prices {}\n").With("src/Other.cs", "x\n");
+
+        var moved = await new ReadTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = "src/Prices.cs" }, TestContext.Current.CancellationToken);
+        var folder = await new ReadTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = "src/deep" }, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("[src/Prices.cs does not exist; this is src/deep/Prices.cs]\nsrc/deep/Prices.cs (1 lines", moved.Content);
+        Assert.True(folder.IsError);
+        Assert.Contains("is a folder; files lists what is in it", folder.Content);
     }
 
     [Fact]
@@ -29,7 +42,7 @@ public class FileToolsTests
 
         var outcome = await new ReadTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = "big.txt" }, TestContext.Current.CancellationToken);
 
-        Assert.Contains($"continue with start_line {ReadTool.MaxLines + 1}", outcome.Content);
+        Assert.Contains($"[stopped at line {ReadTool.MaxLines}; read on with start_line {ReadTool.MaxLines + 1}]", outcome.Content);
         Assert.DoesNotContain($"\nline {ReadTool.MaxLines + 1}\n", outcome.Content);
     }
 
@@ -44,10 +57,12 @@ public class FileToolsTests
         var ranged = await new ReadTool(Sandbox(workspace), options: options).InvokeAsync(new JsonObject { ["path"] = "big.md", ["start_line"] = 2, ["end_line"] = 2 }, TestContext.Current.CancellationToken);
         var plain = await new ReadTool(Sandbox(workspace), options: options).InvokeAsync(new JsonObject { ["path"] = "big.txt" }, TestContext.Current.CancellationToken);
 
-        Assert.StartsWith("[big.md: ", outline.Content);
+        Assert.StartsWith("big.md (", outline.Content);
         Assert.EndsWith("]\n1\t# Guide\n402\t## Rules\n", outline.Content);
-        Assert.Equal("2\ttext of the section 1\n", ranged.Content);
-        Assert.StartsWith("1\ttext of the section 1\n", plain.Content);
+        Assert.EndsWith(")\n2\ttext of the section 1\n", ranged.Content);
+        Assert.Contains("too big to read whole", plain.Content);
+        Assert.EndsWith("1\ttext of the section 1\n41\ttext of the section 41\n81\ttext of the section 81\n121\ttext of the section 121\n161\ttext of the section 161\n"
+            + "201\ttext of the section 201\n241\ttext of the section 241\n281\ttext of the section 281\n321\ttext of the section 321\n361\ttext of the section 361\n", plain.Content);
     }
 
     [Fact]

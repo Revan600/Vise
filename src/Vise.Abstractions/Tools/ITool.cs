@@ -12,6 +12,9 @@ public sealed record ToolSchema(string Name, string Description, JsonObject Inpu
 
 public sealed record ToolOutcome(string Content, bool IsError)
 {
+    /// <summary>The longest result the model gets; the loop cuts a longer one, and tools that gather several parts stop before it.</summary>
+    public const int MaxChars = 40_000;
+
     public static ToolOutcome Ok(string content) => new(content, false);
 
     public static ToolOutcome Error(string message) => new(message, true);

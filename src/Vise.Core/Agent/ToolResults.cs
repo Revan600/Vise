@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Vise.Abstractions.Tools;
 
 namespace Vise.Core.Agent;
 
@@ -7,7 +8,7 @@ namespace Vise.Core.Agent;
 public static partial class ToolResults
 {
     /// <summary>The longest result the model gets; a longer one is cut at a line and says where the rest starts.</summary>
-    public const int MaxChars = 40_000;
+    public const int MaxChars = ToolOutcome.MaxChars;
 
     public const string Repeated = "You already made exactly this call and no file has changed since: its earlier result above still holds.";
 

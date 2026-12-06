@@ -31,7 +31,7 @@ public sealed class EncodingTests : IDisposable
         var edit = await new EditTool(Files, text).InvokeAsync(new JsonObject { ["path"] = "npc.cpp", ["old_string"] = "hp = 10;", ["new_string"] = "hp = 20; // 加倍" }, Token);
 
         Assert.Contains("1\t// 怪物的血量", read.Content);
-        Assert.Contains("is gb18030", read.Content);
+        Assert.Contains("gb18030; edits keep it so", read.Content);
         Assert.False(edit.IsError, edit.Content);
         Assert.Equal("// 怪物的血量\nint hp = 20; // 加倍\n", Gb18030.GetString(File.ReadAllBytes(Full("npc.cpp"))));
     }
@@ -82,19 +82,23 @@ public sealed class EncodingTests : IDisposable
     }
 
     [Fact]
-    public async Task Read_takes_several_targets_in_one_call()
+    public async Task Read_takes_several_files_in_one_call_and_says_which_were_left_out()
     {
         workspace.With("a.txt", "a1\na2\na3\n").With("b.txt", "b1\nb2\n");
 
         var outcome = await new ReadTool(Files).InvokeAsync(new JsonObject
         {
-            ["targets"] = new JsonArray(
-                new JsonObject { ["path"] = "a.txt", ["start_line"] = 2, ["end_line"] = 3 },
-                new JsonObject { ["path"] = "missing.txt" },
-                new JsonObject { ["path"] = "b.txt" }),
+            ["path"] = "a.txt", ["start_line"] = 2, ["end_line"] = 3,
+            ["more"] = new JsonArray(new JsonObject { ["path"] = "missing.txt" }, new JsonObject { ["path"] = "b.txt" }),
+        }, Token);
+        var many = await new ReadTool(Files).InvokeAsync(new JsonObject
+        {
+            ["path"] = "a.txt",
+            ["more"] = new JsonArray([.. Enumerable.Range(0, ReadTool.MaxTargets).Select(_ => (JsonNode)new JsonObject { ["path"] = "b.txt", ["start_line"] = 1, ["end_line"] = 1 })]),
         }, Token);
 
         Assert.False(outcome.IsError);
-        Assert.Equal("=== a.txt\n2\ta2\n3\ta3\n=== missing.txt\nno file missing.txt\n=== b.txt\n1\tb1\n2\tb2\n", outcome.Content);
+        Assert.Equal("a.txt (3 lines, 9 bytes)\n2\ta2\n3\ta3\n\nno file missing.txt\n\nb.txt (2 lines, 6 bytes)\n1\tb1\n2\tb2\n", outcome.Content);
+        Assert.EndsWith("[not done in this call (at most 8 files and one answer's size): b.txt:1-1; ask for them in another call]\n", many.Content);
     }
 }
