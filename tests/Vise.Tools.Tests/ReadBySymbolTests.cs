@@ -146,6 +146,20 @@ public sealed class ReadBySymbolTests : IDisposable
     }
 
     [Fact]
+    public async Task Targets_left_for_another_call_say_which_symbol_or_section_they_asked()
+    {
+        var more = new JsonArray([.. Enumerable.Range(1, ReadTool.MaxTargets - 1).Select(_ => (JsonNode)At("src/Cart.cs", "symbol", "count"))]);
+        more.Add(At("src/Cart.cs", "symbol", "Cart.Total"));
+        more.Add(At("docs/guide.md", "section", "Other"));
+        more.Add(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = 1, ["end_line"] = 2 });
+
+        var read = await Read(new JsonObject { ["path"] = "src/Cart.cs", ["symbol"] = "count", ["more"] = more });
+
+        Assert.Contains(": src/Cart.cs symbol Cart.Total; docs/guide.md section Other; src/Cart.cs:1-2; ask for them in another call]", read.Content,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_section_reads_the_lines_under_a_heading_of_any_case()
     {
         var prices = await Read(At("docs/guide.md", "section", "## PRICES"));

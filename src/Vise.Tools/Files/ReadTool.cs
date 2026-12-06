@@ -421,6 +421,10 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         return sample;
     }
 
+    // What a target left for another call asked for: a.cs:10-20, a.cs symbol Cart.Total, guide.md section Prices.
     private static string Label(JsonObject target) =>
-        ToolInput.String(target, "path") + (ToolInput.Int(target, "start_line") is { } s ? $":{s}-{ToolInput.Int(target, "end_line")}" : "");
+        ToolInput.String(target, "path")
+        + (ToolInput.Int(target, "start_line") is { } s ? $":{s}-{ToolInput.Int(target, "end_line")}" : "")
+        + (ToolInput.String(target, "symbol") is { Length: > 0 } symbol ? $" symbol {symbol}" : "")
+        + (ToolInput.String(target, "section") is { Length: > 0 } section ? $" section {section}" : "");
 }
