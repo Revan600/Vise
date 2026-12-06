@@ -97,6 +97,16 @@ public sealed class ReadBySymbolTests : IDisposable
     }
 
     [Fact]
+    public async Task An_outline_shows_how_to_read_a_method_whole_by_its_symbol()
+    {
+        var outline = await new ReadTool(Files, code: Index(), options: new ReadOptions { OutlineOverChars = 100 }).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs" }, Token);
+
+        // Not the namespace of one line nor the class that holds the rest: the first method with a body.
+        Assert.Contains("read a definition whole with its doc comment by symbol (read {\"path\": \"src/Cart.cs\", \"symbol\": \"Shop.Cart.Total\"}), "
+            + "other lines by start_line and end_line", outline.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_name_several_definitions_share_reads_them_all_with_their_names()
     {
         var both = await Read(At("src/Cart.cs", "symbol", "Add"));

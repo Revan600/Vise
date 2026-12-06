@@ -128,6 +128,7 @@ internal static partial class Preload
         var ranges = shown.Select(s => new ShownRange(s.Path, s.First, s.First + s.Lines.Count - 1))
             .Concat(outlined.Select(path => new ShownRange(path, 1, int.MaxValue))).ToList();
         var map = new StringBuilder();
+        (string Path, string Symbol)? first = null;
         foreach (var file in CodeMap.Related(code, sources, ranges, prompts.PreloadMapCommonNames))
         {
             var block = new StringBuilder($"\n{file.Path} ({(code.Text(file.Path) is { } content ? TextFiles.Lines(content).Length : 0)} lines)\n");
@@ -139,11 +140,12 @@ internal static partial class Preload
             if (map.Length + block.Length <= budgetChars)
             {
                 map.Append(block);
+                first ??= (file.Path, Outlines.Leaf(file.Definitions).Qualified);
             }
         }
 
-        return map.Length == 0 ? "" : "\n\n# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most telling "
-            + "first. Read one whole with read and its symbol.\n" + map;
+        return first is not { } example ? "" : "\n\n# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most "
+            + $"telling first. Read one whole with its doc comment by its symbol: {Outlines.ReadCall(example.Path, "symbol", example.Symbol)}.\n" + map;
     }
 
     [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]

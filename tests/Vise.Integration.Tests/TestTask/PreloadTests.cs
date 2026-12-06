@@ -147,7 +147,8 @@ public sealed class PreloadTests : IDisposable
         var task = JsonNode.Parse(model.Requests[0])!["messages"]![1]!["content"]!.GetValue<string>();
         Assert.Contains("5\t    return bulk_rate(len(items))\n", task, StringComparison.Ordinal);
         Assert.Equal(mapChars > 0, task.Contains(
-            "# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most telling first. Read one whole with read and its symbol.\n"
+            "# Related code map (signatures and line ranges)\n\nWhat the lines above use from other files, the most telling first. Read one whole with its "
+            + "doc comment by its symbol: read {\"path\": \"shop/pricing.py\", \"symbol\": \"bulk_rate\"}.\n"
             + "\nshop/pricing.py (3 lines)\n1-3  function def bulk_rate(count: int) -> float  // The rate for an order of this size.\n",
             StringComparison.Ordinal));
         Assert.DoesNotContain("def total(items)  //", task, StringComparison.Ordinal);

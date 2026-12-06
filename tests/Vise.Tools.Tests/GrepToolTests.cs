@@ -168,7 +168,8 @@ public sealed class GrepToolTests : IDisposable
         var raw = await Grep(new JsonObject { ["pattern"] = "Total", ["raw"] = true }, cards: true);
 
         Assert.StartsWith("Total: symbol card.", card.Content);
-        Assert.Contains("Defined (1):\n  src/Prices.cs:3  method Prices.Total  int Total(int n)\n", card.Content);
+        Assert.Contains("Defined (1):\n  src/Prices.cs:3  method Prices.Total  int Total(int n)\n"
+            + "Read one whole with its doc comment: read {\"path\": \"src/Prices.cs\", \"symbol\": \"Prices.Total\"}\n", card.Content);
         Assert.Contains("Used in 1 place:\n  src/Cart.cs:5  in Cart.Pay: var t = p.Total(3);\n", card.Content);
         Assert.Contains("Mentioned outside code: 1 line:\n  docs/prices.md:1: Total is twice the count.\n", card.Content);
         Assert.DoesNotContain("symbol card", raw.Content);
@@ -265,6 +266,7 @@ public sealed class GrepToolTests : IDisposable
         Assert.Contains("Total: defined src/Prices.cs:3", multi.Content);
         Assert.Contains("used in 1 place, most in src/Prices.cs (1)", multi.Content);
         Assert.Contains("Nothing: not defined in code", multi.Content);
+        Assert.EndsWith("Read one whole with its doc comment: read {\"path\": \"src/Prices.cs\", \"symbol\": \"Prices\"}\n", multi.Content);
         Assert.Equal("no matches", unknown.Content);
         Assert.Equal("src/Prices.cs:3:     int Total(int n) => n * 2;\nsrc/Prices.cs:4:     int Tax() => Total(1);\n", off.Content);
     }
@@ -289,7 +291,9 @@ public sealed class GrepToolTests : IDisposable
 
         var part = await new Vise.Tools.Code.SymbolsTool(Files, Index()).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = 4, ["end_line"] = 4 }, Token);
 
-        Assert.Equal("1-6  class Cart\n4-4    method int B()\n", part.Content);
+        Assert.Equal(
+            "1-6  class Cart\n4-4    method int B()\n[read a definition whole with its doc comment: read {\"path\": \"src/Cart.cs\", \"symbol\": \"Cart.B\"}]\n",
+            part.Content);
     }
 
     [Fact]
@@ -316,11 +320,12 @@ public sealed class GrepToolTests : IDisposable
         Assert.Equal(
             "1-9  namespace Shop\n"
             + "4-8    public sealed class Cart  // A cart of items.\n"
-            + "7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every item in the cart and rounds the total down.\n",
+            + "7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every item in the cart and rounds the total down.\n"
+            + "[read a definition whole with its doc comment: read {\"path\": \"src/Cart.cs\", \"symbol\": \"Shop.Cart.Total\"}]\n",
             whole.Content);
         Assert.Contains("7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every\u2026\n", narrow.Content);
         Assert.Contains("4-8    public sealed class Cart  // A\u2026\n", tight.Content);
         Assert.Contains("7-7      method public decimal Total(IR\u2026\n", tight.Content);
-        Assert.All(tight.Content.Split('\n'), line => Assert.True(line.Length <= 40, line));
+        Assert.All(tight.Content.Split('\n').Where(line => !line.StartsWith('[')), line => Assert.True(line.Length <= 40, line));
     }
 }

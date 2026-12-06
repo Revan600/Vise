@@ -74,6 +74,7 @@ public class FileToolsTests
 
         Assert.StartsWith("big.md (", outline.Content);
         Assert.EndsWith("]\n1-802 (19.0 KB)  # Guide\n402-802 (9.5 KB)  ## Rules\n", outline.Content);
+        Assert.Contains("read a part whole by section (read {\"path\": \"big.md\", \"section\": \"Rules\"}), other lines by start_line", outline.Content);
         Assert.EndsWith(")\n2\ttext of the section 1\n", ranged.Content);
         Assert.Contains("too big to read whole", plain.Content);
         Assert.EndsWith("1\ttext of the section 1\n41\ttext of the section 41\n81\ttext of the section 81\n121\ttext of the section 121\n161\ttext of the section 161\n"

@@ -46,6 +46,8 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             card.Append($"  ... {definitions.Count - MaxDefinitions} more definitions not shown\n");
         }
 
+        card.Append($"Read one whole with its doc comment: {Outlines.ReadCall(definitions[0].File.Path, "symbol", definitions[0].Definition.Qualified)}\n");
+
         var shown = Math.Min(uses.Count, options.CardUses);
         card.Append(uses.Count == 0 ? "Used: nowhere in code.\n" : $"Used in {Places(uses.Count)}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
         foreach (var use in uses.Take(shown))
@@ -96,6 +98,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
         var card = new StringBuilder($"{pattern}: one short symbol card per name. grep one name for its full card, raw true for plain lines.\n");
         var known = 0;
+        DefinitionAt? first = null;
         foreach (var name in names)
         {
             var definitions = Definitions(name, under);
@@ -106,10 +109,16 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             }
 
             known++;
+            first ??= definitions[0];
             var uses = Uses(name, under, definitions);
             card.Append($"{name}: defined {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}\n");
             var byFile = uses.GroupBy(u => u.Path).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ({g.Count()})");
             card.Append(uses.Count == 0 ? "  used nowhere in code\n" : $"  used in {Places(uses.Count)}, most in {string.Join(", ", byFile)}\n");
+        }
+
+        if (first is { } read)
+        {
+            card.Append($"Read one whole with its doc comment: {Outlines.ReadCall(read.File.Path, "symbol", read.Definition.Qualified)}\n");
         }
 
         return known == 0 ? null : card.ToString();

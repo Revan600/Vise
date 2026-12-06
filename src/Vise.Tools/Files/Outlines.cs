@@ -93,6 +93,36 @@ public static class Outlines
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+    /// <summary>The call that reads one whole: <c>read {"path": "a.cs", "symbol": "Cart.Total"}</c>.</summary>
+    /// <param name="key"><c>symbol</c> or <c>section</c>.</param>
+    public static string ReadCall(string path, string key, string value) => $"read {{\"path\": \"{path}\", \"{key}\": \"{value}\"}}";
+
+    /// <summary>
+    /// The first definition with a body that holds no other: a method rather than its class (or a namespace of one line),
+    /// the likeliest to be read; else the first that holds no other.
+    /// </summary>
+    public static Definition Leaf(IReadOnlyList<Definition> definitions)
+    {
+        Definition? flat = null;
+        foreach (var d in definitions)
+        {
+            var holds = false;
+            foreach (var other in definitions)
+            {
+                holds |= other != d && Holds(d, other);
+            }
+
+            if (!holds && d.EndLine > d.Line)
+            {
+                return d;
+            }
+
+            flat ??= holds ? null : d;
+        }
+
+        return flat ?? definitions[0];
+    }
+
     /// <param name="lineChars">The longest line; 0 for no limit.</param>
     public static string Heading(MarkdownSections.Heading heading, int lineChars) =>
         Fit($"{heading.Line}-{heading.EndLine} ({Kilobytes(heading.Chars)} KB)  {new string('#', heading.Level)} {heading.Title}", "", lineChars);

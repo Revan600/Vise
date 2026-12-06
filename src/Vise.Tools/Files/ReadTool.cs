@@ -179,9 +179,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
         if (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver)
         {
-            var outline = Outline(path, decoded.Text, lines);
-            output.Append("[too big to read whole: its outline with line numbers follows; read what you need by symbol (a definition), section "
-                + $"(a Markdown heading) or start_line and end_line, at most {MaxLines} lines a file]\n");
+            var (outline, how) = Outline(path, decoded.Text, lines);
+            output.Append($"[too big to read whole: its outline with line numbers follows; {how}, at most {MaxLines} lines a file]\n");
             foreach (var entry in outline.Take(MaxOutlineEntries))
             {
                 output.Append(entry).Append('\n');
@@ -384,17 +383,21 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     }
 
     /// <summary>Lines with the file's definitions, keys or headings; else every 40th line.</summary>
-    private List<string> Outline(string path, string content, string[] lines)
+    /// <returns>The outline, and how to read what it names.</returns>
+    private (List<string> Entries, string How) Outline(string path, string content, string[] lines)
     {
+        const string ByLines = "read the lines you need with start_line and end_line";
         if (code?.File(path) is { Definitions.Count: > 0 } file)
         {
             // An outline stands in for a file over the size it is shown for: it is no longer than that.
-            return Outlines.Code(file.Definitions, outlineLine, budgetChars: outlineOver);
+            return (Outlines.Code(file.Definitions, outlineLine, budgetChars: outlineOver),
+                $"read a definition whole with its doc comment by symbol ({Outlines.ReadCall(path, "symbol", Outlines.Leaf(file.Definitions).Qualified)}), other lines by start_line and end_line");
         }
 
         if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && MarkdownSections.Outline(content) is { Count: > 0 } headings)
         {
-            return [.. headings.Select(h => Outlines.Heading(h, outlineLine))];
+            return ([.. headings.Select(h => Outlines.Heading(h, outlineLine))],
+                $"read a part whole by section ({Outlines.ReadCall(path, "section", headings[Math.Min(1, headings.Count - 1)].Title)}), other lines by start_line and end_line");
         }
 
         if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
@@ -403,7 +406,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             {
                 if (YamlOutline.Of(content, YamlOutlineDepth) is { Count: > 0 } keys)
                 {
-                    return [.. keys.Select(e => $"{e.Line}\t{new string(' ', e.Depth * 2)}{e.Key}")];
+                    return ([.. keys.Select(e => $"{e.Line}\t{new string(' ', e.Depth * 2)}{e.Key}")], ByLines);
                 }
             }
             catch (YamlDotNet.Core.YamlException)
@@ -418,7 +421,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             sample.Add($"{i + 1}\t{(lines[i].Length > SampleChars ? lines[i][..SampleChars] + "..." : lines[i])}");
         }
 
-        return sample;
+        return (sample, ByLines);
     }
 
     // What a target left for another call asked for: a.cs:10-20, a.cs symbol Cart.Total, guide.md section Prices.

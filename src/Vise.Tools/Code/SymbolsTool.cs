@@ -62,6 +62,8 @@ public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index, ReadOpti
             text.Append($"[{shown.Count - MaxLines} more; the rest starts at line {next}: call again with start_line {next}]\n");
         }
 
+        text.Append($"[read a definition whole with its doc comment: {Outlines.ReadCall(path, "symbol", Outlines.Leaf(shown).Qualified)}]\n");
+
         return Task.FromResult(ToolOutcome.Ok(text.ToString()));
     }
 }
