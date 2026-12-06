@@ -176,6 +176,26 @@ public sealed class GrepToolTests : IDisposable
     }
 
     [Theory]
+    [InlineData("public double Quote", "Quote: symbol card.")]
+    [InlineData("long Quote", "Quote: symbol card.")]
+    [InlineData("class Shelf|public class Shelf", "Shelf: symbol card.")]
+    [InlineData("public long Quote|class Shelf", "public long Quote|class Shelf: one short symbol card per name.")]
+    [InlineData("new Shelf", "src/Till.cs:5:         var shelf = new Shelf();")]
+    [InlineData("return Quote", "src/Till.cs:6:         return Quote(shelf);")]
+    [InlineData("record struct Shelf", "no matches")]
+    public async Task A_pattern_written_as_a_declaration_gets_the_card_of_its_name_and_code_gets_its_lines(string pattern, string start)
+    {
+        workspace.With("src/Shelf.cs", "class Shelf\n{\n    public long Quote(double hours) => 0;\n}\n");
+        workspace.With("src/Till.cs", "class Till\n{\n    int Ring()\n    {\n        var shelf = new Shelf();\n        return Quote(shelf);\n    }\n}\n");
+
+        var found = await Grep(new JsonObject { ["pattern"] = pattern }, cards: true);
+        var raw = await Grep(new JsonObject { ["pattern"] = pattern, ["raw"] = true }, cards: true);
+
+        Assert.StartsWith(start, found.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("symbol card", raw.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_search_that_finds_nothing_says_where_the_names_it_holds_are_defined(bool indexed)

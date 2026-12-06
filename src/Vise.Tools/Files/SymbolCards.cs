@@ -62,11 +62,34 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         return card.ToString();
     }
 
-    /// <summary>A short card per name of <c>A|B|C</c>, or null when it is not a list of names or none is defined.</summary>
+    /// <summary>
+    /// The name a pattern written as its declaration asks for (<c>public double Quote</c>, <c>class Cart</c>): words before
+    /// a name, one of them in the signature of a definition of that name. Null for anything else: <c>new Cart</c> and
+    /// <c>return total</c> search code, and no signature of Cart or total holds new or return.
+    /// </summary>
+    public string? Declared(string pattern, string under)
+    {
+        var words = pattern.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words.Length < 2 || !IsSymbol(words[^1]) || !words[..^1].All(w => Word().IsMatch(w)))
+        {
+            return null;
+        }
+
+        var before = words[..^1];
+        return Definitions(words[^1], under).Any(at => before.Any(w => HasWord(at.Definition.Signature, w))) ? words[^1] : null;
+    }
+
+    /// <summary>A short card per name of <c>A|B|C</c> (each name or its declaration), or null when it is not a list of names or none is defined.</summary>
     public string? Multi(string pattern, string under)
     {
-        var names = pattern.Split('|').Select(s => Declaration().Replace(s.Trim(), "")).Where(s => s.Length > 0).Distinct().ToList();
-        if (names.Count is < 2 or > 8 || !names.All(IsSymbol))
+        var names = pattern.Split('|').Select(s => Declared(s, under) ?? s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
+        if (names.Count == 1)
+        {
+            // record Cart|class Cart: declarations of one name ask for its card.
+            return IsSymbol(names[0]) ? Card(names[0], under) : null;
+        }
+
+        if (names.Count > 8 || !names.All(IsSymbol))
         {
             return null;
         }
@@ -200,6 +223,22 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
     private static string LastSegment(string pattern) => (pattern.Split('.', ':').LastOrDefault(s => s.Length > 0) ?? "").TrimStart('~');
 
+    private static bool HasWord(string text, string word)
+    {
+        for (var at = text.IndexOf(word, StringComparison.Ordinal); at >= 0; at = text.IndexOf(word, at + 1, StringComparison.Ordinal))
+        {
+            var end = at + word.Length;
+            if ((at == 0 || !IsWordChar(text[at - 1])) && (end == text.Length || !IsWordChar(text[end])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
     private static string Places(int n) => n == 1 ? "1 place" : $"{n} places";
 
     private static string Cut(string line) => line.Length <= MaxLineChars ? line : line[..MaxLineChars] + "...";
@@ -215,6 +254,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     [GeneratedRegex(@"\A(?:[A-Z]\w*\.~?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)+)\z")]
     private static partial Regex Qualified();
 
-    [GeneratedRegex(@"^(?:(?:public|internal|private|protected|sealed|static|partial|abstract|readonly)\s+)*(?:class|record|struct|interface|enum|def|fn|func|function)\s+")]
-    private static partial Regex Declaration();
+    // A word of a declaration before its name: a modifier, a keyword, a type (List<int>, int[], T?, a::b).
+    [GeneratedRegex(@"\A[A-Za-z_][\w<>\[\],.?*&:]*\z")]
+    private static partial Regex Word();
 }

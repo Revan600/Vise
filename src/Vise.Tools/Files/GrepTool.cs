@@ -118,6 +118,11 @@ public sealed class GrepTool : ITool
                 return ToolOutcome.Ok(card);
             }
 
+            if (!fixedString && cards.Declared(pattern, under) is { } name && cards.Card(name, under) is { } declared)
+            {
+                return ToolOutcome.Ok(declared);
+            }
+
             if (!fixedString && pattern.Contains('|', StringComparison.Ordinal) && cards.Multi(pattern, under) is { } multi)
             {
                 return ToolOutcome.Ok(multi);
