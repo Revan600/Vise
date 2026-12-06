@@ -3,9 +3,12 @@ namespace Vise.Abstractions.Testing;
 public sealed record TestFailure(string Name, string Message);
 
 /// <summary>What a test run's result files or output say: the tests that passed and the ones that failed.</summary>
-public sealed record TestOutcomes(IReadOnlyList<string> Passed, IReadOnlyList<TestFailure> Failed)
+/// <param name="UnnamedPassed">Tests a result file counts as passed without naming them (a JUnit suite's totals).</param>
+public sealed record TestOutcomes(IReadOnlyList<string> Passed, IReadOnlyList<TestFailure> Failed, int UnnamedPassed = 0)
 {
     public static readonly TestOutcomes None = new([], []);
+
+    public int PassedCount => Passed.Count + UnnamedPassed;
 }
 
 /// <summary>Reads test results in one format; a project picks it by name in its configuration.</summary>

@@ -72,7 +72,7 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
         }
 
         return last.ExitCode == 0
-            ? new TestRun(TestRunState.Passed, outcomes, last, $"{outcomes.Passed.Count} test(s) passed")
+            ? new TestRun(TestRunState.Passed, outcomes, last, $"{outcomes.PassedCount} test(s) passed")
             : new TestRun(TestRunState.Error, outcomes, last, $"the test command exited with {last.ExitCode} and its results name no failing test");
     }
 

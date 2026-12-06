@@ -43,7 +43,7 @@ public sealed class FullRunGate(TestRunner runner, IWorkChanges work, BaseFailur
         }
 
         var text = new StringBuilder("The full run fails tests that pass on the base. Fix them, then report done again.\n");
-        text.Append(TestRunText.Format(run with { Outcomes = new TestOutcomes(run.Outcomes.Passed, newFailures), Reason = $"{newFailures.Count} new failure(s)" }));
+        text.Append(TestRunText.Format(run with { Outcomes = run.Outcomes with { Failed = newFailures }, Reason = $"{newFailures.Count} new failure(s)" }));
         return GateVerdict.Refuse(text.ToString());
     }
 }

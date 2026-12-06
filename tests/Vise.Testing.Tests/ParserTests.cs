@@ -43,6 +43,27 @@ public class ParserTests
 
         Assert.Equal(["test_calc.test_add"], outcomes.Passed);
         Assert.Equal([("test_calc.test_avg", "ZeroDivisionError"), ("test_calc.test_err", "boom")], outcomes.Failed.Select(f => (f.Name, f.Message)));
+        Assert.Equal(1, outcomes.PassedCount);
+    }
+
+    [Fact]
+    public void A_suite_that_lists_only_its_failures_counts_the_rest_of_its_total_as_passed()
+    {
+        using var results = new TempWorkspace().With("server.xml", """
+            <testsuites>
+              <testsuite name="Shop.Tests" tests="386" failures="1" errors="0" skipped="2">
+                <testcase name="Shop.Tests.PriceTests.Bulk"><failure message="expected 0.1">trace</failure></testcase>
+              </testsuite>
+              <testsuite name="Other.Tests" tests="4" failures="0"></testsuite>
+              <testsuite name="Listed" tests="1"><testcase name="Listed.One" /></testsuite>
+            </testsuites>
+            """);
+
+        var outcomes = new JUnitParser("*.xml").Parse(results.Root, "");
+
+        Assert.Equal(383 + 4 + 1, outcomes.PassedCount);
+        Assert.Equal(["Listed.One"], outcomes.Passed);
+        Assert.Single(outcomes.Failed);
     }
 
     [Fact]
