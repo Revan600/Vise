@@ -13,7 +13,7 @@ public sealed record ProjectConfig
     public TestConfig? Tests { get; init; }
 
     /// <summary>Order of the checks a "done" report must pass; names of built-in or configured gates.</summary>
-    public List<string> Gates { get; set; } = ["full-run", "test-changes", "review"];
+    public List<string> Gates { get; set; } = ["full-run", "test-changes", "do-not-touch", "review"];
 
     public ReviewConfig Review { get; set; } = new();
 

@@ -1,0 +1,150 @@
+using Vise.Abstractions.Tools;
+using Vise.Config;
+using Vise.Config.Paths;
+using Vise.Config.Project;
+using Vise.Config.Sessions;
+using Vise.Core.Agent;
+using Vise.Prompts;
+using Vise.Review;
+using Vise.Testing;
+
+namespace Vise.Cli.Running;
+
+/// <param name="Continuing">The session exists and holds earlier work: go on with it instead of starting one.</param>
+/// <param name="Fresh">When continuing, start a new conversation instead of taking up the saved one.</param>
+internal sealed record ImplementRequest(
+    string Zone, FileInfo Brief, string Provider, DirectoryInfo Workspace, string BaseReference, string? ReviewProvider, bool Continuing = false, bool Fresh = false);
+
+/// <summary>
+/// An implementer's run, new (<c>vise run</c>) or going on with a session's work (<c>vise continue</c>): the work lives in
+/// the session's layer of changes over the live workspace, the gates decide when "done" is accepted, and the conversation is
+/// kept for the next run.
+/// </summary>
+internal static class ImplementRun
+{
+    private const string FinalSnapshotMessage = "Work left unsnapshotted at the end of the run";
+    private const string ConversationFile = "conversation.jsonl";
+    private const string Unreviewed = "unreviewed";
+    private const int UnreviewedExit = 3;
+
+    public static async Task<int> RunAsync(ImplementRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.Brief.Exists)
+        {
+            throw new ConfigException($"no brief file {request.Brief.FullName}");
+        }
+
+        var project = new ProjectPaths(request.Workspace.FullName);
+        var sessionDir = project.SessionDir(request.Zone);
+        var exists = SessionFile.Exists(sessionDir);
+        if (exists != request.Continuing)
+        {
+            throw new ConfigException(request.Continuing
+                ? $"no session '{request.Zone}' to continue; start it with vise run"
+                : $"session '{request.Zone}' already exists; choose another zone, or vise continue it");
+        }
+
+        var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
+        var info = request.Continuing ? SessionFile.Load(sessionDir) : null;
+        var revision = info?.BaseRevision ?? await vcs.ResolveAsync(request.BaseReference, cancellationToken);
+        var localChanges = await vcs.LocalChangesAsync(cancellationToken);
+
+        using var runner = new AgentRunner(request.Provider, sessionDir);
+        if (localChanges.Count > 0)
+        {
+            runner.Warn($"the workspace has {localChanges.Count} uncommitted change(s); a file the agent changes carries them into its commit");
+        }
+
+        var config = ProjectConfigLoader.Load(project.ViseDir);
+        var opened = SessionContext.Open(project, config, sessionDir, vcs, revision, runner, cancellationToken);
+        var session = opened.Session;
+        if (info is null)
+        {
+            SessionFile.Save(sessionDir, new SessionInfo(request.Zone, "implement", vcs.Name, project.Root, request.BaseReference, revision, DateTimeOffset.UtcNow));
+        }
+
+        var environment = Environments.Create(project, config, sessionDir, runner.Warn);
+        var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
+        var context = opened.Tools;
+        var code = opened.Code;
+        ITool[] tools = [.. ToolSets.Implement(context, session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
+        var prompts = new ProjectPrompts(project, config, runner);
+        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts);
+
+        if (tests is null)
+        {
+            runner.Warn("the project configures no tests (.vise/vise.json): done is accepted without a full run");
+        }
+
+        var reviewListed = config.Gates.Contains(Reviews.GateName);
+        if (reviewListed && review is null)
+        {
+            runner.Warn("no reviewer provider (review.provider in .vise/vise.json or --review-provider): the work will end unreviewed");
+        }
+
+        var conversation = new ConversationLog(Path.Combine(sessionDir, ConversationFile));
+        var history = request.Continuing && !request.Fresh ? conversation.Load() : [];
+        if (request.Continuing && request.Fresh && conversation.Exists)
+        {
+            File.Move(conversation.Path, Path.Combine(sessionDir, $"conversation-{DateTime.Now:yyyyMMdd-HHmmss}.jsonl"));
+        }
+
+        var brief = prompts.Brief(request.Brief);
+        var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
+            new DoNotTouchGate(brief, session, code));
+        var task = !request.Continuing ? brief
+            : history.Count > 0 ? Rework(brief)
+            : GoOn(brief, session.Files.Changes().Keys);
+        if (tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, cancellationToken) is { } baseCheck)
+        {
+            task += "\n\n" + baseCheck;
+        }
+
+        var result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
+            tools, ToolAccess.Write, cancellationToken, gates, conversation, history);
+
+        // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
+        session.SnapshotIfChanged(FinalSnapshotMessage);
+        var drift = session.Files.BaseDrift();
+        if (drift.Count > 0)
+        {
+            runner.Warn($"changed in the workspace while the agent worked on them: {string.Join(", ", drift)}");
+        }
+
+        var status = result.Status switch
+        {
+            AgentStatus.Failed => "fail",
+            AgentStatus.Blocked => "blocked",
+            _ => FinalReport.Status(result.Text) switch { ReportStatus.Done => "ok", ReportStatus.Blocked => "blocked", _ => "unreported" },
+        };
+
+        // ok means the review is green too; a listed review that never gave a usable answer leaves the work unreviewed.
+        if (status == "ok" && reviewListed && review?.State is not ReviewState.Green)
+        {
+            status = Unreviewed;
+        }
+
+        var snapshots = WorkSessions.Snapshots(sessionDir).All().Count - 1;
+        List<string> lines = [$"SNAPSHOTS: {snapshots}", $"CHANGED FILES: {session.Files.Changes().Count}"];
+        if (review is not null)
+        {
+            lines.AddRange(review.Lines);
+            lines.Add($"REVIEW COST: {review.CostUsd:0.0000} USD");
+        }
+
+        await runner.FinishAsync(status, result, lines, cancellationToken);
+        return status switch { "ok" => 0, Unreviewed => UnreviewedExit, _ => 1 };
+    }
+
+    // The saved conversation is above the task: the agent knows its work, and checks it once more before done.
+    private static string Rework(string brief) =>
+        "# Rework\n\nYour earlier conversation on this work is above. Do what follows, then give the same final report.\n\n"
+        + brief + "\n\n" + PromptLibrary.FindWrong.Replace("the work already in this session", "your work before you report done", StringComparison.Ordinal);
+
+    // A new conversation on work someone else did: say so, or the model takes the brief for a blank start.
+    private static string GoOn(string brief, IEnumerable<string> changed) =>
+        brief + "\n\n# The work as you find it\n\nThis session already holds earlier work by another implementer, whose conversation you "
+        + $"do not have. It changes: {string.Join(", ", changed.Take(30))}. Read it first (changes shows the diff against the base). "
+        + "The brief above is what is still to do on top of it; keep what was done only where the check below shows it right.\n\n"
+        + PromptLibrary.FindWrong;
+}

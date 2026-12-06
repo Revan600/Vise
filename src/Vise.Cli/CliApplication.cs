@@ -12,6 +12,8 @@ public static class CliApplication
         root.Subcommands.Add(InitCommand.Create());
         root.Subcommands.Add(ResearchCommand.Create());
         root.Subcommands.Add(RunCommand.Create());
+        root.Subcommands.Add(ContinueCommand.Create());
+        root.Subcommands.Add(ReviewCommand.Create());
         root.Subcommands.Add(PublishCommand.Create());
         return root;
     }

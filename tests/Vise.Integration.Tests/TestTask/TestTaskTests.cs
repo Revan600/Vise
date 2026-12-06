@@ -105,6 +105,53 @@ public sealed class TestTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Continue_takes_up_the_saved_conversation_and_fresh_starts_a_new_one_on_the_work()
+    {
+        using var shop = ShopRepository.Create(new JsonObject { ["tests"] = ShopRepository.Tests(Python) });
+        Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
+        shop.Repo.Commit();
+        using var reviewer = new ScriptedModelServer(Reviewer);
+        string[] Args(string command, string zone, params string[] more) =>
+            [command, "--zone", zone, "--brief", Path.Combine(shop.Root, "brief.md"), "--provider", Provider, "--review-provider", ReviewProvider, "--workspace", shop.Root, .. more];
+
+        // The first implementer looks, edits, then gives up.
+        using (var first = new ScriptedModelServer(
+            [
+                ScriptedModelServer.ToolCall("a1", "grep", new JsonObject { ["pattern"] = "def bulk_discount" }),
+                ScriptedModelServer.ToolCall("a2", "edit", new JsonObject
+                {
+                    ["path"] = ShopRepository.DefectiveFile, ["old_string"] = ShopRepository.Defect, ["new_string"] = ShopRepository.Fix,
+                }),
+                ScriptedModelServer.Text("Not sure the rule is right.\nSTATUS: blocked"),
+            ]))
+        {
+            Providers(first.Url, reviewer.Url);
+            Assert.Equal(1, await Vise(Args("run", "task")));
+        }
+
+        // The rework takes the conversation up: the first calls are in its history.
+        using (var rework = new ScriptedModelServer([ScriptedModelServer.Text("Checked by cases.\nSTATUS: done")]))
+        {
+            Providers(rework.Url, reviewer.Url);
+            var exit = await Vise(Args("continue", "task"));
+            var request = rework.Requests[0];
+            Assert.True(exit == 0, $"continue exited {exit}");
+            Assert.Contains("def bulk_discount", request, StringComparison.Ordinal);
+            Assert.Contains("# Rework", request, StringComparison.Ordinal);
+            Assert.Contains("your work before you report done", request, StringComparison.Ordinal);
+        }
+
+        // A fresh conversation knows only the work as it finds it.
+        using var fresh = new ScriptedModelServer([ScriptedModelServer.Text("STATUS: blocked")]);
+        Providers(fresh.Url, reviewer.Url);
+        await Vise(Args("continue", "task", "--fresh"));
+        Assert.DoesNotContain("def bulk_discount\"", fresh.Requests[0], StringComparison.Ordinal);
+        Assert.Contains("# The work as you find it", fresh.Requests[0], StringComparison.Ordinal);
+        Assert.Contains(ShopRepository.DefectiveFile, fresh.Requests[0], StringComparison.Ordinal);
+        Assert.Contains("How to check the work already in this session", fresh.Requests[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Reference_trees_are_found_and_read_under_ext()
     {
         var library = Directory.CreateTempSubdirectory("vise-tree-").FullName;

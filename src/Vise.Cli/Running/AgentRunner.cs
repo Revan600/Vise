@@ -34,21 +34,26 @@ internal sealed class AgentRunner : IDisposable
         started = time.GetTimestamp();
     }
 
+    /// <param name="conversation">Where the conversation is kept as it grows, for a later run to go on with it.</param>
+    /// <param name="history">The earlier conversation the task continues.</param>
     public Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
-        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null) =>
-        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates);
+        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null) =>
+        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
-        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false)
+        IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null)
     {
         var model = new ModelClientFactory(http, new RetryPolicy(), Warn).Create(settings, apiKey);
         events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, settings.Name, settings.Model));
         try
         {
-            return await new AgentLoop(model, tools, events, time, gates, gateEveryAnswer).RunAsync(system, task, cancellationToken);
+            return await new AgentLoop(model, tools, events, time, gates, gateEveryAnswer)
+                .RunAsync(system, task, cancellationToken, history, conversation is null ? null : conversation.Append);
         }
         catch (Abstractions.Models.ProviderException e)
         {

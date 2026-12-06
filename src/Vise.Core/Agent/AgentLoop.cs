@@ -21,9 +21,19 @@ public sealed class AgentLoop(
     private const string EmptyReplyNudge =
         "Your reply had neither text nor tool calls. Continue the work with your tools, or give the final document.";
 
-    public async Task<AgentResult> RunAsync(string system, string task, CancellationToken cancellationToken)
+    /// <param name="history">An earlier conversation of the same work, which the task continues.</param>
+    /// <param name="record">Receives every message the conversation gains, the task first, to keep it for a later run.</param>
+    public async Task<AgentResult> RunAsync(
+        string system, string task, CancellationToken cancellationToken, IReadOnlyList<ChatMessage>? history = null, Action<ChatMessage>? record = null)
     {
-        var messages = new List<ChatMessage> { ChatMessage.UserText(task) };
+        var messages = new List<ChatMessage>(history ?? []);
+        void Keep(ChatMessage message)
+        {
+            messages.Add(message);
+            record?.Invoke(message);
+        }
+
+        Keep(ChatMessage.UserText(task));
         var usage = new TokenUsage(0, 0, 0, 0, 0);
         var cost = 0d;
         var nudges = 0;
@@ -36,12 +46,12 @@ public sealed class AgentLoop(
             var u = reply.Usage;
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
                 reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
-            messages.Add(new ChatMessage(ChatRole.Assistant, reply.Content));
+            Keep(new ChatMessage(ChatRole.Assistant, reply.Content));
 
             var calls = reply.Content.OfType<ToolUseBlock>().ToList();
             if (calls.Count > 0)
             {
-                messages.Add(new ChatMessage(ChatRole.User, await RunToolsAsync(step, calls, cancellationToken)));
+                Keep(new ChatMessage(ChatRole.User, await RunToolsAsync(step, calls, cancellationToken)));
                 continue;
             }
 
@@ -59,7 +69,7 @@ public sealed class AgentLoop(
 
                     if (refusal is not null)
                     {
-                        messages.Add(ChatMessage.UserText(refusal));
+                        Keep(ChatMessage.UserText(refusal));
                         continue;
                     }
                 }
@@ -73,7 +83,7 @@ public sealed class AgentLoop(
             }
 
             events.Write(new RunWarning(time.GetUtcNow(), "empty reply, nudged"));
-            messages.Add(ChatMessage.UserText(EmptyReplyNudge));
+            Keep(ChatMessage.UserText(EmptyReplyNudge));
         }
     }
 

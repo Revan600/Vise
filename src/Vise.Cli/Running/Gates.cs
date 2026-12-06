@@ -11,9 +11,13 @@ namespace Vise.Cli.Running;
 /// <summary>The gates a project's configuration lists, in its order.</summary>
 internal static class Gates
 {
+    private const string DoNotTouch = "do-not-touch";
+
     /// <param name="review">The review gate, or null when there is no reviewer: a listed review is then skipped and the run ends unreviewed.</param>
+    /// <param name="doNotTouch">The check of what the brief says not to touch, or null without a brief.</param>
     public static IReadOnlyList<IDoneGate> Create(
-        ProjectPaths project, ProjectConfig config, TestRunner? runner, IWorkChanges work, string baseKey, Review.ReviewGate? review = null)
+        ProjectPaths project, ProjectConfig config, TestRunner? runner, IWorkChanges work, string baseKey, Review.ReviewGate? review = null,
+        Review.DoNotTouchGate? doNotTouch = null)
     {
         var gates = new List<IDoneGate>();
         foreach (var name in config.Gates)
@@ -32,13 +36,18 @@ internal static class Gates
                     break;
                 case "test-changes":
                     break;
+                case DoNotTouch when doNotTouch is not null:
+                    gates.Add(doNotTouch);
+                    break;
+                case DoNotTouch:
+                    break;
                 case Reviews.GateName when review is not null:
                     gates.Add(review);
                     break;
                 case Reviews.GateName:
                     break;
                 default:
-                    throw new ConfigException($"unknown gate '{name}' in .vise/vise.json; known: full-run, test-changes, {Reviews.GateName}");
+                    throw new ConfigException($"unknown gate '{name}' in .vise/vise.json; known: full-run, test-changes, {DoNotTouch}, {Reviews.GateName}");
             }
         }
 
