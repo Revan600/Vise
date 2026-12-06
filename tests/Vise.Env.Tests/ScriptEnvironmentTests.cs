@@ -47,6 +47,38 @@ public sealed class ScriptEnvironmentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_script_that_reads_nothing_and_exits_does_not_break_the_run()
+    {
+        var large = Enumerable.Range(0, 200).Select(i => Command(new string('x', 2000) + i)).ToList();
+
+        var ran = (await Environment("python -c \"import sys; sys.exit(4)\"")
+            .RunAsync(new Dictionary<string, byte[]?>(), large, Path.Combine(state.Root, "results"), Token)).Commands;
+
+        Assert.Equal(4, Assert.Single(ran).ExitCode);
+    }
+
+    [Fact]
+    public async Task A_value_with_a_shell_character_is_never_put_into_the_command_line()
+    {
+        var environment = new ScriptEnvironment("a&calc", "python -c \"print({environment})\"", project.Root, "zone-7", Path.Combine(state.Root, "runs"));
+
+        var ran = (await environment.RunAsync(new Dictionary<string, byte[]?>(), [Command("x")], Path.Combine(state.Root, "results"), Token)).Commands;
+
+        var result = Assert.Single(ran);
+        Assert.False(result.Succeeded);
+        Assert.Contains("{environment} would put 'a&calc' into the command line", result.Tail);
+    }
+
+    [Fact]
+    public async Task A_change_out_of_the_area_is_refused_before_anything_runs()
+    {
+        var changes = new Dictionary<string, byte[]?> { ["../escape.txt"] = [1] };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Environment($"python \"{Script}\"").RunAsync(changes, [Command("x")], Path.Combine(state.Root, "results"), Token));
+        Assert.False(File.Exists(Path.Combine(state.Root, "runs", "escape.txt")));
+    }
+
+    [Fact]
     public async Task A_script_that_fails_is_reported_as_a_failed_command()
     {
         var ran = (await Environment("python -c \"import sys; print('broken', file=sys.stderr); sys.exit(3)\"")

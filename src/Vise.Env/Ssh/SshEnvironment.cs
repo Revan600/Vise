@@ -98,7 +98,8 @@ public sealed class SshEnvironment(
 
         var current = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         var deleted = 0;
-        foreach (var path in synced.Keys.Where(p => !current.Contains(p)))
+        // The manifest lies on the remote machine: a path in it that leads out of the area is never deleted.
+        foreach (var path in synced.Keys.Where(p => !current.Contains(p) && AreaPath.IsInside(p)))
         {
             var full = SftpTree.Join(connection.Area, path);
             if (connection.Files.Exists(full))

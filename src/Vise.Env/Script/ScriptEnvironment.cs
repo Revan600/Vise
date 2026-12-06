@@ -41,7 +41,7 @@ public sealed partial class ScriptEnvironment(string name, string commandLine, s
         var changesDirectory = Path.Combine(run, "changes");
         foreach (var (path, content) in changes.Where(c => c.Value is not null))
         {
-            var full = Path.Combine(changesDirectory, path.Replace('/', Path.DirectorySeparatorChar));
+            var full = Path.Combine(changesDirectory, Areas.AreaPath.Checked(path).Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             await File.WriteAllBytesAsync(full, content!, cancellationToken);
         }
@@ -57,13 +57,24 @@ public sealed partial class ScriptEnvironment(string name, string commandLine, s
             resultsDirectory);
         var limit = commands.Aggregate(Margin, (total, c) => total + c.Timeout);
         var started = Stopwatch.StartNew();
-        var line = commandLine
-            .Replace("{session}", session, StringComparison.Ordinal)
-            .Replace("{environment}", name, StringComparison.Ordinal)
-            .Replace("{project}", projectRoot, StringComparison.Ordinal)
-            .Replace("{run}", run, StringComparison.Ordinal)
-            .Replace("{changes}", changesDirectory, StringComparison.Ordinal)
-            .Replace(CommandPlaceholders.Results, resultsDirectory, StringComparison.Ordinal);
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["{session}"] = session,
+            ["{environment}"] = name,
+            ["{project}"] = projectRoot,
+            ["{run}"] = run,
+            ["{changes}"] = changesDirectory,
+            [CommandPlaceholders.Results] = resultsDirectory,
+        };
+        if (values.FirstOrDefault(v => ShellCharacter().IsMatch(v.Value)) is { Key: not null } unsafeValue)
+        {
+            return [new CommandResult(commandLine, -1, CommandEnd.Exited,
+                $"{unsafeValue.Key} would put '{unsafeValue.Value}' into the command line, and it holds a character the shell reads: move or rename the folder",
+                Path.Combine(run, "script.log"), started.Elapsed)];
+        }
+
+        // One pass: a value that holds another placeholder's name is not replaced again.
+        var line = PlaceholderPattern().Replace(commandLine, m => values.TryGetValue(m.Value, out var value) ? value : m.Value);
         var (exit, output, error) = await InvokeAsync(line, JsonSerializer.Serialize(request, ScriptProtocolJsonContext.Default.ScriptRunRequest), limit, cancellationToken);
         var response = Parse(output);
         if (exit != 0 || response is null)
@@ -101,8 +112,16 @@ public sealed partial class ScriptEnvironment(string name, string commandLine, s
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"could not start {line}");
         var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var error = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.StandardInput.WriteAsync(request);
-        process.StandardInput.Close();
+        try
+        {
+            await process.StandardInput.WriteAsync(request.AsMemory(), cancellationToken);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // The script stopped reading (it exited early): its exit code and output say why.
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(limit);
         try
@@ -111,11 +130,23 @@ public sealed partial class ScriptEnvironment(string name, string commandLine, s
         }
         catch (OperationCanceledException)
         {
-            process.Kill(entireProcessTree: true);
+            Kill(process);
             throw;
         }
 
         return (process.ExitCode, await output, await error);
+    }
+
+    private static void Kill(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
+        {
+            // It has exited already, or a part of its tree could not be stopped: nothing more to do here.
+        }
     }
 
     // The response is the last line of standard output that holds a JSON object, so a script may log before it.
@@ -143,4 +174,8 @@ public sealed partial class ScriptEnvironment(string name, string commandLine, s
 
     [GeneratedRegex(@"(?<!\$)\{[a-z]+\}")]
     private static partial Regex PlaceholderPattern();
+
+    // Characters cmd or sh would read in a value put into the command line as it is.
+    [GeneratedRegex("[\"'`$;&|<>%^\\r\\n]")]
+    private static partial Regex ShellCharacter();
 }

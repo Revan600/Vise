@@ -81,7 +81,8 @@ public static class SftpTree
                 continue;
             }
 
-            if (entry.IsDirectory)
+            // A link goes as a link: what it points at is not the area's to delete.
+            if (entry.IsDirectory && !entry.IsSymbolicLink)
             {
                 DeleteTree(sftp, entry.FullName);
             }
@@ -106,9 +107,15 @@ public static class SftpTree
             }
 
             var local = Path.Combine(localDirectory, entry.Name);
-            if (entry.IsDirectory)
+            if (entry.IsDirectory && !entry.IsSymbolicLink)
             {
                 Download(sftp, entry.FullName, local);
+                continue;
+            }
+
+            // Only plain files come back: a link could hand over a file from anywhere on the remote machine.
+            if (!entry.IsRegularFile || entry.IsSymbolicLink)
+            {
                 continue;
             }
 
