@@ -124,6 +124,8 @@ public sealed class TestTaskTests : IDisposable
         var requests = model.Requests;
         Assert.True(exit == 0, $"vise run exited {exit}; the model saw:\n{(requests.Count > 0 ? requests[^1][^Math.Min(3000, requests[^1].Length)..] : "nothing")}");
         Assert.Equal(Agent.Length, requests.Count);
+        Assert.Contains("BASE CHECK", requests[0], StringComparison.Ordinal);
+        Assert.Contains("DiscountTests", requests[0], StringComparison.Ordinal);
         Assert.Contains(ShopRepository.DefectiveFile, requests[1], StringComparison.Ordinal);
         Assert.Contains("RESULT: fail", requests[3], StringComparison.Ordinal);
         Assert.Contains("test_the_bulk_quantity_gets_the_discount", requests[3], StringComparison.Ordinal);

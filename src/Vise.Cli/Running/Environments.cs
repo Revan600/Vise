@@ -44,7 +44,10 @@ internal static class Environments
             case LocalKind:
                 var area = new BuildArea(new LocalAreaFiles(BuildAreaRoot(project, config)), new FileLock(Path.Combine(StateDirectory(project, config), "lock")),
                     Journal(project, config), WorkSessions.Objects(project));
-                return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify);
+                var sources = settings.WatchSources
+                    ? new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "sources.bin"))
+                    : null;
+                return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify, sources);
             case ScriptKind:
                 return new ScriptEnvironment(config.Environment, Script(config, settings), project.Root, Path.GetFileName(sessionDir), commands);
             case SshKind:

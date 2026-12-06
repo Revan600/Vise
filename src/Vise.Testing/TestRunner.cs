@@ -16,7 +16,11 @@ public enum TestRunState
 }
 
 /// <param name="Command">The command the verdict rests on: the failing build, or the test command.</param>
-public sealed record TestRun(TestRunState State, TestOutcomes Outcomes, CommandResult? Command, string Reason);
+/// <param name="Written">Source files the build or tests wrote: path to content, or null when deleted.</param>
+public sealed record TestRun(TestRunState State, TestOutcomes Outcomes, CommandResult? Command, string Reason)
+{
+    public IReadOnlyDictionary<string, byte[]?> Written { get; init; } = new Dictionary<string, byte[]?>();
+}
 
 /// <summary>Builds and tests the work in an environment, with the project's commands and result format.</summary>
 public sealed class TestRunner(ProjectConfig config, IEnvironment environment, string resultsRoot)
@@ -44,7 +48,12 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
         var testCommand = tests.Command.Replace("{selection}", Selection(tests, selection), StringComparison.Ordinal);
         commands.Add(Spec(testCommand, tests.TimeoutMinutes, tests.SilenceMinutes));
 
-        var ran = await environment.RunAsync(changes, commands, results, cancellationToken);
+        var run = await environment.RunAsync(changes, commands, results, cancellationToken);
+        return await VerdictAsync(tests, build, run.Commands, results, cancellationToken) with { Written = run.Written };
+    }
+
+    private async Task<TestRun> VerdictAsync(TestConfig tests, bool build, IReadOnlyList<CommandResult> ran, string results, CancellationToken cancellationToken)
+    {
         var last = ran[^1];
         if (build && config.Build is not null && ran.Count == 1 && !last.Succeeded)
         {

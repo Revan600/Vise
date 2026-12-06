@@ -33,7 +33,7 @@ public sealed class ShopRepository : IDisposable
         The shop's rule (`shop/pricing/discount.py`, module docstring): an order of {BulkQuantity} or more items of one
         kind gets the bulk rate off. Customers report that an order of exactly {BulkQuantity} pays full price.
 
-        Find the cause, fix it, and show with `run_tests` that the discount tests pass. Do not change the tests.
+        Find the cause, fix it, and show with `run_tests` that `DiscountTests` pass. Do not change the tests.
         """;
 
     /// <summary>The interpreter this machine runs Python with, or null without one.</summary>

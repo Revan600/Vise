@@ -46,6 +46,30 @@ public class ParserTests
     }
 
     [Fact]
+    public void Xunit_xml_reads_passes_and_failures_with_their_messages()
+    {
+        using var results = new TempWorkspace().With("results.xml", """
+            <assemblies><assembly name="Shop.Tests.dll"><collection name="c">
+              <test name="Shop.Tests.PriceTests.Adds" type="Shop.Tests.PriceTests" method="Adds" result="Pass" time="0.01" />
+              <test name="Shop.Tests.PriceTests.Bulk(quantity: 10)" type="Shop.Tests.PriceTests" method="Bulk" result="Fail" time="0.02">
+                <failure exception-type="Xunit.Sdk.EqualException"><message><![CDATA[Assert.Equal() Failure
+            Expected: 0.1
+            Actual:   0]]></message><stack-trace>at ...</stack-trace></failure>
+              </test>
+              <test name="Shop.Tests.PriceTests.Later" type="Shop.Tests.PriceTests" method="Later" result="Skip"><reason>later</reason></test>
+            </collection></assembly></assemblies>
+            """);
+
+        var outcomes = new XunitParser("*.xml").Parse(results.Root, "");
+
+        Assert.Equal(["Shop.Tests.PriceTests.Adds"], outcomes.Passed);
+        var failure = Assert.Single(outcomes.Failed);
+        Assert.Equal("Shop.Tests.PriceTests.Bulk(quantity: 10)", failure.Name);
+        Assert.StartsWith("Assert.Equal() Failure", failure.Message);
+        Assert.Contains("Actual:   0", failure.Message);
+    }
+
+    [Fact]
     public void Lines_reads_go_test_verbose_output_with_project_patterns()
     {
         const string output = "=== RUN   TestAdd\n--- PASS: TestAdd (0.00s)\n=== RUN   TestAvg\n--- FAIL: TestAvg (0.00s)\nFAIL\n";

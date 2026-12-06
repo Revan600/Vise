@@ -22,6 +22,7 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work) : ITool
     {
         var names = (input["tests"] as JsonArray)?.Select(n => n?.ToString() ?? "").Where(n => n.Length > 0).ToList() ?? [];
         var run = await runner.RunAsync(work.PendingChanges(), names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
-        return run.State == TestRunState.Passed ? ToolOutcome.Ok(TestRunText.Format(run)) : ToolOutcome.Error(TestRunText.Format(run));
+        var text = TestRunText.Format(run) + TestRunText.Adopted(run, work);
+        return run.State == TestRunState.Passed ? ToolOutcome.Ok(text) : ToolOutcome.Error(text);
     }
 }

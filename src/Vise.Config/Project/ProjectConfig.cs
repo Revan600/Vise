@@ -50,6 +50,12 @@ public sealed record EnvironmentConfig
     public string BuildArea { get; set; } = ".";
 
     /// <summary>
+    /// For <c>local</c>: compare the area's files before and after each run, so source files a build writes (code
+    /// generators) go into the work; costs a walk over the area's files per run.
+    /// </summary>
+    public bool WatchSources { get; set; } = true;
+
+    /// <summary>
     /// For <c>script</c>: how to start the environment script, run from the project root; <c>{session}</c>,
     /// <c>{environment}</c>, <c>{project}</c>, <c>{run}</c>, <c>{changes}</c> and <c>{results}</c> become this run's values.
     /// </summary>
@@ -95,6 +101,9 @@ public sealed record TestConfig
 
     public double SilenceMinutes { get; set; } = 10;
 
+    /// <summary>Before the agent starts, run on the base the tests the brief names in inline code, and tell the agent how they did.</summary>
+    public bool BaseCheck { get; set; } = true;
+
     /// <summary>Globs of test files: changes to their assertions are checked against the base.</summary>
     public List<string> Files { get; set; } = [];
 
@@ -116,7 +125,7 @@ public sealed record SelectionConfig
 
 public sealed record ResultsConfig
 {
-    /// <summary><c>trx</c>, <c>junit</c>, <c>lines</c> (pass and fail lines in the output) or <c>exit-code</c>.</summary>
+    /// <summary><c>trx</c>, <c>junit</c>, <c>xunit</c>, <c>lines</c> (pass and fail lines in the output) or <c>exit-code</c>.</summary>
     public string Format { get; set; } = "exit-code";
 
     /// <summary>Glob of result files under <c>{results}</c>, for file formats.</summary>

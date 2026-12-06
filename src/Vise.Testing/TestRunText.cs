@@ -8,6 +8,18 @@ public static class TestRunText
     public const int MaxFailures = 30;
     public const int MaxMessageChars = 600;
 
+    /// <summary>Takes the files the build wrote into the work and says so; empty when it wrote none.</summary>
+    public static string Adopted(TestRun run, Abstractions.Work.IWorkChanges work)
+    {
+        if (run.Written.Count == 0)
+        {
+            return "";
+        }
+
+        work.Adopt(run.Written);
+        return $"The build wrote these files, which are now part of your work: {string.Join(", ", run.Written.Keys.Order(StringComparer.Ordinal))}\n";
+    }
+
     public static string Format(TestRun run)
     {
         var text = new StringBuilder();

@@ -26,4 +26,7 @@ public interface IWorkChanges
 
     /// <summary>Drops the work's change to a path, which reads from the workspace again; false when the work never touched it.</summary>
     bool Restore(string path);
+
+    /// <summary>Takes files something else wrote (a build's code generator) into the work: path to content, or null to delete.</summary>
+    void Adopt(IReadOnlyDictionary<string, byte[]?> files);
 }

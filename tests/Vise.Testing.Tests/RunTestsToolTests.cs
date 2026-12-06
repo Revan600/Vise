@@ -20,12 +20,12 @@ public sealed class RunTestsToolTests : IDisposable
 
         public string Name => "recording";
 
-        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+        public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
         {
             Commands.Add(commands[^1].Command);
             var log = Path.Combine(temp.Root, $"{Commands.Count}.log");
             File.WriteAllText(log, "");
-            return Task.FromResult<IReadOnlyList<CommandResult>>([new CommandResult(commands[^1].Command, 0, CommandEnd.Exited, "", log, TimeSpan.Zero)]);
+            return Task.FromResult(EnvironmentRun.Of([new CommandResult(commands[^1].Command, 0, CommandEnd.Exited, "", log, TimeSpan.Zero)]));
         }
     }
 

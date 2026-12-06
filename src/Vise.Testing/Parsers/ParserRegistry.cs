@@ -16,9 +16,10 @@ public static class ParserRegistry
         {
             "trx" => new TrxParser(files.Length > 0 ? files : "**/*.trx"),
             "junit" => new JUnitParser(files.Length > 0 ? files : "**/*.xml"),
+            "xunit" => new XunitParser(files.Length > 0 ? files : "**/*.xml"),
             "lines" => new LinesParser(results.PassPattern, results.FailPattern),
             ExitCode => null,
-            var other => throw new ConfigException($"unknown test result format '{other}'; known: trx, junit, lines, {ExitCode}"),
+            var other => throw new ConfigException($"unknown test result format '{other}'; known: trx, junit, xunit, lines, {ExitCode}"),
         };
     }
 }

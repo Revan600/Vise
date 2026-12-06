@@ -19,7 +19,7 @@ public sealed class TestRunnerTests : IDisposable
 
         public string Name => "fake";
 
-        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+        public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
         {
             var results = new List<CommandResult>();
             foreach (var command in commands)
@@ -36,7 +36,7 @@ public sealed class TestRunnerTests : IDisposable
                 }
             }
 
-            return Task.FromResult<IReadOnlyList<CommandResult>>(results);
+            return Task.FromResult(EnvironmentRun.Of(results));
         }
     }
 

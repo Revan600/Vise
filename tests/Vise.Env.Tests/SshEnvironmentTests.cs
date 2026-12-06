@@ -68,9 +68,9 @@ public sealed class SshEnvironmentTests : IDisposable
         var results = Path.Combine(state, "results");
         var changes = new Dictionary<string, byte[]?> { ["a.txt"] = "w"u8.ToArray(), ["new/b.txt"] = "b"u8.ToArray(), ["gone.txt"] = null };
 
-        var ran = await Environment(Settings).RunAsync(changes,
+        var ran = (await Environment(Settings).RunAsync(changes,
             [Command("cat a.txt new/b.txt"), Command("test ! -e gone.txt"), Command("mkdir -p {results}/x && echo r > {results}/x/r.xml")],
-            results, Token);
+            results, Token)).Commands;
 
         Assert.All(ran, r => Assert.True(r.Succeeded, r.Tail));
         Assert.Equal("wb", ran[0].Tail.Replace("\n", "", StringComparison.Ordinal));
@@ -84,8 +84,8 @@ public sealed class SshEnvironmentTests : IDisposable
     {
         Seed(("keep.txt", "k"));
 
-        var ran = await Environment(Settings).RunAsync(new Dictionary<string, byte[]?>(),
-            [Command("sh -c 'sleep 6173' & sleep 6173", timeoutSeconds: 2)], Path.Combine(state, "results"), Token);
+        var ran = (await Environment(Settings).RunAsync(new Dictionary<string, byte[]?>(),
+            [Command("sh -c 'sleep 6173' & sleep 6173", timeoutSeconds: 2)], Path.Combine(state, "results"), Token)).Commands;
 
         Assert.Equal(CommandEnd.TimedOut, Assert.Single(ran).End);
         Assert.Equal("0", Remote("pgrep -u \"$(id -u)\" -f 'sleep 617[3]' | wc -l").Trim());
@@ -94,8 +94,8 @@ public sealed class SshEnvironmentTests : IDisposable
     [Fact]
     public async Task A_host_key_other_than_the_pinned_one_is_refused()
     {
-        var ran = await Environment(Settings with { HostKey = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" })
-            .RunAsync(new Dictionary<string, byte[]?>(), [Command("true")], Path.Combine(state, "results"), Token);
+        var ran = (await Environment(Settings with { HostKey = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" })
+            .RunAsync(new Dictionary<string, byte[]?>(), [Command("true")], Path.Combine(state, "results"), Token)).Commands;
 
         var result = Assert.Single(ran);
         Assert.False(result.Succeeded);

@@ -35,10 +35,10 @@ public sealed class ScriptEnvironmentTests : IDisposable
         var results = Path.Combine(state.Root, "results");
         var changes = new Dictionary<string, byte[]?> { ["a.txt"] = Encoding.UTF8.GetBytes("work"), ["gone.txt"] = null };
 
-        var ran = await Environment($"python \"{Script}\"").RunAsync(changes,
+        var ran = (await Environment($"python \"{Script}\"").RunAsync(changes,
             [Command(Print("a.txt")), Command(OperatingSystem.IsWindows() ? "if exist gone.txt (exit 1) else (echo gone)" : "test ! -e gone.txt && echo gone"),
              Command("python -c \"open(r'{results}/r.xml','w').write('<x/>')\"")],
-            results, Token);
+            results, Token)).Commands;
 
         Assert.All(ran, r => Assert.True(r.Succeeded, r.Tail));
         Assert.Contains("work", ran[0].Tail);
@@ -49,8 +49,8 @@ public sealed class ScriptEnvironmentTests : IDisposable
     [Fact]
     public async Task A_script_that_fails_is_reported_as_a_failed_command()
     {
-        var ran = await Environment("python -c \"import sys; print('broken', file=sys.stderr); sys.exit(3)\"")
-            .RunAsync(new Dictionary<string, byte[]?>(), [Command("anything")], Path.Combine(state.Root, "results"), Token);
+        var ran = (await Environment("python -c \"import sys; print('broken', file=sys.stderr); sys.exit(3)\"")
+            .RunAsync(new Dictionary<string, byte[]?>(), [Command("anything")], Path.Combine(state.Root, "results"), Token)).Commands;
 
         var result = Assert.Single(ran);
         Assert.False(result.Succeeded);
@@ -62,8 +62,8 @@ public sealed class ScriptEnvironmentTests : IDisposable
     {
         var results = Path.Combine(state.Root, "results");
 
-        var ran = await Environment($"python \"{Fixture("echo_args.py")}\" {{session}} {{environment}} \"{{results}}\"")
-            .RunAsync(new Dictionary<string, byte[]?>(), [Command("anything")], results, Token);
+        var ran = (await Environment($"python \"{Fixture("echo_args.py")}\" {{session}} {{environment}} \"{{results}}\"")
+            .RunAsync(new Dictionary<string, byte[]?>(), [Command("anything")], results, Token)).Commands;
 
         Assert.Equal($"zone-7 docker {results} | zone-7 docker", Assert.Single(ran).Tail);
     }

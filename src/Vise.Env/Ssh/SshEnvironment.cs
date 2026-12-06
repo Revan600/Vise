@@ -18,7 +18,12 @@ public sealed class SshEnvironment(
 
     public string Name => name;
 
-    public async Task<IReadOnlyList<CommandResult>> RunAsync(
+    // Files the commands write in the area are not reported: the area is not this machine's to compare.
+    public async Task<EnvironmentRun> RunAsync(
+        IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken) =>
+        EnvironmentRun.Of(await RunCommandsAsync(changes, commands, resultsDirectory, cancellationToken));
+
+    private async Task<IReadOnlyList<CommandResult>> RunCommandsAsync(
         IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
     {
         var started = time.GetTimestamp();

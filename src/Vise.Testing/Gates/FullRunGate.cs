@@ -24,9 +24,10 @@ public sealed class FullRunGate(TestRunner runner, IWorkChanges work, BaseFailur
         }
 
         var run = await runner.RunAsync(merged.Changes, [], build: true, cancellationToken);
+        var adopted = TestRunText.Adopted(run, work);
         if (run.State == TestRunState.Passed)
         {
-            return GateVerdict.Pass(run.Reason);
+            return GateVerdict.Pass(run.Reason + (adopted.Length > 0 ? "; " + adopted.Trim() : ""));
         }
 
         if (run.State != TestRunState.Failed)

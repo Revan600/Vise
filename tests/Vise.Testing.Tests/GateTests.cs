@@ -25,13 +25,13 @@ public sealed class GateTests : IDisposable
 
         public string Name => "scripted";
 
-        public Task<IReadOnlyList<CommandResult>> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
+        public Task<EnvironmentRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
         {
             var output = outputs[Runs++];
             var log = Path.Combine(temp.Root, $"{Runs}.log");
             File.WriteAllText(log, output);
             var exit = output.Contains("FAIL", StringComparison.Ordinal) ? 1 : 0;
-            return Task.FromResult<IReadOnlyList<CommandResult>>([new CommandResult(commands[^1].Command, exit, CommandEnd.Exited, output, log, TimeSpan.Zero)]);
+            return Task.FromResult(EnvironmentRun.Of([new CommandResult(commands[^1].Command, exit, CommandEnd.Exited, output, log, TimeSpan.Zero)]));
         }
     }
 

@@ -16,6 +16,15 @@ public sealed record CommandResult(string Command, int ExitCode, CommandEnd End,
     public bool Succeeded => End == CommandEnd.Exited && ExitCode == 0;
 }
 
+/// <param name="Written">
+/// Source files the commands themselves wrote (code generators, formatters), outside the applied changes and hidden
+/// folders: path to content, or null for a file they deleted. Empty where the environment cannot tell.
+/// </param>
+public sealed record EnvironmentRun(IReadOnlyList<CommandResult> Commands, IReadOnlyDictionary<string, byte[]?> Written)
+{
+    public static EnvironmentRun Of(IReadOnlyList<CommandResult> commands) => new(commands, new Dictionary<string, byte[]?>());
+}
+
 /// <summary>Where the work is built and tested: a build area the agent's changes are applied to for a while.</summary>
 public interface IEnvironment
 {
@@ -30,7 +39,7 @@ public interface IEnvironment
     /// A local folder: <c>{results}</c> in a command stands for the environment's own folder for result files, whose
     /// content ends up here when the commands are done.
     /// </param>
-    Task<IReadOnlyList<CommandResult>> RunAsync(
+    Task<EnvironmentRun> RunAsync(
         IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken);
 }
 

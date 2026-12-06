@@ -79,7 +79,13 @@ internal static class RunCommand
         }
 
         var prompts = new ProjectPrompts(project, config, runner);
-        var result = await runner.RunAsync(zone, "implement", prompts.System("implement", PromptLibrary.Implement), prompts.Brief(brief),
+        var task = prompts.Brief(brief);
+        if (tests is not null && await BaseCheck.RunAsync(task, config, code, tests, cancellationToken) is { } baseCheck)
+        {
+            task += "\n\n" + baseCheck;
+        }
+
+        var result = await runner.RunAsync(zone, "implement", prompts.System("implement", PromptLibrary.Implement), task,
             tools, ToolAccess.Write, cancellationToken, gates);
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.

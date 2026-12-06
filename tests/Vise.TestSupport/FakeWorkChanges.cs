@@ -33,4 +33,12 @@ public sealed class FakeWorkChanges : IWorkChanges
     public MergedWork MergeOntoLatestBase() => new(Pending, Conflicts);
 
     public bool Restore(string path) => Pending.Remove(path);
+
+    public void Adopt(IReadOnlyDictionary<string, byte[]?> files)
+    {
+        foreach (var (path, content) in files)
+        {
+            Pending[path] = content;
+        }
+    }
 }
