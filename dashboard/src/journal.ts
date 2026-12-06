@@ -20,7 +20,11 @@ export const KNOWN_TYPES = new Set([
   'seat',
   'seat_wait',
   'provider_switch',
+  'context_trim',
 ]);
+
+/** Tools that change the work; the first call of one is the run's first edit. */
+export const EDIT_TOOLS = new Set(['edit', 'write', 'replace_in_files', 'delete', 'rename', 'restore']);
 
 export type RunEvent = { type: string; ts: string } & Record<string, unknown>;
 
@@ -49,10 +53,21 @@ export interface JournalSummary {
   costUsd: number;
   tokens: Tokens;
   /** Cost and steps by the provider that served them. */
-  byProvider: Record<string, { costUsd: number; steps: number }>;
+  byProvider: Record<string, { costUsd: number; steps: number; tokens: Tokens }>;
   end: { status: string; wallMs: number; ts: string } | null;
+  /** Status of the last runner_end anywhere in the journal, as the bench reads it. */
+  lastEndStatus: string | null;
   warnings: number;
   switches: number;
+  modelMs: number;
+  /** Prompt size of each step: input + cache read + cache write tokens of its response. */
+  prompts: number[];
+  trims: { step: number; freed: number }[];
+  /** The providers in order and the step each took over at (0 before the first request). */
+  providerPath: { provider: string; step: number }[];
+  /** The seat taken last, null when the run has none on its current provider. */
+  seat: { provider: string; seat: number } | null;
+  firstEditStep: number | null;
 }
 
 export function newSummary(): JournalSummary {
@@ -74,8 +89,15 @@ export function newSummary(): JournalSummary {
     tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
     byProvider: {},
     end: null,
+    lastEndStatus: null,
     warnings: 0,
     switches: 0,
+    modelMs: 0,
+    prompts: [],
+    trims: [],
+    providerPath: [],
+    seat: null,
+    firstEditStep: null,
   };
 }
 
@@ -108,6 +130,7 @@ export function applyEvent(s: JournalSummary, e: RunEvent): void {
     s.mode = str(e.mode);
     s.provider = str(e.provider);
     s.model = str(e.model);
+    if (s.provider && s.providerPath.length === 0) s.providerPath.push({ provider: s.provider, step: 0 });
   }
   s.firstTs ??= e.ts;
   s.lastTs = e.ts;
@@ -123,13 +146,26 @@ export function applyEvent(s: JournalSummary, e: RunEvent): void {
       s.tokens.cacheWrite += num(e.cacheWriteTokens);
       s.tokens.output += num(e.outputTokens);
       s.servedBy = str(e.servedBy);
-      const p = (s.byProvider[s.provider ?? '?'] ??= { costUsd: 0, steps: 0 });
+      s.modelMs += num(e.modelMs);
+      s.prompts.push(num(e.inputTokens) + num(e.cacheReadTokens) + num(e.cacheWriteTokens));
+      const p = (s.byProvider[s.provider ?? '?'] ??= { costUsd: 0, steps: 0, tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } });
       p.costUsd += cost;
       p.steps++;
+      p.tokens.input += num(e.inputTokens);
+      p.tokens.cacheRead += num(e.cacheReadTokens);
+      p.tokens.cacheWrite += num(e.cacheWriteTokens);
+      p.tokens.output += num(e.outputTokens);
       break;
     }
     case 'tool_call':
       s.lastTool = str(e.tool);
+      if (s.firstEditStep === null && s.lastTool !== null && EDIT_TOOLS.has(s.lastTool)) s.firstEditStep = num(e.step);
+      break;
+    case 'seat':
+      s.seat = { provider: str(e.provider) ?? '?', seat: num(e.seat) };
+      break;
+    case 'context_trim':
+      s.trims.push({ step: num(e.step), freed: num(e.freedTokens) });
       break;
     case 'seat_wait':
       s.lastSeatProvider = str(e.provider);
@@ -145,9 +181,12 @@ export function applyEvent(s: JournalSummary, e: RunEvent): void {
       s.provider = str(e.to) ?? s.provider;
       s.model = str(e.model) ?? s.model;
       s.servedBy = null;
+      s.seat = null;
+      s.providerPath.push({ provider: s.provider ?? '?', step: num(e.step) });
       break;
     case 'runner_end':
       s.end = { status: str(e.status) ?? '?', wallMs: num(e.wallMs), ts: e.ts };
+      s.lastEndStatus = s.end.status;
       break;
   }
 }

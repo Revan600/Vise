@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import type { RunFile } from './contract.js';
-import { type JournalRef, discover, journalRef, reportPath } from './discover.js';
-import { HomeReader } from './home.js';
+import { type JournalRef, discover, journalRef, reportPath, ownRoots } from './discover.js';
+import { type HomeSnapshot, HomeReader } from './home.js';
 import { type JournalSummary, type Tokens, JournalTracker, doing } from './journal.js';
 import { errorCode, pathKey } from './paths.js';
+import { type Spark, spark } from './spark.js';
 
 export type RunStatus = 'running' | 'ended' | 'silent' | 'unsupported';
 
@@ -11,7 +12,10 @@ export interface RunRow {
   journal: string;
   project: string;
   zone: string;
+  /** The zone's folder name: what `vise stop` takes. */
+  sessionZone: string;
   round: number | null;
+  reviewRun: boolean;
   /** The run's journal for a reviewer's row. */
   parent: string | null;
   start: string;
@@ -19,6 +23,9 @@ export interface RunRow {
   provider: string | null;
   model: string | null;
   servedBy: string | null;
+  /** Seat number (from 1) and the provider's seats, while the run holds one. */
+  seat: { n: number; of: number } | null;
+  waitingSeat: boolean;
   steps: number;
   costUsd: number;
   tokens: Tokens;
@@ -34,22 +41,45 @@ export interface RunRow {
   runId: string | null;
   warnings: number;
   switches: number;
+  trims: number;
   hasReport: boolean;
   unsupported: string | null;
+  spark: Spark;
+}
+
+export interface Kpis {
+  running: number;
+  waitingSeat: number;
+  endedTodayOk: number;
+  endedTodayNotOk: number;
+  costToday: number;
+  costWindow: number;
+  /** Cache-read tokens over all input tokens in the window; null without input. */
+  cacheHit: number | null;
+}
+
+export interface ProjectRow {
+  root: string;
+  runs: number;
+  ok: number;
+  notOk: number;
+  running: number;
+  costUsd: number;
+  lastRun: string | null;
 }
 
 export interface State {
   generatedAt: string;
   home: string;
   days: number;
+  project: string | null;
   projects: string[];
   problems: string[];
-  kpis: { running: number; endedTodayOk: number; endedTodayNotOk: number; costToday: number; costWindow: number };
+  kpis: Kpis;
   runs: RunRow[];
-  costByProvider: { provider: string; costUsd: number; steps: number }[];
+  projectRows: ProjectRow[];
   seats: { provider: string; seat: number | null; pid: number | null; since: string | null; run: string | null; unsupported: string | null }[];
   cooling: { provider: string; until: string; reason: string }[];
-  liveRuns: { id: string | null; pid: number | null; alive: boolean; zone: string | null; started: string | null; unsupported: string | null }[];
 }
 
 export interface StateOptions {
@@ -58,6 +88,27 @@ export interface StateOptions {
   now?: () => Date;
   isAlive?: (pid: number) => boolean;
 }
+
+/** What a view asks for: the window in days and, optionally, one project. */
+export interface View {
+  days?: number;
+  project?: string | null;
+}
+
+/** The runs of a view with what the other builders need. */
+export interface Collected {
+  now: Date;
+  days: number;
+  project: string | null;
+  snap: HomeSnapshot;
+  rows: RunRow[];
+  summaries: Map<string, JournalSummary>;
+  roots: string[];
+  problems: string[];
+}
+
+// Journals of the longest window stay in memory, so moving between windows does not read them again.
+const KEEP_DAYS = 14;
 
 export function processAlive(pid: number): boolean {
   try {
@@ -69,8 +120,13 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-function sameLocalDay(a: Date, b: Date): boolean {
+export function sameLocalDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+export function cacheHit(t: Tokens): number | null {
+  const all = t.input + t.cacheRead + t.cacheWrite;
+  return all > 0 ? t.cacheRead / all : null;
 }
 
 interface LiveEntry {
@@ -82,8 +138,8 @@ interface LiveEntry {
 export class StateBuilder {
   readonly homeReader: HomeReader;
   readonly tracker = new JournalTracker();
-  private readonly now: () => Date;
-  private readonly isAlive: (pid: number) => boolean;
+  readonly now: () => Date;
+  readonly isAlive: (pid: number) => boolean;
 
   constructor(private readonly options: StateOptions) {
     this.homeReader = new HomeReader(options.home);
@@ -91,88 +147,97 @@ export class StateBuilder {
     this.isAlive = options.isAlive ?? processAlive;
   }
 
-  /** The known project roots; journals may be read only below their sessions. */
+  /** The known project roots; files may be read only below their .vise. */
   projectRoots(): string[] {
-    return this.homeReader.read().projects?.value ?? [];
+    return ownRoots(this.homeReader.read().projects?.value ?? []);
   }
 
-  build(): State {
+  collect(view: View = {}): Collected {
     const now = this.now();
+    const days = view.days ?? this.options.days;
     const snap = this.homeReader.read();
     const problems: string[] = [];
     if (snap.projects?.unsupported) problems.push(`projects.json: unsupported format (${snap.projects.unsupported})`);
     if (snap.health?.unsupported) problems.push(`health.bin: unsupported format (${snap.health.unsupported})`);
-    const roots = snap.projects?.value ?? [];
+    const roots = ownRoots(snap.projects?.value ?? []);
+    const project = view.project ? (roots.find((r) => pathKey(r) === pathKey(view.project!)) ?? null) : null;
+    const maxConcurrent = new Map((snap.providers?.value ?? []).map((p) => [p.name.toLowerCase(), p.maxConcurrent]));
 
     const live = new Map<string, LiveEntry>();
-    const liveRuns: State['liveRuns'] = [];
     for (const item of snap.runs) {
-      if (!item.value) {
-        liveRuns.push({ id: null, pid: null, alive: false, zone: null, started: null, unsupported: item.unsupported ?? null });
-        continue;
-      }
-      const run = item.value;
-      const alive = this.isAlive(run.pid);
-      liveRuns.push({ id: run.id, pid: run.pid, alive, zone: run.zone, started: run.started, unsupported: null });
-      for (const j of run.journals) live.set(pathKey(j), { run, alive });
+      if (!item.value) continue;
+      const alive = this.isAlive(item.value.pid);
+      for (const j of item.value.journals) live.set(pathKey(j), { run: item.value, alive });
     }
 
-    const since = new Date(now.getTime() - this.options.days * 86_400_000);
+    const keepSince = new Date(now.getTime() - Math.max(days, KEEP_DAYS) * 86_400_000);
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const known = new Set<string>();
     const refs = new Map<string, JournalRef>();
     for (const root of roots) {
-      for (const ref of discover(root, since)) refs.set(pathKey(ref.path), ref);
+      for (const ref of discover(root, keepSince)) {
+        known.add(ref.path);
+        if (ref.started >= since) refs.set(pathKey(ref.path), ref);
+      }
     }
     for (const [key, entry] of live) {
       if (!entry.alive || refs.has(key)) continue;
       const file = entry.run.journals.find((j) => pathKey(j) === key)!;
       const ref = journalRef(file);
-      if (ref) refs.set(key, ref);
+      if (ref) {
+        refs.set(key, ref);
+        known.add(ref.path);
+      }
     }
+    this.tracker.keepOnly(known);
 
     const rows: RunRow[] = [];
-    const summaries: JournalSummary[] = [];
+    const summaries = new Map<string, JournalSummary>();
     for (const [key, ref] of refs) {
       const s = this.tracker.read(ref.path);
-      if (s && !s.unsupported) summaries.push(s);
-      rows.push(this.row(ref, s, live.get(key), now));
+      if (s) summaries.set(ref.path, s);
+      rows.push(row(ref, s, live.get(key), now, maxConcurrent));
     }
-    this.tracker.keepOnly(new Set([...refs.values()].map((r) => r.path)));
     linkReviewers(rows, live);
     rows.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
+    const shown = project ? rows.filter((r) => pathKey(r.project) === pathKey(project)) : rows;
+    return { now, days, project, snap, rows: shown, summaries, roots, problems };
+  }
 
-    const kpis = { running: 0, endedTodayOk: 0, endedTodayNotOk: 0, costToday: 0, costWindow: 0 };
-    const byProvider = new Map<string, { costUsd: number; steps: number }>();
-    for (const r of rows) {
+  build(view: View = {}): State {
+    const c = this.collect(view);
+    const { now, snap } = c;
+    const kpis: Kpis = { running: 0, waitingSeat: 0, endedTodayOk: 0, endedTodayNotOk: 0, costToday: 0, costWindow: 0, cacheHit: null };
+    const tokens: Tokens = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+    for (const r of c.rows) {
       kpis.costWindow += r.costUsd;
+      tokens.input += r.tokens.input;
+      tokens.cacheRead += r.tokens.cacheRead;
+      tokens.cacheWrite += r.tokens.cacheWrite;
       if (sameLocalDay(new Date(r.start), now)) kpis.costToday += r.costUsd;
       if (r.round !== null) continue;
-      if (r.status === 'running') kpis.running++;
+      if (r.status === 'running') {
+        kpis.running++;
+        if (r.waitingSeat) kpis.waitingSeat++;
+      }
       if (r.status === 'ended' && r.endedAt && sameLocalDay(new Date(r.endedAt), now)) {
         if (r.endStatus === 'ok') kpis.endedTodayOk++;
         else kpis.endedTodayNotOk++;
       }
     }
-    for (const s of summaries) {
-      for (const [p, v] of Object.entries(s.byProvider)) {
-        const acc = byProvider.get(p) ?? { costUsd: 0, steps: 0 };
-        acc.costUsd += v.costUsd;
-        acc.steps += v.steps;
-        byProvider.set(p, acc);
-      }
-    }
+    kpis.cacheHit = cacheHit(tokens);
 
     const nowSec = now.getTime() / 1000;
     return {
       generatedAt: now.toISOString(),
       home: snap.home,
-      days: this.options.days,
-      projects: roots,
-      problems,
+      days: c.days,
+      project: c.project,
+      projects: c.roots,
+      problems: c.problems,
       kpis,
-      runs: rows,
-      costByProvider: [...byProvider]
-        .map(([provider, v]) => ({ provider, ...v }))
-        .sort((a, b) => b.costUsd - a.costUsd),
+      runs: c.rows,
+      projectRows: projectRows(c.project ? [c.project] : c.roots, c.rows),
       seats: snap.seats
         .filter((s) => s.unsupported || (s.value && this.isAlive(s.value.pid)))
         .map((s) => ({
@@ -187,57 +252,90 @@ export class StateBuilder {
         .filter((c) => c.until > nowSec)
         .sort((a, b) => a.until - b.until)
         .map((c) => ({ provider: c.provider, until: new Date(c.until * 1000).toISOString(), reason: c.reason })),
-      liveRuns,
     };
   }
 
-  private row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefined, now: Date): RunRow {
-    const start = s?.firstTs ?? ref.started.toISOString();
-    const startMs = Date.parse(start);
-    const lastMs = s?.lastTs ? Date.parse(s.lastTs) : null;
-    let status: RunStatus;
-    if (s?.unsupported) status = 'unsupported';
-    else if (s?.end) status = 'ended';
-    else if (live?.alive) status = 'running';
-    else status = 'silent';
-
-    let wallMs: number | null = null;
-    if (status === 'ended' && s?.end) wallMs = s.end.wallMs > 0 ? s.end.wallMs : Date.parse(s.end.ts) - startMs;
-    else if (status === 'running') wallMs = now.getTime() - startMs;
-    else if (status === 'silent' && lastMs !== null) wallMs = lastMs - startMs;
-
-    return {
-      journal: ref.path,
-      project: ref.project,
-      zone: s?.zone ?? ref.zone,
-      round: ref.round,
-      parent: null,
-      start,
-      mode: s?.mode ?? null,
-      provider: s?.provider ?? null,
-      model: s?.model ?? null,
-      servedBy: s?.servedBy ?? null,
-      steps: s?.steps ?? 0,
-      costUsd: s?.costUsd ?? 0,
-      tokens: s ? { ...s.tokens } : { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
-      status,
-      endStatus: status === 'ended' ? s!.end!.status : null,
-      endedAt: status === 'ended' ? s!.end!.ts : null,
-      doing: status === 'running' && s ? doing(s) : null,
-      lastEventAt: s?.lastTs ?? null,
-      silentMs: status === 'running' || status === 'silent' ? now.getTime() - (lastMs ?? startMs) : null,
-      wallMs,
-      pid: live?.run.pid ?? null,
-      runId: live?.run.id ?? null,
-      warnings: s?.warnings ?? 0,
-      switches: s?.switches ?? 0,
-      hasReport: status === 'ended' && fs.existsSync(reportPath(ref.path)),
-      unsupported: s?.unsupported ?? null,
-    };
+  /** Whether a live run file lists the journal and its process lives. */
+  isLive(journal: string): boolean {
+    for (const item of this.homeReader.read().runs) {
+      if (item.value && item.value.journals.some((j) => pathKey(j) === pathKey(journal))) return this.isAlive(item.value.pid);
+    }
+    return false;
   }
 }
 
-// A reviewer belongs to the run whose registry entry lists both journals, else to the latest run of its zone
+function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefined, now: Date, maxConcurrent: Map<string, number>): RunRow {
+  const start = s?.firstTs ?? ref.started.toISOString();
+  const startMs = Date.parse(start);
+  const lastMs = s?.lastTs ? Date.parse(s.lastTs) : null;
+  let status: RunStatus;
+  if (s?.unsupported) status = 'unsupported';
+  else if (s?.end) status = 'ended';
+  else if (live?.alive) status = 'running';
+  else status = 'silent';
+
+  let wallMs: number | null = null;
+  if (status === 'ended' && s?.end) wallMs = s.end.wallMs > 0 ? s.end.wallMs : Date.parse(s.end.ts) - startMs;
+  else if (status === 'running') wallMs = now.getTime() - startMs;
+  else if (status === 'silent' && lastMs !== null) wallMs = lastMs - startMs;
+
+  // Seat -1 is a provider without a limit of runs at once.
+  const seat = s?.seat && s.seat.seat >= 0 ? { n: s.seat.seat + 1, of: maxConcurrent.get(s.seat.provider.toLowerCase()) ?? 0 } : null;
+  const fallbackZone = ref.round !== null || ref.reviewRun ? `${ref.zone}/review` : ref.zone;
+  return {
+    journal: ref.path,
+    project: ref.project,
+    zone: s?.zone ?? fallbackZone,
+    sessionZone: ref.zone,
+    round: ref.round,
+    reviewRun: ref.reviewRun,
+    parent: null,
+    start,
+    mode: s?.mode ?? null,
+    provider: s?.provider ?? null,
+    model: s?.model ?? null,
+    servedBy: s?.servedBy ?? null,
+    seat: status === 'running' ? seat : null,
+    waitingSeat: status === 'running' && s?.lastType === 'seat_wait',
+    steps: s?.steps ?? 0,
+    costUsd: s?.costUsd ?? 0,
+    tokens: s ? { ...s.tokens } : { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    status,
+    endStatus: status === 'ended' ? s!.end!.status : null,
+    endedAt: status === 'ended' ? s!.end!.ts : null,
+    doing: status === 'running' && s ? doing(s) : null,
+    lastEventAt: s?.lastTs ?? null,
+    silentMs: status === 'running' || status === 'silent' ? now.getTime() - (lastMs ?? startMs) : null,
+    wallMs,
+    pid: live?.run.pid ?? null,
+    runId: live?.run.id ?? null,
+    warnings: s?.warnings ?? 0,
+    switches: s?.switches ?? 0,
+    trims: s?.trims.length ?? 0,
+    hasReport: status === 'ended' && fs.existsSync(reportPath(ref.path)),
+    unsupported: s?.unsupported ?? null,
+    spark: spark(s),
+  };
+}
+
+function projectRows(roots: string[], rows: RunRow[]): ProjectRow[] {
+  const out = new Map<string, ProjectRow>();
+  for (const root of roots) out.set(pathKey(root), { root, runs: 0, ok: 0, notOk: 0, running: 0, costUsd: 0, lastRun: null });
+  for (const r of rows) {
+    const p = out.get(pathKey(r.project));
+    if (!p) continue;
+    p.costUsd += r.costUsd;
+    if (r.round !== null) continue;
+    p.runs++;
+    if (r.status === 'running') p.running++;
+    else if (r.status === 'ended' && r.endStatus === 'ok') p.ok++;
+    else p.notOk++;
+    if (!p.lastRun || r.start > p.lastRun) p.lastRun = r.start;
+  }
+  return [...out.values()];
+}
+
+// A reviewer belongs to the run whose registry entry lists both journals, else to the latest run of its session
 // that started before it.
 function linkReviewers(rows: RunRow[], live: Map<string, LiveEntry>): void {
   const runs = rows.filter((r) => r.round === null);
@@ -253,11 +351,20 @@ function linkReviewers(rows: RunRow[], live: Map<string, LiveEntry>): void {
     let best: JournalRef | null = null;
     for (const x of runs) {
       const ref = journalRef(x.journal);
-      if (!own || !ref || ref.zone !== own.zone || pathKey(ref.project) !== pathKey(own.project)) continue;
+      if (!own || !ref || pathKey(ref.sessionDir) !== pathKey(own.sessionDir)) continue;
       if (ref.stamp > own.stamp) continue;
       if (!best || ref.stamp > best.stamp) best = ref;
     }
     r.parent = best?.path ?? null;
+  }
+
+  // A `vise review` run talks to no model itself: while its reviewer works, it reviews, as quiet as that reviewer.
+  for (const run of runs) {
+    if (run.status !== 'running' || run.steps > 0) continue;
+    const children = rows.filter((x) => x.parent !== null && pathKey(x.parent) === pathKey(run.journal) && x.status === 'running');
+    if (children.length === 0) continue;
+    run.doing = 'reviewing';
+    run.silentMs = Math.min(...children.map((c) => c.silentMs ?? Number.MAX_SAFE_INTEGER));
   }
 }
 

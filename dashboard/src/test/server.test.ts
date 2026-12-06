@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { createServer } from '../server.js';
 import { StateBuilder } from '../state.js';
-import { type Fixture, NOW, makeFixture } from './fixture.js';
+import { DIFF, type Fixture, NOW, makeFixture } from './fixture.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let fx: Fixture;
@@ -28,41 +28,80 @@ after(async () => {
   fx.cleanup();
 });
 
-const run = (journal: string) => fetch(`${base}/api/run?journal=${encodeURIComponent(journal)}`);
+const get = (p: string) => fetch(base + p);
+const run = (journal: string) => get(`/api/run?journal=${encodeURIComponent(journal)}`);
 
-test('/ serves the page and /api/state the state', async () => {
-  const page = await fetch(`${base}/`);
+test('/ serves the page; /api/state takes the window and the project', async () => {
+  const page = await get('/');
   assert.equal(page.status, 200);
   assert.match(await page.text(), /<title>Vise runs<\/title>/);
-  const res = await fetch(`${base}/api/state`);
-  assert.equal(res.status, 200);
-  const state = await res.json();
+  const state = await (await get('/api/state')).json();
   assert.equal(state.kpis.running, 1);
-  assert.equal(state.runs.length, 7);
+  assert.equal(state.runs.length, 12);
+  const day = await (await get('/api/state?days=1')).json();
+  assert.equal(day.days, 1);
+  assert.equal(day.runs.length, 11);
+  assert.equal((await get('/api/state?days=0')).status, 400);
 });
 
-test('/api/run gives the card of a journal of a known project', async () => {
-  const res = await run(fx.journals.ok);
+test('/api/providers and /api/bench answer for the open section', async () => {
+  const providers = await (await get('/api/providers')).json();
+  assert.deepEqual(providers.map((p: { name: string }) => p.name), ['p1', 'p2', 'p3']);
+  const bench = await (await get(`/api/bench?project=${encodeURIComponent(fx.repo)}`)).json();
+  assert.equal(bench.length, 1);
+  assert.equal((await get(`/api/bench?project=${encodeURIComponent(fx.dir)}`)).status, 403);
+});
+
+test('the card of a running run: timeline, diff, reviewer rounds and the stop command', async () => {
+  const res = await run(fx.journals.running);
   assert.equal(res.status, 200);
   const card = await res.json();
-  assert.equal(card.summary.end.status, 'ok');
-  assert.equal(card.report, 'STATUS: done\nall good\n');
-  assert.deepEqual(card.gates.map((g: { gate: string; passed: boolean }) => [g.gate, g.passed]), [['tests', true]]);
-  assert.deepEqual(card.warnings.map((w: { text: string }) => w.text), ['slow tool']);
-  assert.equal(card.events.length, 7);
-  const switched = await (await run(fx.journals.switched)).json();
-  assert.deepEqual(switched.switches.map((s: { from: string; to: string }) => [s.from, s.to]), [['p1', 'p2']]);
+  assert.equal(card.status, 'running');
+  assert.equal(card.stopCommand, 'vise stop alpha');
+  assert.deepEqual(card.timeline.map((e: { kind: string }) => e.kind), ['start', 'note', 'first edit', 'tests', 'trim']);
+  assert.deepEqual(card.trims.map((t: { step: number; freedTokens: number }) => [t.step, t.freedTokens]), [[2, 500]]);
+  assert.equal(card.diff.text, DIFF);
+  assert.equal(card.diff.truncated, false);
+  assert.deepEqual(card.reviews.map((r: { round: number; status: string | null }) => [r.round, r.status]), [[1, null]]);
+  assert.deepEqual(card.toolCalls.map((c: { tool: string }) => c.tool), ['edit', 'run_tests', 'read_file']);
+  assert.deepEqual(card.costBySteps, [0.01, 0.02]);
+  assert.equal(card.report, null);
 });
 
-test('/api/run refuses paths outside the sessions of known projects', async () => {
+test('the card of ended runs: gates, review round, report, provider path; no stop command', async () => {
+  const ok = await (await run(fx.journals.ok)).json();
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.stopCommand, null);
+  assert.equal(ok.report, 'STATUS: done\nall good\n');
+  assert.deepEqual(ok.gates.map((g: { gate: string; passed: boolean }) => [g.gate, g.passed]), [['tests', true]]);
+  assert.deepEqual(ok.reviews.map((r: { status: string; verdict: string; gatesPassed: number }) => [r.status, r.verdict, r.gatesPassed]), [['ok', 'REVIEW: green', 1]]);
+  assert.equal(ok.diff, null);
+  const switched = await (await run(fx.journals.switched)).json();
+  assert.equal(switched.providerPath, 'p1 -> p2 at step 2');
+  assert.deepEqual(switched.switches.map((s: { from: string; to: string }) => [s.from, s.to]), [['p1', 'p2']]);
+  const silent = await (await run(fx.journals.silent)).json();
+  assert.equal(silent.status, 'silent');
+  assert.equal(silent.stopCommand, null);
+});
+
+test('an A/B cell journal under the bench runs opens too', async () => {
+  const res = await run(fx.journals['ab:t1-a-1']);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).status, 'ok');
+});
+
+test('/api/run refuses paths outside the sessions and bench runs of known projects', async () => {
   const outside = path.join(fx.dir, 'secret.jsonl');
   fs.writeFileSync(outside, '{}\n');
-  const sessions = path.join(fx.repo, '.vise', 'sessions');
+  const vise = path.join(fx.repo, '.vise');
   for (const p of [
     outside,
     path.join(fx.home, 'projects.json'),
-    path.join(sessions, '..', '..', '..', 'secret.jsonl'),
-    path.join(sessions, 'alpha', 'missing.jsonl'),
+    path.join(vise, 'sessions', '..', '..', '..', 'secret.jsonl'),
+    path.join(vise, 'sessions', 'alpha', 'missing.jsonl'),
+    path.join(vise, 'sessions', 'alpha', 'changes.diff'),
+    path.join(vise, 'bench', 'entries.json'),
+    path.join(vise, 'cache', 'bench', 'l1', 'out-e-found-pa.txt'),
     'secret.jsonl',
     '',
   ]) {

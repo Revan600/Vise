@@ -1,23 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { reportPath, sessionsDir } from './discover.js';
-import { type JournalSummary, type RunEvent, applyEvent, newSummary, parseEvent } from './journal.js';
+import { journalRef, listDirs, reportPath } from './discover.js';
+import { EDIT_TOOLS, type JournalSummary, type RunEvent, applyEvent, newSummary, parseEvent } from './journal.js';
 import { isBelow } from './paths.js';
 
-const MAX_EVENTS = 5000;
 const MAX_REPORT = 512 * 1024;
+const MAX_DIFF = 512 * 1024;
+const MAX_TOOL_CALLS = 1000;
+const MAX_INPUT = 4000;
 const SHORT = 200;
+const STAMPED = /^\d{8}-\d{6}\.jsonl$/;
 
-export interface RunCard {
-  journal: string;
-  summary: JournalSummary;
-  events: { ts: string; type: string; detail: string }[];
-  /** Events left out at the start of a long journal. */
-  skipped: number;
-  warnings: { ts: string; text: string }[];
-  gates: { ts: string; gate: string; passed: boolean; feedback: string }[];
-  switches: { ts: string; step: number; from: string; to: string; model: string; reason: string }[];
-  report: string | null;
+/** Where a reader may look below a project: its sessions and its bench runs. */
+function readableDirs(root: string): string[] {
+  return [path.join(root, '.vise', 'sessions'), path.join(root, '.vise', 'cache', 'bench')];
 }
 
 function realOrNull(p: string): string | null {
@@ -28,107 +24,270 @@ function realOrNull(p: string): string | null {
   }
 }
 
-/**
- * The journal file a request may read: an existing .jsonl strictly below the sessions of a known project, links
- * resolved. Null for anything else.
- */
-export function allowedJournal(requested: string, projectRoots: string[]): string | null {
-  if (!requested || !path.isAbsolute(requested) || !requested.endsWith('.jsonl')) return null;
+/** An existing file strictly below the sessions or bench runs of a known project, links resolved; null otherwise. */
+export function allowedFile(requested: string, projectRoots: string[]): string | null {
+  if (!requested || !path.isAbsolute(requested)) return null;
   const real = realOrNull(requested);
   if (!real) return null;
   for (const root of projectRoots) {
-    const sessions = realOrNull(sessionsDir(root));
-    if (sessions && isBelow(real, sessions)) return real;
+    for (const dir of readableDirs(root)) {
+      const base = realOrNull(dir);
+      if (base && isBelow(real, base)) return real;
+    }
   }
   return null;
 }
 
-const s = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
-const short = (v: unknown, n = SHORT): string => {
-  const t = s(v).replace(/\s+/g, ' ').trim();
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
-const usd = (v: unknown): string => (typeof v === 'number' ? `$${v.toFixed(4)}` : '');
-
-export function detail(e: RunEvent): string {
-  switch (e.type) {
-    case 'session':
-      return `${s(e.mode)} on ${s(e.provider)} / ${s(e.model)}`;
-    case 'response':
-      return [
-        `step ${s(e.step)}`,
-        `in ${s(e.inputTokens)} cache ${s(e.cacheReadTokens)} out ${s(e.outputTokens)}`,
-        usd(e.costUsd),
-        e.servedBy ? `via ${s(e.servedBy)}` : '',
-        `${s(e.modelMs)} ms`,
-      ]
-        .filter((x) => x)
-        .join(', ');
-    case 'tool_call':
-      return `${s(e.tool)} ${short(e.input, 160)}`;
-    case 'tool_result':
-      return `${s(e.tool)} ${e.isError ? 'error' : 'ok'}, ${s(e.chars)} chars`;
-    case 'warning':
-    case 'note':
-    case 'final':
-      return short(e.text);
-    case 'gate':
-      return `${s(e.gate)} ${e.passed ? 'passed' : 'failed'}${e.feedback ? `: ${short(e.feedback)}` : ''}`;
-    case 'runner_end':
-      return `${s(e.status)}, ${Math.round(Number(e.wallMs) / 1000)} s, ${usd(e.costUsd)}`;
-    case 'code_index':
-      return `${s(e.tree)} ${s(e.source)}: ${s(e.files)} files, ${s(e.parsed)} parsed, ${s(e.ms)} ms`;
-    case 'prompt_files':
-      return `${s(e.part)}: ${Array.isArray(e.files) ? e.files.length : 0} files`;
-    case 'seat':
-      return `${s(e.provider)}#${s(e.seat)}, waited ${Math.round(Number(e.waitedMs) / 1000)} s`;
-    case 'seat_wait':
-      return `${s(e.provider)} (${s(e.seats)} seats), waiting ${Math.round(Number(e.waitedMs) / 1000)} s`;
-    case 'provider_switch':
-      return `${s(e.from)} -> ${s(e.to)} (${s(e.model)}) at step ${s(e.step)}: ${short(e.reason)}`;
-    default:
-      return '';
-  }
+/** A journal a request may read: an allowed .jsonl. */
+export function allowedJournal(requested: string, projectRoots: string[]): string | null {
+  return requested.endsWith('.jsonl') ? allowedFile(requested, projectRoots) : null;
 }
 
-export function readCard(journal: string): RunCard {
-  const text = fs.readFileSync(journal, 'utf8');
-  const summary = newSummary();
-  const card: RunCard = { journal, summary, events: [], skipped: 0, warnings: [], gates: [], switches: [], report: null };
-  const lines = text.split('\n');
+export interface KeyEvent {
+  ts: string;
+  step: number;
+  kind: string;
+  text: string;
+}
+
+export interface ReviewRound {
+  journal: string;
+  round: number;
+  provider: string | null;
+  status: string | null;
+  steps: number;
+  costUsd: number;
+  gatesPassed: number;
+  gatesFailed: number;
+  /** First line of the reviewer's last answer. */
+  verdict: string | null;
+}
+
+export interface RunCard {
+  journal: string;
+  zone: string;
+  running: boolean;
+  /** What to type to stop the run, while it runs; the panel itself never stops anything. */
+  stopCommand: string | null;
+  status: string;
+  providerPath: string;
+  summary: JournalSummary;
+  timeline: KeyEvent[];
+  warnings: { ts: string; text: string }[];
+  gates: { ts: string; step: number; gate: string; passed: boolean; feedback: string }[];
+  switches: { ts: string; step: number; from: string; to: string; model: string; reason: string }[];
+  trims: { ts: string; step: number; results: number; promptTokens: number; freedTokens: number }[];
+  reviews: ReviewRound[];
+  toolCalls: { ts: string; step: number; tool: string; input: string }[];
+  /** Tool calls left out at the start of a long run. */
+  toolCallsSkipped: number;
+  costBySteps: number[];
+  diff: { text: string; bytes: number; truncated: boolean } | null;
+  report: string | null;
+}
+
+const s = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
+const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const short = (v: unknown, max = SHORT): string => {
+  const t = s(v).replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
+function readEvents(journal: string): RunEvent[] {
+  const lines = fs.readFileSync(journal, 'utf8').split('\n');
   // The last piece has no newline yet: a line being written.
   lines.pop();
+  const out: RunEvent[] = [];
   for (const line of lines) {
     const e = parseEvent(line);
-    if (!e) continue;
-    applyEvent(summary, e);
-    if (summary.unsupported) break;
-    card.events.push({ ts: e.ts, type: e.type, detail: detail(e) });
-    if (e.type === 'warning') card.warnings.push({ ts: e.ts, text: s(e.text) });
-    if (e.type === 'gate') card.gates.push({ ts: e.ts, gate: s(e.gate), passed: e.passed === true, feedback: s(e.feedback) });
-    if (e.type === 'provider_switch') {
-      card.switches.push({ ts: e.ts, step: Number(e.step) || 0, from: s(e.from), to: s(e.to), model: s(e.model), reason: s(e.reason) });
-    }
+    if (e) out.push(e);
   }
-  if (card.events.length > MAX_EVENTS) {
-    card.skipped = card.events.length - MAX_EVENTS;
-    card.events = card.events.slice(card.skipped);
-  }
-  card.report = readReport(reportPath(journal));
-  return card;
+  return out;
 }
 
-function readReport(file: string): string | null {
+function readCapped(file: string, max: number): { text: string; bytes: number; truncated: boolean } | null {
   try {
     const fd = fs.openSync(file, 'r');
     try {
-      const buf = Buffer.alloc(MAX_REPORT);
-      const n = fs.readSync(fd, buf, 0, MAX_REPORT, 0);
-      return buf.toString('utf8', 0, n);
+      const bytes = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(bytes, max));
+      const got = fs.readSync(fd, buf, 0, buf.length, 0);
+      return { text: buf.toString('utf8', 0, got), bytes, truncated: bytes > max };
     } finally {
       fs.closeSync(fd);
     }
   } catch {
     return null;
   }
+}
+
+export function statusOf(summary: JournalSummary, running: boolean): string {
+  if (summary.unsupported) return 'unsupported format';
+  if (summary.end) return summary.end.status;
+  return running ? 'running' : 'silent';
+}
+
+/** "a -> b at step 17 -> c at step 30". */
+export function providerPathText(summary: JournalSummary): string {
+  return summary.providerPath.map((p, i) => (i === 0 ? p.provider : `${p.provider} at step ${p.step}`)).join(' -> ');
+}
+
+function keyEvent(e: RunEvent, summary: JournalSummary, firstEdit: { seen: boolean }): KeyEvent | null {
+  const at = (kind: string, text: string, step = n(e.step)): KeyEvent => ({ ts: e.ts, step, kind, text });
+  switch (e.type) {
+    case 'session':
+      return at('start', `${s(e.mode)} on ${s(e.provider)} / ${s(e.model)}`, 0);
+    case 'note':
+      return at('note', short(e.text), summary.steps);
+    case 'tool_call':
+      if (s(e.tool) === 'run_tests') return at('tests', `run_tests ${short(e.input, 120)}`);
+      if (!firstEdit.seen && EDIT_TOOLS.has(s(e.tool))) {
+        firstEdit.seen = true;
+        return at('first edit', `${s(e.tool)} ${short(e.input, 120)}`);
+      }
+      return null;
+    case 'gate':
+      return at(e.passed ? 'gate passed' : 'gate failed', `${s(e.gate)}${e.feedback ? `: ${short(e.feedback)}` : ''}`, summary.steps);
+    case 'provider_switch':
+      return at('switch', `${s(e.from)} -> ${s(e.to)} (${s(e.model)}): ${short(e.reason)}`);
+    case 'context_trim':
+      return at('trim', `${n(e.results)} results stubbed, prompt ${n(e.promptTokens)} tokens, about ${n(e.freedTokens)} freed`);
+    case 'seat_wait':
+      return at('seat wait', `${s(e.provider)} (${n(e.seats)} seats), waiting ${Math.round(n(e.waitedMs) / 1000)} s`, summary.steps);
+    case 'warning':
+      return at('warning', short(e.text), summary.steps);
+    case 'final':
+      return at('final', short(e.text), summary.steps);
+    case 'runner_end':
+      return at('end', `${s(e.status)}, ${Math.round(n(e.wallMs) / 1000)} s`, summary.steps);
+    default:
+      return null;
+  }
+}
+
+/** The reviewer journals of a run: review/round-<n> journals of its session between its start and the next run's. */
+function reviewJournals(journal: string): string[] {
+  const ref = journalRef(journal);
+  if (!ref || ref.round !== null) return [];
+  const stamped = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir).filter((f) => STAMPED.test(f));
+    } catch {
+      return [];
+    }
+  };
+  const stampOf = (f: string) => f.slice(0, -'.jsonl'.length);
+  const review = path.join(ref.sessionDir, 'review');
+  const next = [...stamped(ref.sessionDir), ...stamped(review)]
+    .map(stampOf)
+    .filter((st) => st > ref.stamp)
+    .sort()[0];
+  const out: { file: string; stamp: string }[] = [];
+  for (const round of listDirs(review)) {
+    if (!/^round-\d+$/.test(round)) continue;
+    for (const f of stamped(path.join(review, round))) {
+      const st = stampOf(f);
+      if (st >= ref.stamp && (next === undefined || st < next)) out.push({ file: path.join(review, round, f), stamp: st });
+    }
+  }
+  return out.sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0)).map((x) => x.file);
+}
+
+function reviewRound(journal: string): ReviewRound {
+  const summary = newSummary();
+  let passed = 0;
+  let failed = 0;
+  let verdict: string | null = null;
+  for (const e of readEvents(journal)) {
+    applyEvent(summary, e);
+    if (e.type === 'gate') {
+      if (e.passed === true) passed++;
+      else failed++;
+    }
+    if (e.type === 'final') verdict = short(s(e.text).split('\n').find((l) => l.trim().length > 0) ?? '');
+  }
+  return {
+    journal,
+    round: journalRef(journal)?.round ?? 0,
+    provider: summary.provider,
+    status: summary.end?.status ?? null,
+    steps: summary.steps,
+    costUsd: summary.costUsd,
+    gatesPassed: passed,
+    gatesFailed: failed,
+    verdict,
+  };
+}
+
+/** Everything the card of a run shows. `allowed` checks each further file it reads (diff, report, reviewers). */
+export function readCard(journal: string, running: boolean, allowed: (file: string) => string | null): RunCard {
+  const ref = journalRef(journal);
+  const summary = newSummary();
+  const firstEdit = { seen: false };
+  const card: RunCard = {
+    journal,
+    zone: ref?.zone ?? '',
+    running: false,
+    stopCommand: null,
+    status: '',
+    providerPath: '',
+    summary,
+    timeline: [],
+    warnings: [],
+    gates: [],
+    switches: [],
+    trims: [],
+    reviews: [],
+    toolCalls: [],
+    toolCallsSkipped: 0,
+    costBySteps: [],
+    diff: null,
+    report: null,
+  };
+  for (const e of readEvents(journal)) {
+    applyEvent(summary, e);
+    if (summary.unsupported) break;
+    const k = keyEvent(e, summary, firstEdit);
+    if (k) card.timeline.push(k);
+    switch (e.type) {
+      case 'response':
+        card.costBySteps.push(n(e.costUsd));
+        break;
+      case 'warning':
+        card.warnings.push({ ts: e.ts, text: s(e.text) });
+        break;
+      case 'gate':
+        card.gates.push({ ts: e.ts, step: summary.steps, gate: s(e.gate), passed: e.passed === true, feedback: s(e.feedback) });
+        break;
+      case 'provider_switch':
+        card.switches.push({ ts: e.ts, step: n(e.step), from: s(e.from), to: s(e.to), model: s(e.model), reason: s(e.reason) });
+        break;
+      case 'context_trim':
+        card.trims.push({ ts: e.ts, step: n(e.step), results: n(e.results), promptTokens: n(e.promptTokens), freedTokens: n(e.freedTokens) });
+        break;
+      case 'tool_call':
+        card.toolCalls.push({ ts: e.ts, step: n(e.step), tool: s(e.tool), input: s(e.input).slice(0, MAX_INPUT) });
+        break;
+    }
+  }
+  if (card.toolCalls.length > MAX_TOOL_CALLS) {
+    card.toolCallsSkipped = card.toolCalls.length - MAX_TOOL_CALLS;
+    card.toolCalls = card.toolCalls.slice(card.toolCallsSkipped);
+  }
+  card.running = running && !summary.end && !summary.unsupported;
+  card.status = statusOf(summary, card.running);
+  card.stopCommand = card.running && ref ? `vise stop ${ref.zone}` : null;
+  card.providerPath = providerPathText(summary);
+
+  const report = allowed(reportPath(journal));
+  card.report = report ? (readCapped(report, MAX_REPORT)?.text ?? null) : null;
+  if (ref) {
+    const diff = allowed(path.join(ref.sessionDir, 'changes.diff'));
+    card.diff = diff ? readCapped(diff, MAX_DIFF) : null;
+    for (const r of reviewJournals(journal)) {
+      const ok = allowed(r);
+      if (ok) card.reviews.push(reviewRound(ok));
+    }
+  }
+  return card;
 }

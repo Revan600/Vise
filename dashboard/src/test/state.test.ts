@@ -4,18 +4,17 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathKey } from '../paths.js';
 import { type RunRow, type State, StateBuilder } from '../state.js';
-import { type Fixture, NOW, makeFixture } from './fixture.js';
+import { type Fixture, NOW, close, makeFixture } from './fixture.js';
 
 let fx: Fixture;
 let builder: StateBuilder;
 let state: State;
 
-const row = (name: string): RunRow => {
-  const r = state.runs.find((x) => pathKey(x.journal) === pathKey(fx.journals[name]));
+const row = (name: string, s: State = state): RunRow => {
+  const r = s.runs.find((x) => pathKey(x.journal) === pathKey(fx.journals[name]));
   assert.ok(r, `row ${name}`);
   return r;
 };
-const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
 before(() => {
   fx = makeFixture();
@@ -26,32 +25,43 @@ after(() => fx.cleanup());
 
 test('the window holds the journals of the last days and nothing else', () => {
   const names = Object.keys(fx.journals).filter((n) => state.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals[n])));
-  assert.deepEqual(names.sort(), ['future', 'ok', 'reviewer', 'running', 'silent', 'switched', 'yesterday']);
+  // The bench's A/B cells are runs of the project too.
+  assert.deepEqual(names.sort(), ['ab:t1-a-1', 'ab:t1-b-1', 'ab:t1-b-2', 'future', 'ok', 'okReviewer', 'reviewer', 'running', 'silent', 'switched', 'yesterday']);
   assert.ok(!state.runs.some((r) => r.journal.endsWith('conversation.jsonl')));
 });
 
-test('a run listed by a live run file is running, with what it does now', () => {
+test('a run listed by a live run file is running, with what it does now and the seat it holds', () => {
   const r = row('running');
   assert.equal(r.status, 'running');
   assert.equal(r.doing, 'running read_file');
   assert.equal(r.provider, 'p1');
   assert.equal(r.servedBy, 'upstream-x');
-  assert.equal(r.mode, 'implement');
-  assert.equal(r.steps, 1);
-  close(r.costUsd, 0.01);
-  assert.deepEqual(r.tokens, { input: 100, cacheRead: 40, cacheWrite: 5, output: 10 });
+  assert.deepEqual(r.seat, { n: 1, of: 2 });
+  assert.equal(r.waitingSeat, false);
+  assert.equal(r.steps, 2);
+  close(r.costUsd, 0.03);
+  assert.deepEqual(r.tokens, { input: 150, cacheRead: 80, cacheWrite: 10, output: 20 });
   assert.equal(r.pid, process.pid);
   assert.equal(r.silentMs, 8 * 60_000);
+  assert.equal(r.sessionZone, 'alpha');
 });
 
-test('a reviewer journal is its own row under its run', () => {
+test('the sparkline carries prompt tokens by step with trims and switches marked', () => {
+  assert.deepEqual(row('running').spark, { steps: 2, max: 145, points: [145, 95], trims: [2], switches: [] });
+  assert.deepEqual(row('switched').spark.switches, [2]);
+  assert.deepEqual(row('ok').spark.trims, []);
+});
+
+test('a reviewer journal is its own row under its run, its zone as its session names it', () => {
   const r = row('reviewer');
   assert.equal(r.status, 'running');
   assert.equal(r.round, 1);
-  assert.equal(r.zone, 'alpha');
+  assert.equal(r.zone, 'alpha/review');
   assert.equal(r.mode, 'review');
   assert.equal(r.doing, 'waiting for a seat (p3)');
+  assert.equal(r.waitingSeat, true);
   assert.equal(pathKey(r.parent!), pathKey(fx.journals.running));
+  assert.equal(pathKey(row('okReviewer').parent!), pathKey(fx.journals.ok), 'an ended reviewer goes to the run before it');
 });
 
 test('a run whose last event is runner_end has ended with that status', () => {
@@ -62,6 +72,7 @@ test('a run whose last event is runner_end has ended with that status', () => {
   assert.equal(ok.steps, 2);
   assert.equal(ok.hasReport, true);
   assert.equal(ok.warnings, 1);
+  assert.equal(ok.seat, null);
   close(ok.costUsd, 0.05);
 });
 
@@ -72,7 +83,7 @@ test('a run without an end and without a live process is silent, and says for ho
   assert.equal(r.doing, null);
 });
 
-test('the provider switched to wins, costs are split by the provider that served them, unknown events are skipped', () => {
+test('the provider switched to wins and unknown events are skipped', () => {
   const r = row('switched');
   assert.equal(r.status, 'ended');
   assert.equal(r.endStatus, 'fail');
@@ -80,11 +91,6 @@ test('the provider switched to wins, costs are split by the provider that served
   assert.equal(r.servedBy, 'served-by-z');
   assert.equal(r.switches, 1);
   close(r.costUsd, 0.03);
-  const by = Object.fromEntries(state.costByProvider.map((p) => [p.provider, p.costUsd]));
-  close(by.p1, 0.07);
-  close(by.p2, 1.12);
-  close(by.p3, 0.005);
-  assert.equal(by.p9, undefined);
 });
 
 test('a journal of an unknown schema is shown as unsupported and adds no cost', () => {
@@ -93,22 +99,43 @@ test('a journal of an unknown schema is shown as unsupported and adds no cost', 
   assert.equal(r.costUsd, 0);
 });
 
-test('header figures: running now, ended today ok / not ok, cost today and over the window', () => {
+test('header figures: running, waiting for a seat, ended today, cost today and over the window, cache hit', () => {
   assert.equal(state.kpis.running, 1);
-  assert.equal(state.kpis.endedTodayOk, 1);
-  assert.equal(state.kpis.endedTodayNotOk, 1);
-  close(state.kpis.costToday, 0.195);
-  close(state.kpis.costWindow, 1.195);
+  assert.equal(state.kpis.waitingSeat, 0, 'a reviewer waiting is not a run waiting');
+  // The A/B cells add two ok, one failed and one silent run, $10.1 and 7 responses.
+  assert.equal(state.kpis.endedTodayOk, 3);
+  assert.equal(state.kpis.endedTodayNotOk, 2);
+  close(state.kpis.costToday, 10.319);
+  close(state.kpis.costWindow, 11.319);
+  // 17 responses: cache read 680 over input 1650 + cache read 680 + cache write 85.
+  close(state.kpis.cacheHit!, 680 / 2415);
 });
 
-test('seats of live holders, unknown seat formats, cooling providers and run files', () => {
+test('projects: runs, outcomes, cost and the last run in the window', () => {
+  assert.equal(state.projectRows.length, 1);
+  const p = state.projectRows[0];
+  assert.equal(p.runs, 10);
+  assert.equal(p.running, 1);
+  assert.equal(p.ok, 4);
+  assert.equal(p.notOk, 5, 'fail, silent and unsupported, and the A/B cells failed and silent');
+  close(p.costUsd, 11.319);
+  assert.equal(p.lastRun, row('running').start);
+});
+
+test('a project filter keeps that project; an unknown project shows all', () => {
+  const one = builder.build({ project: fx.repo });
+  assert.equal(one.project, fx.repo.replace(/\\/g, '/'));
+  assert.equal(one.runs.length, state.runs.length);
+  const other = builder.build({ project: path.join(fx.dir, 'elsewhere') });
+  assert.equal(other.project, null);
+});
+
+test('seats of live holders, unknown seat formats and cooling providers', () => {
   assert.deepEqual(
     state.seats.map((s) => [s.provider, s.seat, s.pid, s.unsupported !== null]),
     [['p1', 0, process.pid, false], ['p5-0.holder', 0, null, true]],
   );
   assert.deepEqual(state.cooling.map((c) => [c.provider, c.reason]), [['p2', 'rate limit']]);
-  assert.equal(state.liveRuns.filter((r) => r.unsupported).length, 1);
-  assert.equal(state.liveRuns.filter((r) => r.alive).length, 1);
 });
 
 test('a home file that cannot be read keeps its previous value', () => {
@@ -125,8 +152,14 @@ test('a home file that cannot be read keeps its previous value', () => {
   }
 });
 
-test('days narrows the window', () => {
-  const narrow = new StateBuilder({ home: fx.home, days: 1, now: () => NOW }).build();
+test('the window narrows and widens without reading journals again', () => {
+  const read = builder.tracker.bytesRead;
+  const narrow = builder.build({ days: 1 });
   assert.ok(!narrow.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals.yesterday)));
-  close(narrow.kpis.costWindow, 0.195);
+  close(narrow.kpis.costWindow, 10.319);
+  builder.build({ days: 2 });
+  assert.equal(builder.tracker.bytesRead, read, 'summaries of the longer window stay in memory');
+  const wide = builder.build({ days: 7 });
+  assert.ok(wide.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals.old)));
+  assert.ok(builder.tracker.bytesRead > read, 'a journal new to the window is read');
 });

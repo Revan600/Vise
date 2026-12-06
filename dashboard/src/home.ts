@@ -3,11 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   type Cooldown,
+  type ProviderConfig,
+  type RateLedger,
   type RunFile,
   type SeatFile,
   UnsupportedFormat,
   parseHealth,
   parseProjects,
+  parseProviders,
+  parseRate,
   parseRunFile,
   parseSeatFile,
 } from './contract.js';
@@ -30,6 +34,9 @@ export interface HomeSnapshot {
   runs: Item<RunFile>[];
   seats: SeatItem[];
   health: Item<Cooldown[]> | null;
+  providers: Item<ProviderConfig[]> | null;
+  /** Ledgers by file name without extension (the provider's safe name). */
+  rates: (Item<RateLedger> & { name: string })[];
 }
 
 export function defaultHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -61,10 +68,15 @@ export class HomeReader {
       .filter((i): i is Item<SeatFile> => i !== null)
       .map((i) => ({ ...i, seat: seatNumber(i.file) }));
     const health = this.item(path.join(this.home, 'health.bin'), parseHealth, seen);
+    const providers = this.item(path.join(this.home, 'providers.json'), parseProviders, seen);
+    const rates = this.list('rate', '.bin')
+      .map((f) => this.item(f, parseRate, seen))
+      .filter((i): i is Item<RateLedger> => i !== null)
+      .map((i) => ({ ...i, name: path.basename(i.file, '.bin') }));
     for (const file of this.cache.keys()) {
       if (!seen.has(file)) this.cache.delete(file);
     }
-    return { home: this.home, projects, runs, seats, health };
+    return { home: this.home, projects, runs, seats, health, providers, rates };
   }
 
   private list(dir: string, ext: string): string[] {

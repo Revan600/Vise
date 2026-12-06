@@ -5,6 +5,8 @@ export const SEAT_HEADER = 'vise-seat 1';
 export const HEALTH_MAGIC = 0x544c4856;
 export const HEALTH_VERSION = 1;
 export const PROJECTS_VERSION = 1;
+export const RATE_MAGIC = 0x54415256;
+export const RATE_VERSION = 1;
 
 /** A file whose header or version this reader does not know; shown as such, never guessed. */
 export class UnsupportedFormat extends Error {}
@@ -30,6 +32,25 @@ export interface Cooldown {
   /** Unix seconds. */
   until: number;
   reason: string;
+}
+
+/** A provider's request ledger: the UTC day, its request count, and the requests of the last minute. */
+export interface RateLedger {
+  /** yyyyMMdd, UTC. */
+  day: number;
+  dayRequests: number;
+  requests: { id: number; atMs: number; inputTokens: number }[];
+}
+
+/** The fields of a provider in providers.json the panel uses; nothing else is read, keys never. */
+export interface ProviderConfig {
+  name: string;
+  maxConcurrent: number;
+  rpm: number;
+  tpm: number;
+  rpd: number;
+  enabled: boolean;
+  reviewOnly: boolean;
 }
 
 function text(buf: Buffer): string {
@@ -151,4 +172,56 @@ export function parseHealth(buf: Buffer): Cooldown[] {
     out.push({ provider: c.str(), until: c.i64(), reason: c.str() });
   }
   return out;
+}
+
+export function parseRate(buf: Buffer): RateLedger {
+  if (buf.length === 0) return { day: 0, dayRequests: 0, requests: [] };
+  const c = new Cursor(buf);
+  const magic = c.u32();
+  if (magic !== RATE_MAGIC) throw new UnsupportedFormat(`rate ledger magic 0x${magic.toString(16)}`);
+  const version = c.u8();
+  if (version !== RATE_VERSION) throw new UnsupportedFormat(`rate ledger version ${version}`);
+  const day = c.i32();
+  const dayRequests = c.i32();
+  const count = c.i32();
+  if (count < 0) throw new Error('rate ledger: bad count');
+  const requests: RateLedger['requests'] = [];
+  for (let i = 0; i < count; i++) requests.push({ id: c.i64(), atMs: c.i64(), inputTokens: c.i64() });
+  return { day, dayRequests, requests };
+}
+
+// providers.json is configuration written by hand: property names are matched without case, as Vise reads them.
+function field(o: Record<string, unknown>, name: string): unknown {
+  const want = name.toLowerCase();
+  for (const k of Object.keys(o)) if (k.toLowerCase() === want) return o[k];
+  return undefined;
+}
+
+export function parseProviders(buf: Buffer): ProviderConfig[] {
+  const json = JSON.parse(text(buf)) as unknown;
+  const list = typeof json === 'object' && json !== null ? field(json as Record<string, unknown>, 'providers') : undefined;
+  if (!Array.isArray(list)) throw new Error('providers.json: no providers list');
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const out: ProviderConfig[] = [];
+  for (const p of list) {
+    if (typeof p !== 'object' || p === null) continue;
+    const o = p as Record<string, unknown>;
+    const name = field(o, 'name');
+    if (typeof name !== 'string') continue;
+    out.push({
+      name,
+      maxConcurrent: n(field(o, 'maxConcurrent')),
+      rpm: n(field(o, 'rpm')),
+      tpm: n(field(o, 'tpm')),
+      rpd: n(field(o, 'rpd')),
+      enabled: field(o, 'enabled') !== false,
+      reviewOnly: field(o, 'reviewOnly') === true,
+    });
+  }
+  return out;
+}
+
+/** The file name Vise gives a provider's ledger. */
+export function safeName(name: string): string {
+  return name.replace(/[^\p{L}\p{N}\-_.]/gu, '_');
 }
