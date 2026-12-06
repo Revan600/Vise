@@ -197,8 +197,53 @@ function field(o: Record<string, unknown>, name: string): unknown {
   return undefined;
 }
 
+/**
+ * JSON as Vise reads providers.json: with line and block comments and trailing commas, which are taken out here
+ * outside strings before the text is parsed.
+ */
+export function parseJsonc(source: string): unknown {
+  let out = '';
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < source.length && source[j] !== '"') j += source[j] === '\\' ? 2 : 1;
+      out += source.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 1;
+      out += ' ';
+    } else {
+      out += c;
+    }
+  }
+  return JSON.parse(withoutTrailingCommas(out));
+}
+
+// A comma followed only by blanks and a closing bracket goes; commas inside strings stay.
+function withoutTrailingCommas(json: string): string {
+  let out = '';
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < json.length && json[j] !== '"') j += json[j] === '\\' ? 2 : 1;
+      out += json.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if (c === ',' && /^\s*[}\]]/.test(json.slice(i + 1))) continue;
+    out += c;
+  }
+  return out;
+}
+
 export function parseProviders(buf: Buffer): ProviderConfig[] {
-  const json = JSON.parse(text(buf)) as unknown;
+  const json = parseJsonc(text(buf));
   const list = typeof json === 'object' && json !== null ? field(json as Record<string, unknown>, 'providers') : undefined;
   if (!Array.isArray(list)) throw new Error('providers.json: no providers list');
   const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
