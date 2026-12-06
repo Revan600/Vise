@@ -4,6 +4,7 @@ using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Text;
 using Vise.Config.Project;
+using Vise.Core.Agent;
 using Vise.Testing;
 using Vise.Tools.Code;
 using Vise.Tools.Docs;
@@ -43,6 +44,16 @@ internal static class ToolSets
     /// <param name="runTests">The project's tests, when it has them.</param>
     public static ITool[] Implement(ToolContext c, IWorkChanges work, ITool? runTests = null) =>
         [.. Configured(c, [.. Implementing(c, work), .. runTests is null ? [] : new[] { runTests }]), .. c.Project("implement", BuiltIn(c))];
+
+    /// <summary>The reminder to batch calls of the tools that take several targets, when the project asks for it.</summary>
+    public static BatchNudge? Nudge(ProjectConfig config) => config.Prompts.BatchNudge
+        ? new BatchNudge(
+        [
+            new Batchable("read", "more", ["path", "start_line", "end_line"], ReadTool.MaxTargets, ReadsOn: true),
+            new Batchable("grep", "more_patterns", ["pattern", "path", "glob", "context"], GrepTool.MaxPatterns, ItemKey: "pattern"),
+            new Batchable("edit", "more", ["path", "old_string", "new_string"], EditTool.MaxEdits),
+        ])
+        : null;
 
     // A disabled built-in name is free for a project tool, so a project can replace a built-in tool with its own.
     private static HashSet<string> BuiltIn(ToolContext c) =>

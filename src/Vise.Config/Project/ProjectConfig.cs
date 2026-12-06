@@ -91,6 +91,9 @@ public sealed record PromptsConfig
 
     /// <summary>Ask the model to keep its private reasoning short (a part of the core prompt).</summary>
     public bool Terse { get; set; }
+
+    /// <summary>After steps of one read, grep or edit each, remind the model, with its own calls, that one call takes several.</summary>
+    public bool BatchNudge { get; set; }
 }
 
 /// <summary>The code index behind the symbols, find and refs tools.</summary>

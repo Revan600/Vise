@@ -70,21 +70,21 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     public Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
-        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null) =>
-        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim);
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null) =>
+        RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim, nudge: nudge);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
-        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null)
+        IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null)
     {
         try
         {
             model ??= await OpenAsync(zone, mode, cancellationToken);
             var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
             var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read);
-            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer);
+            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge);
             return await loop.RunAsync(system, task, cancellationToken, history, message =>
                 {
                     conversation?.Append(message);

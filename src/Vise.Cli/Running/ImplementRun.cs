@@ -122,7 +122,7 @@ internal static class ImplementRun
             }
 
             result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
-                tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config));
+                tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config), ToolSets.Nudge(config));
         }
         catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {

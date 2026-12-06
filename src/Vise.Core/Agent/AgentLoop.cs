@@ -15,7 +15,7 @@ namespace Vise.Core.Agent;
 /// </summary>
 public sealed class AgentLoop(
     IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false,
-    ContextTrimmer? trimmer = null)
+    ContextTrimmer? trimmer = null, BatchNudge? nudge = null)
 {
     public const int EmptyReplyNudges = 2;
 
@@ -178,6 +178,14 @@ public sealed class AgentLoop(
             outcome = outcome with { Content = ToolResults.Cap(outcome.Content) };
             events.Write(new ToolReturned(time.GetUtcNow(), step, call.Name, outcome.IsError, outcome.Content.Length));
             results.Add(new ToolResultBlock(call.Id, outcome.Content, outcome.IsError));
+        }
+
+        // One lookup or edit a step, again: the result ends with the one call that would have done both steps.
+        if (nudge?.After([.. calls.Select((c, i) => (c.Name, c.Input, !((ToolResultBlock)results[i]).IsError))]) is { } reminder)
+        {
+            var first = (ToolResultBlock)results[0];
+            results[0] = first with { Content = first.Content + reminder };
+            events.Write(new RunNote(time.GetUtcNow(), $"step {step}: reminded to batch {calls[0].Name} calls"));
         }
 
         return results;

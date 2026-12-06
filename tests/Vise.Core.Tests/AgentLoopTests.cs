@@ -158,6 +158,27 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Two_steps_of_one_read_each_end_with_the_one_call_that_does_both()
+    {
+        var read = new ScriptedTool("read", ToolAccess.Read, _ => "text");
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("1", "read", new JsonObject { ["path"] = "a.cs" })),
+            Calls(new ToolUseBlock("2", "read", new JsonObject { ["path"] = "a.cs", ["start_line"] = 40 })),
+            Calls(new ToolUseBlock("3", "read", new JsonObject { ["path"] = "b.cs" })),
+            Calls(new ToolUseBlock("4", "read", new JsonObject { ["path"] = "c.cs", ["more"] = new JsonArray(new JsonObject { ["path"] = "d.cs" }) })),
+            Says("done"));
+        var nudge = new BatchNudge([new Batchable("read", "more", ["path", "start_line", "end_line"], 8, ReadsOn: true)]);
+
+        await new AgentLoop(model, new Tools(read), new Journal(), TimeProvider.System, nudge: nudge).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal("text", Results(model, 2).Single().Content);
+        Assert.Equal("text\n[2 steps in a row with one read each. One call does both: read {\"path\":\"a.cs\",\"more\":[{\"path\":\"b.cs\"}]} "
+            + "(up to 8 in one call). Every step sends the whole conversation again, so when you already know several targets, put them all in one call.]",
+            Results(model, 3).Single().Content);
+        Assert.Equal("text", Results(model, 4).Single().Content);
+    }
+
+    [Fact]
     public async Task A_reply_cut_at_the_output_limit_is_not_the_answer()
     {
         var cut = new ModelResponse([new TextBlock("STATUS: done\nSUMMARY: the change is")], StopReason.MaxTokens, OneToken, 0.01, null, null);
