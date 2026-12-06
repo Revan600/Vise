@@ -93,9 +93,19 @@ public sealed class MarkdownIncludes(IReadOnlyList<string> roots, int maxDepth =
             throw new MarkdownIncludeException($"@{reference}: includes nest deeper than {maxDepth} ({Chain(including)})");
         }
 
-        if (!fullRoots.Any(r => full.StartsWith(r, PathComparison)))
+        if (fullRoots.FirstOrDefault(r => full.StartsWith(r, PathComparison)) is not { } root)
         {
             throw new MarkdownIncludeException($"@{reference}: {full} is outside the folders includes may read: {string.Join(", ", fullRoots)}");
+        }
+
+        // A link below the root could lead anywhere: it is not followed.
+        for (var probe = full; probe.Length >= root.Length; probe = Path.GetDirectoryName(probe)!)
+        {
+            FileSystemInfo entry = Directory.Exists(probe) ? new DirectoryInfo(probe) : new FileInfo(probe);
+            if (entry.Exists && entry.LinkTarget is not null)
+            {
+                throw new MarkdownIncludeException($"@{reference}: {probe} is a link; includes do not follow links ({Chain(including)})");
+            }
         }
 
         if (!File.Exists(full))

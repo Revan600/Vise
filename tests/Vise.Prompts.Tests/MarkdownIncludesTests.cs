@@ -36,6 +36,22 @@ public sealed class MarkdownIncludesTests : IDisposable
     }
 
     [Fact]
+    public void An_include_through_a_link_is_refused()
+    {
+        outside.With("secret.md", "secret");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(folder.Root, "linked"), outside.Root);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip($"this machine does not let the test make a link: {e.Message}");
+        }
+
+        Assert.Contains("is a link", Assert.Throws<MarkdownIncludeException>(() => Expand("@linked/secret.md")).Message);
+    }
+
+    [Fact]
     public void A_heading_with_spaces_inline_code_and_a_byte_order_mark_do_not_stop_an_include()
     {
         folder.With("rules.md", "# Top\nx\n## Two Words\none\n## Other\nthree").With("b.md", "B");
