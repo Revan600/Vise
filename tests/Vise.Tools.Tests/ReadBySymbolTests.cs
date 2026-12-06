@@ -151,6 +151,48 @@ public sealed class ReadBySymbolTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(161)]
+    [InlineData(150)]
+    [InlineData(90)]
+    [InlineData(70)]
+    [InlineData(10)]
+    public void An_outline_over_its_budget_shortens_every_line_alike_but_never_past_a_name(int budget)
+    {
+        var definitions = new[]
+        {
+            new Vise.CodeIntel.Engine.Definition("class", "Cart", "Cart", 3, 9, Signature: "public sealed class Cart", Summary: "A cart of items."),
+            new Vise.CodeIntel.Engine.Definition("method", "Total", "Cart.Total", 5, 9, Signature: "public decimal Total(IReadOnlyList<Item> items, int round = 2)",
+                Summary: "Sums the cart and rounds it."),
+        };
+        string[] whole =
+        [
+            "3-9  public sealed class Cart  // A cart of items.",
+            "5-9    method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the cart and rounds it.",
+        ];
+
+        var outline = Outlines.Code(definitions, 0, budgetChars: budget);
+
+        // 161 is what the whole outline takes; 70 leaves no room past the names, 10 not even for them.
+        if (budget is 0 or 161)
+        {
+            Assert.Equal(whole, outline);
+        }
+        else if (budget <= 70)
+        {
+            Assert.Equal(["3-9  public sealed class Cart", "5-9    method public decimal Total…"], outline);
+        }
+        else
+        {
+            var total = outline.Sum(l => l.Length + 1);
+            Assert.InRange(total, budget - 9, budget);
+        }
+
+        Assert.StartsWith("3-9  public sealed class Cart", outline[0], StringComparison.Ordinal);
+        Assert.StartsWith("5-9    method public decimal Total", outline[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(9, 11, "[method Shop.Cart.Total continues to line 13 (2 more lines); read on with start_line 12, end_line 13]")]
     [InlineData(9, 13, null)]
     [InlineData(4, 5, null)]

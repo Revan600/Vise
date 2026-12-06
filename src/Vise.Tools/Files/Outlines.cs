@@ -12,11 +12,18 @@ public static class Outlines
 {
     private const string SummaryMark = "  // ";
 
+    // An ellipsis: the line goes on in the file.
+    private const string Mark = "…";
+
     /// <param name="lineChars">The longest line; 0 for no limit.</param>
     /// <param name="from">Only definitions that reach into lines <paramref name="from"/> to <paramref name="to"/>; those holding them keep their indent.</param>
-    public static List<string> Code(IReadOnlyList<Definition> definitions, int lineChars, int from = 1, int to = int.MaxValue)
+    /// <param name="budgetChars">
+    /// The most the whole outline may take; 0 for no limit. Over it, every line gets shorter alike, summaries first, then
+    /// signatures, never past the definition's name.
+    /// </param>
+    public static List<string> Code(IReadOnlyList<Definition> definitions, int lineChars, int from = 1, int to = int.MaxValue, int budgetChars = 0)
     {
-        var lines = new List<string>();
+        var entries = new List<(string Head, string Summary, int Keep)>();
         var open = new List<Definition>();
         foreach (var d in definitions)
         {
@@ -29,11 +36,39 @@ public static class Outlines
             open.Add(d);
             if (d.EndLine >= from && d.Line <= to)
             {
-                lines.Add(Fit($"{d.Line}-{d.EndLine}  {new string(' ', 2 * depth)}{Head(d)}", d.Summary, lineChars));
+                var prefix = $"{d.Line}-{d.EndLine}  {new string(' ', 2 * depth)}";
+                var head = prefix + Head(d);
+                var name = head.IndexOf(d.Name, prefix.Length, StringComparison.Ordinal);
+                entries.Add((head, d.Summary, name >= 0 ? name + d.Name.Length : head.Length));
             }
         }
 
-        return lines;
+        var limit = lineChars;
+        if (budgetChars > 0 && Total(entries, limit) > budgetChars)
+        {
+            // The longest line that keeps the outline within the budget; when even names alone do not, names alone.
+            var (low, high) = (1, lineChars > 0 ? lineChars : entries.Max(e => e.Head.Length + SummaryMark.Length + e.Summary.Length));
+            while (low < high)
+            {
+                var middle = (low + high + 1) / 2;
+                (low, high) = Total(entries, middle) <= budgetChars ? (middle, high) : (low, middle - 1);
+            }
+
+            limit = low;
+        }
+
+        return [.. entries.Select(e => Fit(e.Head, e.Summary, limit, e.Keep))];
+    }
+
+    private static int Total(List<(string Head, string Summary, int Keep)> entries, int limit)
+    {
+        var total = 0;
+        foreach (var (head, summary, keep) in entries)
+        {
+            total += Fit(head, summary, limit, keep).Length + 1;
+        }
+
+        return total;
     }
 
     // The kind, unless the signature says it already: "class Cart", not "class class Cart"; "method int Total()".
@@ -66,7 +101,8 @@ public static class Outlines
 
     /// <summary>The head whole if it fits, else cut with a mark; the summary after it in whole words, or not at all.</summary>
     /// <param name="limit">The longest line; 0 for no limit.</param>
-    internal static string Fit(string head, string summary, int limit)
+    /// <param name="keep">How much of the head a cut leaves at least: through the definition's name.</param>
+    internal static string Fit(string head, string summary, int limit, int keep = 0)
     {
         if (limit <= 0)
         {
@@ -75,7 +111,8 @@ public static class Outlines
 
         if (head.Length > limit)
         {
-            return head[..(limit - 1)] + "…";
+            var kept = Math.Max(limit - 1, keep);
+            return kept >= head.Length ? head : head[..kept] + Mark;
         }
 
         var room = limit - head.Length - SummaryMark.Length;
@@ -90,7 +127,7 @@ public static class Outlines
         }
 
         var cut = summary.LastIndexOf(' ', room - 1);
-        return cut > 0 ? head + SummaryMark + summary[..cut] + "…" : head;
+        return cut > 0 ? head + SummaryMark + summary[..cut] + Mark : head;
     }
 
     // Strictly: definitions on the same lines (the enumerators of a one-line enum) sit side by side.

@@ -385,7 +385,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     {
         if (code?.File(path) is { Definitions.Count: > 0 } file)
         {
-            return Outlines.Code(file.Definitions, outlineLine);
+            // An outline stands in for a file over the size it is shown for: it is no longer than that.
+            return Outlines.Code(file.Definitions, outlineLine, budgetChars: outlineOver);
         }
 
         if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && MarkdownSections.Outline(content) is { Count: > 0 } headings)

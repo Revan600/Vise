@@ -43,7 +43,7 @@ public sealed record AnnotationRule
 
 public sealed record ReadOptions
 {
-    /// <summary>A file larger than this read without a range answers with its outline; 0 always reads.</summary>
+    /// <summary>A file larger than this read without a range answers with its outline, at most this long; 0 always reads.</summary>
     public int OutlineOverChars { get; set; } = 12_000;
 
     /// <summary>The longest line of an outline (read, symbols, md_outline): a long signature is cut, a summary left out; 0 for no limit.</summary>

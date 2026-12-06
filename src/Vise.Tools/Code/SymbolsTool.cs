@@ -50,7 +50,8 @@ public sealed class SymbolsTool(IWorkspaceFiles files, CodeIndex index, ReadOpti
         }
 
         var text = new StringBuilder();
-        foreach (var line in Outlines.Code(file.Definitions, lineChars, from, to).Take(MaxLines))
+        // One answer holds the outline whole: lines get shorter rather than the answer cut.
+        foreach (var line in Outlines.Code(file.Definitions, lineChars, from, to, ToolOutcome.MaxChars).Take(MaxLines))
         {
             text.Append(line).Append('\n');
         }
