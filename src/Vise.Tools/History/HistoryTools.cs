@@ -187,7 +187,7 @@ public sealed partial class CommitInfoTool(IVcs vcs, string revision) : ITool
         return ToolOutcome.Ok(text.ToString());
     }
 
-    [GeneratedRegex("^[0-9a-fA-F]{6,40}$")]
+    [GeneratedRegex(@"\A[0-9a-fA-F]{6,40}\z")]
     private static partial Regex Hash();
 }
 

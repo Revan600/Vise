@@ -222,7 +222,8 @@ public sealed record SelectionConfig
     /// </summary>
     public string NamePattern { get; set; } = SafeName;
 
-    public const string SafeName = @"^[\p{L}\p{N}_][\p{L}\p{N}_.:/\-\[\]=,*+@#~]{0,299}$";
+    // \A and \z: $ would also match before a final line feed, and "A\n" would end one command and start another.
+    public const string SafeName = @"\A[\p{L}\p{N}_][\p{L}\p{N}_.:/\-\[\]=,*+@#~]{0,299}\z";
 }
 
 public sealed record ResultsConfig

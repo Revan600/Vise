@@ -55,6 +55,9 @@ public sealed class RunTestsToolTests : IDisposable
     [InlineData("A|tee x")]
     [InlineData("-A")]
     [InlineData("A > out")]
+    [InlineData("A\n")]
+    [InlineData("A\nsh p.sh")]
+    [InlineData("A\r")]
     public async Task A_test_name_with_shell_characters_runs_nothing(string name)
     {
         var environment = new RecordingEnvironment(temp);

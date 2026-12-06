@@ -170,11 +170,11 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
     private static string Cut(string line) => line.Length <= MaxLineChars ? line : line[..MaxLineChars] + "...";
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex Bare();
 
     // Type.Member with a capital type (a lower-case dotted name is more often a key or a fact), or any scope::name.
-    [GeneratedRegex(@"^(?:[A-Z]\w*\.~?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)+)$")]
+    [GeneratedRegex(@"\A(?:[A-Z]\w*\.~?[A-Za-z_]\w*|[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)+)\z")]
     private static partial Regex Qualified();
 
     [GeneratedRegex(@"^(?:(?:public|internal|private|protected|sealed|static|partial|abstract|readonly)\s+)*(?:class|record|struct|interface|enum|def|fn|func|function)\s+")]

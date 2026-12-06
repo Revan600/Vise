@@ -90,7 +90,7 @@ public static partial class ProjectTools
             modes);
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9_]{0,63}$")]
+    [GeneratedRegex(@"\A[a-z][a-z0-9_]{0,63}\z")]
     private static partial Regex ToolName();
 }
 

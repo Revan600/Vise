@@ -100,10 +100,13 @@ internal static class Environments
     private static string Required(ProjectConfig config, string? value, string setting) =>
         value is { Length: > 0 } ? value : throw new ConfigException($"environment '{config.Environment}' needs '{setting}'");
 
+    // An environment's name is also the folder of its build state.
     private static EnvironmentConfig Config(ProjectConfig config) =>
-        config.Environments.TryGetValue(config.Environment, out var settings)
-            ? settings
-            : throw new ConfigException($"no environment '{config.Environment}' in .vise/vise.json");
+        !ProjectPaths.FolderName(config.Environment)
+            ? throw new ConfigException($"environment name '{config.Environment}' in .vise/vise.json: use letters, digits, '.', '-' and '_'")
+            : config.Environments.TryGetValue(config.Environment, out var settings)
+                ? settings
+                : throw new ConfigException($"no environment '{config.Environment}' in .vise/vise.json");
 
     private static string StateDirectory(ProjectPaths project, ProjectConfig config) =>
         Path.Combine(project.ViseDir, "cache", "build-areas", config.Environment);

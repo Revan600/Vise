@@ -48,6 +48,6 @@ internal static partial class ReferenceTrees
               + string.Concat(roots.Select(r => $"- {ExternalTrees.Prefix}{r.Name}/\n"));
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_-]+$")]
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]+\z")]
     private static partial Regex TreeName();
 }

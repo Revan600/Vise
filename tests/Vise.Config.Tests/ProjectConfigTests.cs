@@ -11,6 +11,11 @@ public class ProjectConfigTests
     [InlineData(@"a\b")]
     [InlineData(".hidden")]
     [InlineData("c:")]
+    [InlineData("task\n")]
+    [InlineData("task\r")]
+    [InlineData("task.")]
+    [InlineData("CON")]
+    [InlineData("nul.txt")]
     [InlineData("")]
     public void A_zone_that_is_no_plain_name_is_refused(string zone) =>
         Assert.Throws<ConfigException>(() => new Vise.Config.Paths.ProjectPaths("/work").SessionDir(zone));
