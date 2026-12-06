@@ -77,4 +77,36 @@ public class ProjectConfigTests
 
         Assert.Contains("vise.json", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(project.Root)).Message);
     }
+
+    [Fact]
+    public void Local_settings_go_over_the_shared_ones_key_by_key()
+    {
+        using var project = new TempWorkspace()
+            .With("vise.json", """{ "tests": { "command": "test", "timeoutMinutes": 5 }, "gates": ["full-run", "review"], "review": { "rounds": 2 } }""")
+            .With("local.json", """
+                {
+                  // this machine
+                  "Tests": { "command": "py -m pytest" },
+                  "gates": ["full-run"],
+                  "review": { "provider": "mine" },
+                }
+                """);
+
+        var config = ProjectConfigLoader.Load(project.Root);
+
+        Assert.Equal("py -m pytest", config.Tests!.Command);
+        Assert.Equal(5, config.Tests.TimeoutMinutes);
+        Assert.Equal(["full-run"], config.Gates);
+        Assert.Equal(("mine", 2), (config.Review.Provider, config.Review.Rounds));
+    }
+
+    [Fact]
+    public void Local_settings_alone_are_a_configuration_and_a_broken_one_is_named()
+    {
+        using var alone = new TempWorkspace().With("local.json", """{ "environment": "local" }""");
+        using var broken = new TempWorkspace().With("vise.json", "{}").With("local.json", "[1]");
+
+        Assert.Equal("local", ProjectConfigLoader.Load(alone.Root).Environment);
+        Assert.Contains("local.json", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(broken.Root)).Message);
+    }
 }

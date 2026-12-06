@@ -103,6 +103,7 @@ internal static class ReviewRun
         }
 
         AnchorFolders(project, Path.Combine(clone.ViseDir, ProjectConfigLoader.FileName));
+        AnchorFolders(project, Path.Combine(clone.ViseDir, ProjectConfigLoader.LocalFileName));
     }
 
     // Folders the config names relative to the project root (reference trees, include roots) are the project's, not the clone's.
