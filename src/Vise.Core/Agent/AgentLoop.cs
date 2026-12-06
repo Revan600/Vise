@@ -14,7 +14,8 @@ namespace Vise.Core.Agent;
 /// the model and the work goes on. A gate that stops the run ends it blocked.
 /// </summary>
 public sealed class AgentLoop(
-    IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false)
+    IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false,
+    ContextTrimmer? trimmer = null)
 {
     public const int EmptyReplyNudges = 2;
 
@@ -34,16 +35,24 @@ public sealed class AgentLoop(
         }
 
         Keep(ChatMessage.UserText(task));
+        var fixedChars = system.Length + tools.Schemas.Sum(s => s.Name.Length + s.Description.Length + s.InputSchema.ToJsonString().Length);
+        var promptTokens = history is { Count: > 0 } ? ContextTrimmer.Estimate(messages, fixedChars) : 0;
         var usage = new TokenUsage(0, 0, 0, 0, 0);
         var cost = 0d;
         var nudges = 0;
         for (var step = 1; ; step++)
         {
+            if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
+            {
+                events.Write(new RunNote(time.GetUtcNow(), trimmed));
+            }
+
             var watch = Stopwatch.StartNew();
             var reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
             usage = Add(usage, reply.Usage);
             cost += reply.CostUsd ?? 0;
             var u = reply.Usage;
+            promptTokens = u.Input + u.CacheRead + u.CacheWrite;
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
                 reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
             Keep(new ChatMessage(ChatRole.Assistant, reply.Content));
@@ -114,6 +123,7 @@ public sealed class AgentLoop(
         foreach (var call in calls)
         {
             events.Write(new ToolCalled(time.GetUtcNow(), step, call.Name, call.Input.ToJsonString()));
+            trimmer?.Called(call);
             var outcome = await InvokeAsync(call, cancellationToken);
             events.Write(new ToolReturned(time.GetUtcNow(), step, call.Name, outcome.IsError, outcome.Content.Length));
             results.Add(new ToolResultBlock(call.Id, outcome.Content, outcome.IsError));

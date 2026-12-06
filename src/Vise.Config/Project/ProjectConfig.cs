@@ -23,6 +23,22 @@ public sealed record ProjectConfig
     public Dictionary<string, string> Trees { get; set; } = [];
 
     public PromptsConfig Prompts { get; set; } = new();
+
+    public HistoryConfig History { get; set; } = new();
+}
+
+/// <summary>How a long run keeps its prompt in bounds: old results of read-only calls become stubs.</summary>
+public sealed record HistoryConfig
+{
+    /// <summary>Trim at all; off sends the whole conversation every time.</summary>
+    public bool Trim { get; set; } = true;
+
+    public long TriggerTokens { get; set; } = 180_000;
+
+    public long KeepTokens { get; set; } = 40_000;
+
+    /// <summary>The least a trim must free; 0 is half the trigger.</summary>
+    public long MinTokens { get; set; }
 }
 
 /// <summary>The blind review before "done" is accepted.</summary>
