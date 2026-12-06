@@ -19,6 +19,7 @@ public readonly record struct Reference(string Path, int Line, string Text, bool
 public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read, IndexBuilder builder)
 {
     private const string ExternalPrefix = "ext/";
+    private const int MaxGathered = 20_000;
     private static readonly string[] Separators = ["::", "."];
     private static readonly string[] MemberAccess = [".", "->", "?."];
     private static readonly string[] Assignments = ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "??=", "||=", "&&=", ":=", "**=", "//=", ".="];
@@ -94,13 +95,16 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
             ? []
             : Find(query).Where(a => a.Definition.MinArguments >= 0).Select(a => (a.Definition.MinArguments, a.Definition.MaxArguments)).ToList();
         var result = new List<Reference>();
+        // With a qualifier the exact ones come first: all are gathered before the limit cuts, or name-only ones in early
+        // files would push out exact ones in later files.
+        var gather = qualifier.Length == 0 ? limit : Math.Max(limit, MaxGathered);
         // Reference trees are searched only when asked for by path: they can be far larger than the workspace.
         var paths = Paths().Where(p => under.Length == 0
             ? !p.StartsWith(ExternalPrefix, StringComparison.Ordinal)
             : p == under || p.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal));
         foreach (var path in paths.Order(StringComparer.Ordinal))
         {
-            if (result.Count >= limit || read(path) is not { } bytes || builder.Catalog.ForFile(path) is not { } language)
+            if (result.Count >= gather || read(path) is not { } bytes || builder.Catalog.ForFile(path) is not { } language)
             {
                 continue;
             }
@@ -118,7 +122,7 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
             var scopes = qualifier.Length == 0 ? [] : definitions.Where(d => StartsWithScope(d.Qualified, qualifier)).ToList();
             var definedAt = definitions.Where(d => d.Name == name).Select(d => d.Line).ToHashSet();
             DeclaredTypes? types = null;
-            for (var i = 0; i < tokens.Length && result.Count < limit; i++)
+            for (var i = 0; i < tokens.Length && result.Count < gather; i++)
             {
                 var token = tokens[i];
                 if (token.Kind != TokenKind.Identifier || !text.AsSpan(token.Start, token.Length).SequenceEqual(name))
@@ -128,7 +132,7 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
                 // A definition's own parameter list is not a call.
                 var call = definedAt.Contains(token.Line) ? null : Arguments.OfCall(tokens, text, i);
-                if ((arguments is { } wanted && call != wanted) || (writesOnly && !IsWrite(tokens, text, i)))
+                if ((arguments is { } wanted && call != wanted) || (writesOnly && !IsWrite(tokens, text, i, language)))
                 {
                     continue;
                 }
@@ -167,7 +171,7 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
             }
         }
 
-        return qualifier.Length == 0 ? result : [.. result.OrderByDescending(r => r.Exact)];
+        return qualifier.Length == 0 ? result : [.. result.OrderByDescending(r => r.Exact).Take(limit)];
     }
 
     private IEnumerable<string> Paths()
@@ -222,10 +226,12 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
         return full == asked || full.EndsWith("." + asked, StringComparison.Ordinal);
     }
 
+    // The scope's own definition (class Cart: its field initialisers too) or one inside it (Cart.Total).
     private static bool StartsWithScope(string qualified, string qualifier)
     {
         var (full, scope) = (Normalize(qualified), Normalize(qualifier));
-        return full.StartsWith(scope + ".", StringComparison.Ordinal) || full.Contains("." + scope + ".", StringComparison.Ordinal);
+        return full == scope || full.EndsWith("." + scope, StringComparison.Ordinal)
+            || full.StartsWith(scope + ".", StringComparison.Ordinal) || full.Contains("." + scope + ".", StringComparison.Ordinal);
     }
 
     private static bool IsSeparator(string text, Token token) =>
@@ -234,12 +240,20 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
     private static bool Is(string text, Token token, string word) =>
         token.Kind == TokenKind.Identifier && text.AsSpan(token.Start, token.Length).SequenceEqual(word);
 
-    // name = ..., name[i] += ..., name++, --name; not name == ... .
-    private static bool IsWrite(ReadOnlySpan<Token> tokens, string text, int name)
+    // name = ..., name[i] += ..., name++, --name; not name == ... . Not f(name=1) where that names an argument, nor the name
+    // after "i++" that ends the line before.
+    private static bool IsWrite(ReadOnlySpan<Token> tokens, string text, int name, Languages.LanguageDefinition language)
     {
-        if (name > 0 && IsAnySymbol(text, tokens[name - 1], Increments))
+        if (name > 0 && IsAnySymbol(text, tokens[name - 1], Increments) && tokens[name - 1].Line == tokens[name].Line
+            && !(name > 1 && tokens[name - 2].Line == tokens[name].Line && IsOperand(text, tokens[name - 2])))
         {
             return true;
+        }
+
+        if (language.Parameters.NamedArgument is { } named && name > 1 && name + 1 < tokens.Length && IsAnySymbol(text, tokens[name + 1], [named])
+            && IsAnySymbol(text, tokens[name - 1], ["(", ","]) && InCall(tokens, text, name, language))
+        {
+            return false;
         }
 
         var next = name + 1;
@@ -257,6 +271,34 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
         }
 
         return next < tokens.Length && (IsAnySymbol(text, tokens[next], Assignments) || IsAnySymbol(text, tokens[next], Increments));
+    }
+
+    private static bool IsOperand(string text, Token token) =>
+        token.Kind is TokenKind.Identifier or TokenKind.Number || (token.Kind == TokenKind.Symbol && IsAnySymbol(text, token, [")", "]"]));
+
+    // The name stands directly in the argument list of a call: its "(" follows a name that is no keyword (not "for (", "if (").
+    private static bool InCall(ReadOnlySpan<Token> tokens, string text, int name, Languages.LanguageDefinition language)
+    {
+        var depth = 0;
+        for (var k = name - 1; k >= 0; k--)
+        {
+            if (IsAnySymbol(text, tokens[k], [")", "]", "}"]))
+            {
+                depth++;
+            }
+            else if (IsAnySymbol(text, tokens[k], ["(", "[", "{"]))
+            {
+                if (depth-- > 0)
+                {
+                    continue;
+                }
+
+                return IsAnySymbol(text, tokens[k], ["("]) && k > 0 && tokens[k - 1].Kind == TokenKind.Identifier
+                    && !language.IsKeyword(text.AsSpan(tokens[k - 1].Start, tokens[k - 1].Length));
+            }
+        }
+
+        return false;
     }
 
     private static bool IsAnySymbol(string text, Token token, string[] symbols) =>

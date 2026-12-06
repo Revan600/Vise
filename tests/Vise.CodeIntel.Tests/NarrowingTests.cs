@@ -61,6 +61,47 @@ public sealed class NarrowingTests
         Assert.Equal([9, 10], index.References("Total", "", 50, arguments: 1).Select(r => r.Line));
     }
 
+    private static CodeIndex Index(params (string Path, string Code)[] files)
+    {
+        var builder = new IndexBuilder(Catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([.. files.Select(f => builder.Parse(f.Path, "h", Encoding.UTF8.GetBytes(f.Code), Catalog.ForFile(f.Path)!))]);
+        var texts = files.ToDictionary(f => f.Path, f => Encoding.UTF8.GetBytes(f.Code));
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => texts.GetValueOrDefault(p), builder);
+    }
+
+    [Fact]
+    public void Exact_references_in_late_files_are_not_cut_by_name_only_ones_in_early_files()
+    {
+        var early = string.Concat(Enumerable.Range(0, 5).Select(n => $"void F{n}() {{ x.Build(); }}\n"));
+        var index = Index(("a.cs", $"class A {{ {early} }}"), ("z.cs", "class Z { void Run(Maker m) { m.Build(); } }\nclass Maker { public void Build() {} }\n"));
+
+        var found = index.References("Maker.Build", "", 3);
+
+        Assert.Equal(3, found.Count);
+        Assert.True(found[0].Exact, string.Join("; ", found));
+        Assert.Equal("z.cs", found[0].Path);
+    }
+
+    [Fact]
+    public void A_field_initialiser_of_the_class_is_in_its_scope()
+    {
+        var index = Index(("a.cs", "class Cart\n{\n    int limit = Total();\n    int Total() => 1;\n}\n"));
+
+        Assert.Contains(index.References("Cart.Total", "", 10), r => r.Line == 3 && r.Exact);
+    }
+
+    [Theory]
+    [InlineData("a.py", "def run():\n    send(count=1)\n", false)]
+    [InlineData("a.py", "def run():\n    count = 1\n", true)]
+    [InlineData("a.go", "func run() {\n\ti++\n\tcount(x)\n}\n", false)]
+    [InlineData("a.go", "func run() {\n\tcount++\n}\n", true)]
+    public void A_named_argument_or_a_name_after_an_increment_on_the_line_before_is_no_write(string file, string code, bool write)
+    {
+        var index = Index((file, code));
+
+        Assert.Equal(write, index.References("count", "", 10, writesOnly: true).Count > 0);
+    }
+
     [Theory]
     [InlineData("f(a < b, c);", 2)]
     [InlineData("f(x > 0, y);", 2)]
