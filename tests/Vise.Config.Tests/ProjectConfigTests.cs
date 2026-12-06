@@ -5,6 +5,20 @@ namespace Vise.Config.Tests;
 
 public class ProjectConfigTests
 {
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("a/b")]
+    [InlineData(@"a\b")]
+    [InlineData(".hidden")]
+    [InlineData("c:")]
+    [InlineData("")]
+    public void A_zone_that_is_no_plain_name_is_refused(string zone) =>
+        Assert.Throws<ConfigException>(() => new Vise.Config.Paths.ProjectPaths("/work").SessionDir(zone));
+
+    [Fact]
+    public void A_plain_zone_names_a_folder_under_the_sessions() =>
+        Assert.EndsWith(Path.Combine(".vise", "sessions", "pws-8.r1_x"), new Vise.Config.Paths.ProjectPaths("/work").SessionDir("pws-8.r1_x"));
+
     [Fact]
     public void A_config_without_environments_keeps_the_local_default()
     {
