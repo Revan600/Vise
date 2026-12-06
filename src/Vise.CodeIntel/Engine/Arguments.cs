@@ -3,10 +3,9 @@ namespace Vise.CodeIntel.Engine;
 /// <summary>Counts parameters of a definition and arguments of a call, from the parenthesised list after a name.</summary>
 public static class Arguments
 {
-    private static readonly string[] Variadic = ["...", "params", "vararg"];
-
     /// <summary>The argument range of the parameter list right after a name (past type arguments), or (-1, -1) without one.</summary>
-    public static (int Min, int Max) OfDefinition(ReadOnlySpan<Token> tokens, string text, int afterName, IReadOnlyList<string> implicitParameters)
+    public static (int Min, int Max) OfDefinition(
+        ReadOnlySpan<Token> tokens, string text, int afterName, IReadOnlyList<string> implicitParameters, Languages.ParameterRules rules)
     {
         var open = ListAt(tokens, text, afterName);
         if (open < 0)
@@ -14,7 +13,8 @@ public static class Arguments
             return (-1, -1);
         }
 
-        var parts = Parts(tokens, text, open, out _);
+        // Angle brackets pair in a parameter list: Dictionary<string, int> map is one parameter.
+        var parts = Parts(tokens, text, open, angles: true, out _);
         var min = 0;
         var max = 0;
         for (var p = 0; p < parts.Count; p++)
@@ -30,7 +30,12 @@ public static class Arguments
                 continue;
             }
 
-            if (Any(part, text, Variadic) || Is(part[0], text, "*") || Is(part[0], text, "**"))
+            if (part.Length == 1 && Any(part, text, rules.Markers))
+            {
+                continue;
+            }
+
+            if (Any(part, text, rules.Variadic) || (part.Length > 1 && Any(part[..1], text, rules.VariadicFirst)))
             {
                 return (min, int.MaxValue);
             }
@@ -54,7 +59,8 @@ public static class Arguments
             return null;
         }
 
-        var parts = Parts(tokens, text, open, out _);
+        // In a call < and > compare: f(a < b, c) passes two.
+        var parts = Parts(tokens, text, open, angles: false, out _);
         return parts.Count(p => p.End > p.Start);
     }
 
@@ -79,7 +85,7 @@ public static class Arguments
         return at < tokens.Length && Is(tokens[at], text, "(") ? at : -1;
     }
 
-    private static List<(int Start, int End)> Parts(ReadOnlySpan<Token> tokens, string text, int open, out int close)
+    private static List<(int Start, int End)> Parts(ReadOnlySpan<Token> tokens, string text, int open, bool angles, out int close)
     {
         var parts = new List<(int, int)>();
         var depth = 0;
@@ -92,10 +98,12 @@ public static class Arguments
             {
                 switch (text[t.Start])
                 {
-                    case '(' or '[' or '{' or '<':
+                    case '(' or '[' or '{':
+                    case '<' when angles:
                         depth++;
                         break;
-                    case ')' or ']' or '}' or '>':
+                    case ')' or ']' or '}':
+                    case '>' when angles && depth > 1:
                         depth--;
                         break;
                     case ',' when depth == 1:
@@ -148,7 +156,7 @@ public static class Arguments
         return false;
     }
 
-    private static bool Any(ReadOnlySpan<Token> part, string text, string[] words)
+    private static bool Any(ReadOnlySpan<Token> part, string text, IReadOnlyList<string> words)
     {
         foreach (var token in part)
         {

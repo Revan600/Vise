@@ -71,6 +71,16 @@ public sealed record DefinitionRule(
 /// </summary>
 public sealed record NewlineRules(IReadOnlyList<string> ContinueAfter, IReadOnlyList<string> ContinueBefore);
 
+/// <summary>How a parameter list reads.</summary>
+/// <param name="Variadic">A token anywhere in a parameter that takes any number of arguments (<c>...</c>, <c>params</c>, <c>vararg</c>).</param>
+/// <param name="VariadicFirst">A token that, starting a parameter with a name after it, takes any number (<c>*args</c>, <c>**kwargs</c>).</param>
+/// <param name="Markers">A parameter of only this token is no parameter (Python's <c>*</c> and <c>/</c>).</param>
+/// <param name="NamedArgument">The symbol of a named argument in a call (<c>f(x=1)</c>), which is no write of <c>x</c>; null where it is an assignment.</param>
+public sealed record ParameterRules(IReadOnlyList<string> Variadic, IReadOnlyList<string> VariadicFirst, IReadOnlyList<string> Markers, string? NamedArgument)
+{
+    public static readonly ParameterRules Default = new(["..."], [], [], null);
+}
+
 /// <summary>Preprocessor directives that start, switch and end conditional branches; only the first branch shapes blocks.</summary>
 public sealed record Conditionals(IReadOnlyList<string> Start, IReadOnlyList<string> Alternative, IReadOnlyList<string> End);
 
@@ -143,6 +153,8 @@ public sealed record LanguageDefinition
 
     /// <summary>First parameters a call does not pass, such as <c>self</c>.</summary>
     public IReadOnlyList<string> ImplicitParameters { get; init; } = [];
+
+    public ParameterRules Parameters { get; init; } = ParameterRules.Default;
 
     /// <summary>Patterns of a variable declared with a type: <c>{type} {name}</c>, <c>{name} : {type}</c>, <c>{name} = new {type}</c>.</summary>
     public IReadOnlyList<string> Declarations { get; init; } = [];

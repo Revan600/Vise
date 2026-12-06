@@ -20,6 +20,7 @@ qualifiers: ["::", "."]
 keywords: [
   alias, and, begin, break, case, class, def, defined, do, else, elsif, end, ensure, false, for, if, in, module, next, nil,
   not, or, redo, rescue, retry, return, self, super, then, true, undef, unless, until, when, while, yield]
+parameters: { variadic: [], variadicFirst: ["*", "**"] }
 declarations: ['{name} = {type} . new']
 definitions:
   - { kind: module, pattern: "module {name:qualified}", scope: true }

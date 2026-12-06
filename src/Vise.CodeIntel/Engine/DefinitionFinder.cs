@@ -16,12 +16,14 @@ public sealed class DefinitionFinder
     private readonly (DefinitionRule Rule, TokenPattern Pattern, TokenPattern? After)[] rules;
     private readonly string separator;
     private readonly IReadOnlyList<string> implicitParameters;
+    private readonly ParameterRules parameters;
 
     public DefinitionFinder(LanguageDefinition language)
     {
         rules = [.. language.Definitions.Select(r => (r, new TokenPattern(r.Pattern, language), r.After is null ? null : new TokenPattern(r.After, language)))];
         separator = language.Qualifiers.Count > 0 ? language.Qualifiers[0] : ".";
         implicitParameters = language.ImplicitParameters;
+        parameters = language.Parameters;
     }
 
     public List<Definition> Find(FileStructure structure)
@@ -105,7 +107,7 @@ public sealed class DefinitionFinder
         {
             var written = name.Qualifier.Length > 0 ? name.Qualifier + name.Separator + name.Name : name.Name;
             var qualified = scope.Length > 0 ? scope + separator + written : written;
-            var (min, max) = Arguments.OfDefinition(tokens, text, name.End, implicitParameters);
+            var (min, max) = Arguments.OfDefinition(tokens, text, name.End, implicitParameters, parameters);
             found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine, min, max));
         }
 

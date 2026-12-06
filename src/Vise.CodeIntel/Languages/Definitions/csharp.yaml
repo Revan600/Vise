@@ -31,6 +31,7 @@ keywords: [
   public, readonly, ref, return, sbyte, sealed, short, sizeof, stackalloc, static, string, struct, switch, this, throw,
   true, try, typeof, uint, ulong, unchecked, unsafe, ushort, using, virtual, void, volatile, while, get, set, init, add,
   remove, value, var, await, async, nameof, when, where, yield, record, required, file, scoped]
+parameters: { variadic: [params] }
 declarations: ['{type} <...>? \?? {name}', '{name} = new {type}']
 definitions:
   - { kind: namespace, pattern: "namespace {name:qualified}", scope: true }

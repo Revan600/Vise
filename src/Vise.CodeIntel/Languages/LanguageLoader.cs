@@ -13,7 +13,7 @@ public static class LanguageLoader
     private static readonly HashSet<string> TopKeys =
     [
         "name", "extends", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "newlines",
-        "valueBracesAfter", "valueBracesInStatementAfter", "labels", "keywords", "qualifiers", "definitions", "implicitParameters", "declarations",
+        "valueBracesAfter", "valueBracesInStatementAfter", "labels", "keywords", "qualifiers", "definitions", "implicitParameters", "declarations", "parameters",
     ];
 
     /// <param name="resolve">Finds the definition an <c>extends</c> names; what the new one leaves out comes from it, and its rules follow the new ones.</param>
@@ -86,6 +86,11 @@ public static class LanguageLoader
             Qualifiers = Has("qualifiers") ? reader.List(root, "qualifiers") : parent?.Qualifiers ?? ["."],
             Definitions = [.. reader.Seq(root, "definitions").Select(reader.Definition), .. parent?.Definitions ?? []],
             ImplicitParameters = Has("implicitParameters") || parent is null ? reader.List(root, "implicitParameters") : parent.ImplicitParameters,
+            Parameters = reader.Map(root, "parameters") is { } parameters
+                ? new ParameterRules(
+                    parameters.Children.ContainsKey("variadic") ? reader.List(parameters, "variadic") : ParameterRules.Default.Variadic,
+                    reader.List(parameters, "variadicFirst"), reader.List(parameters, "markers"), reader.Optional(parameters, "namedArgument"))
+                : parent?.Parameters ?? ParameterRules.Default,
             Declarations = [.. reader.List(root, "declarations"), .. parent?.Declarations ?? []],
             Hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml + parent?.Hash)))[..16],
         };
