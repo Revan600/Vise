@@ -1,0 +1,165 @@
+using System.Text.Json.Nodes;
+using Vise.Abstractions.Tools;
+using Vise.CodeIntel;
+using Vise.CodeIntel.Index;
+using Vise.CodeIntel.Languages;
+using Vise.CodeIntel.Text;
+using Vise.TestSupport;
+using Vise.Tools.Files;
+using Vise.Workspace;
+
+namespace Vise.Tools.Tests;
+
+/// <summary>read by symbol (one definition with its doc comment), by section (one Markdown heading), and the hint of a range cut inside a function.</summary>
+public sealed class ReadBySymbolTests : IDisposable
+{
+    private const string Cart = """
+        namespace Shop;
+
+        public sealed class Cart
+        {
+            private int count;
+
+            /// <summary>Sums the cart.</summary>
+            [Pure]
+            public decimal Total()
+            {
+                var sum = 0m;
+                return sum;
+            }
+
+            public void Add(int item) { }
+
+            public void Add(int item, int times) { }
+        }
+
+        public sealed class Shelf
+        {
+            public decimal Total() => 0;
+        }
+        """;
+
+    private readonly TempWorkspace workspace = new();
+
+    public ReadBySymbolTests() => workspace.With("src/Cart.cs", Cart).With("docs/guide.md", "# Guide\nintro\n## Prices\nrule\n### Bulk\nten\n## Other\nx\n## prices\ny\n");
+
+    public void Dispose() => workspace.Dispose();
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private DirectoryFiles Files => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
+
+    private CodeIndex Index()
+    {
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var files = Files;
+        var tree = new TreeIndex([.. files.Files("").Where(p => catalog.ForFile(p) is not null).Select(p => builder.Parse(p, "h", files.Read(p), catalog.ForFile(p)!))]);
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => files.FileExists(p) ? files.Read(p) : null, builder);
+    }
+
+    private Task<ToolOutcome> Read(JsonObject input, bool indexed = true) => new ReadTool(Files, code: indexed ? Index() : null).InvokeAsync(input, Token);
+
+    private static JsonObject At(string path, string key, object value) =>
+        new() { ["path"] = path, [key] = value is int n ? JsonValue.Create(n) : JsonValue.Create((string)value) };
+
+    [Fact]
+    public void A_definition_starts_at_its_doc_comment_and_attributes()
+    {
+        var total = Index().File("src/Cart.cs")!.Definitions.First(d => d.Qualified == "Shop.Cart.Total");
+
+        Assert.Equal((7, 9, 13), (total.FirstLine, total.Line, total.EndLine));
+    }
+
+    [Fact]
+    public async Task A_symbol_reads_its_definition_whole_with_its_doc_comment()
+    {
+        var byQualified = await Read(At("src/Cart.cs", "symbol", "Cart.Total"));
+        var byWholeName = await Read(At("src/Cart.cs", "symbol", "Shop.Shelf.Total"));
+
+        Assert.Equal(
+            "src/Cart.cs (23 lines, " + Cart.Length + " bytes)\n7\t    /// <summary>Sums the cart.</summary>\n8\t    [Pure]\n9\t    public decimal Total()\n"
+            + "10\t    {\n11\t        var sum = 0m;\n12\t        return sum;\n13\t    }\n",
+            byQualified.Content.Replace("\r", "", StringComparison.Ordinal));
+        Assert.True(byQualified.LinesOnly);
+        Assert.Equal(("src/Cart.cs", 7, 7), (byQualified.Lines.Single().Path, byQualified.Lines.Single().First, byQualified.Lines.Single().Lines.Count));
+        Assert.EndsWith("22\t    public decimal Total() => 0;\n", byWholeName.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_name_several_definitions_share_reads_them_all_with_their_names()
+    {
+        var both = await Read(At("src/Cart.cs", "symbol", "Add"));
+
+        Assert.Contains("[method Shop.Cart.Add]\n15\t    public void Add(int item) { }\n[method Shop.Cart.Add]\n17\t", both.Content, StringComparison.Ordinal);
+        Assert.False(both.LinesOnly);
+        Assert.Equal([15, 17], both.Lines.Select(l => l.First));
+    }
+
+    [Fact]
+    public async Task More_definitions_of_a_name_than_one_read_holds_answer_with_their_outline()
+    {
+        workspace.With("src/Many.cs", "class Many\n{\n" + string.Concat(Enumerable.Range(1, 3).Select(n => $"    void Run({n})\n    {{\n{new string('\n', 200)}    }}\n")) + "}\n");
+
+        var many = await Read(At("src/Many.cs", "symbol", "Run"));
+
+        Assert.False(many.IsError);
+        Assert.StartsWith("src/Many.cs (", many.Content, StringComparison.Ordinal);
+        Assert.Equal(
+            "[3 definitions match Run, 609 lines in all: read one by its qualified name or its lines]\n"
+            + "3-205  method void Run(1)\n206-408  method void Run(2)\n409-611  method void Run(3)\n",
+            many.Content[(many.Content.IndexOf('\n') + 1)..]);
+        Assert.Empty(many.Lines);
+    }
+
+    [Theory]
+    [InlineData("Totl", "Shop.Cart.Total")]
+    [InlineData("Count", "Shop.Cart.count")]
+    public async Task An_unknown_symbol_is_an_error_naming_the_closest_definitions(string asked, string first)
+    {
+        var missing = await Read(At("src/Cart.cs", "symbol", asked));
+
+        Assert.True(missing.IsError);
+        Assert.Contains($"no definition {asked} in src/Cart.cs; the closest it has: {first}", missing.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_symbol_needs_an_index_and_never_comes_with_a_range()
+    {
+        var unindexed = await Read(At("src/Cart.cs", "symbol", "Total"), indexed: false);
+        var both = await Read(new JsonObject { ["path"] = "src/Cart.cs", ["symbol"] = "Total", ["start_line"] = 1 });
+
+        Assert.True(unindexed.IsError);
+        Assert.Contains("no definitions are known", unindexed.Content, StringComparison.Ordinal);
+        Assert.True(both.IsError);
+        Assert.Contains("give one of symbol, section or start_line/end_line", both.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_section_reads_the_lines_under_a_heading_of_any_case()
+    {
+        var prices = await Read(At("docs/guide.md", "section", "## PRICES"));
+        var other = await Read(At("docs/guide.md", "section", "other"));
+        var missing = await Read(At("docs/guide.md", "section", "Nope"));
+
+        Assert.EndsWith(")\n3\t## Prices\n4\trule\n5\t### Bulk\n6\tten\n[1 more sections titled PRICES, at lines 9]\n", prices.Content, StringComparison.Ordinal);
+        Assert.False(prices.LinesOnly);
+        Assert.EndsWith(")\n7\t## Other\n8\tx\n", other.Content, StringComparison.Ordinal);
+        Assert.True(other.LinesOnly);
+        Assert.True(missing.IsError);
+        Assert.Contains("no section Nope in docs/guide.md; its headings: Guide | Prices | Bulk | Other | prices", missing.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(9, 11, "[method Shop.Cart.Total continues to line 13 (2 more lines); read on with start_line 12, end_line 13]")]
+    [InlineData(9, 13, null)]
+    [InlineData(4, 5, null)]
+    [InlineData(1, 6, null)]
+    public async Task A_range_that_stops_inside_a_function_says_where_it_ends(int start, int end, string? hint)
+    {
+        var read = await Read(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = start, ["end_line"] = end });
+
+        Assert.EndsWith($"{end}\t{Cart.Split('\n')[end - 1].TrimEnd('\r')}\n{(hint is null ? "" : hint + "\n")}", read.Content, StringComparison.Ordinal);
+        Assert.Equal(hint is null, read.LinesOnly);
+    }
+}

@@ -14,8 +14,9 @@ defect must not pass.
 Tools by job:
 - The diff: changes (the whole work against its base: diffstat and diff; path limits it to one file). The lines it
   removes are the code as it was on the base.
-- Code: symbols (what a file defines), find with body true (one definition), refs (uses: the callers and readers of a
-  changed name; a qualified name narrows them), writers (where a field or variable is changed).
+- Code: symbols (what a file defines), find with body true (one definition), read with symbol (one definition of a
+  file with its doc comment), refs (uses: the callers and readers of a changed name; a qualified name narrows them),
+  writers (where a field or variable is changed).
 - Data and markup: yaml_outline, md_outline, md_section, then read.
 - History of the base: why (blame with each commit's message: the case a line was written for), log_search (also the commits
   that added or removed a text), commit_info.

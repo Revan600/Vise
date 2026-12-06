@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 using Vise.CodeIntel;
+using Vise.CodeIntel.Engine;
 using Vise.CodeIntel.Text;
 using Vise.Workspace;
 
@@ -20,6 +21,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     private const int YamlOutlineDepth = 2;
     private const int SampleEvery = 40;
     private const int SampleChars = 140;
+    private const int MaxClosestNames = 10;
+    private const int MaxHeadingsNamed = 40;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
     private readonly int outlineOver = (options ?? new ReadOptions()).OutlineOverChars;
     private readonly int outlineLine = (options ?? new ReadOptions()).OutlineLineChars;
@@ -32,14 +35,18 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         + ((options ?? new ReadOptions()).OutlineOverChars is > 0 and var over
             ? $" A file over {over / 1000} KB read without a range returns its outline (definitions, YAML keys, Markdown headings) with line numbers instead of its text."
             : "")
+        + " Instead of a range, symbol reads one definition whole with its doc comment (its name, or Type.Member when several share "
+        + "the name), and section the part of a Markdown file under one heading."
         + $" Several independent reads go in ONE call: list the further files and ranges in more (up to {MaxTargets} in all).",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
               "path":{"type":"string","description":"Path relative to the workspace root."},
               "start_line":{"type":"integer"},
               "end_line":{"type":"integer"},
-              "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line}.","items":{"type":"object","properties":{
-                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["path"]}}}}
+              "symbol":{"type":"string","description":"A definition of the file to read whole: its name, or a qualified name such as Cart.Total."},
+              "section":{"type":"string","description":"A Markdown heading of the file, without the # marks: the text under it."},
+              "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line} or {path, symbol} or {path, section}.","items":{"type":"object","properties":{
+                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"}},"required":["path"]}}}}
             """)!);
 
     public ToolAccess Access => ToolAccess.Read;
@@ -80,7 +87,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             }
 
             var part = new StringBuilder();
-            var read = ReadOne(target, part, out var text, out var onlyLines);
+            var partLines = new List<ShownLines>();
+            var read = ReadOne(target, part, partLines, out var onlyLines);
             if (output.Length > 0 && output.Length + part.Length > ToolOutcome.MaxChars)
             {
                 left.Add(Label(target));
@@ -90,11 +98,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             output.Append(output.Length > 0 ? "\n" : "").Append(part);
             shown++;
             failed += read ? 0 : 1;
-            if (text is not null)
-            {
-                texts.Add(text);
-            }
-
+            texts.AddRange(partLines);
             plain &= onlyLines;
         }
 
@@ -111,13 +115,21 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             });
     }
 
-    /// <param name="shown">The lines the output shows; null for an outline or a failure.</param>
-    /// <param name="onlyLines">The output is its lines and their header, nothing else to say (no failure, outline, other file or stop).</param>
-    private bool ReadOne(JsonObject target, StringBuilder output, out ShownLines? shown, out bool onlyLines)
+    /// <param name="shown">Receives the lines the output shows; none for an outline or a failure.</param>
+    /// <param name="onlyLines">The output is its lines and their header, nothing else to say (no failure, outline, other file, stop or hint).</param>
+    private bool ReadOne(JsonObject target, StringBuilder output, List<ShownLines> shown, out bool onlyLines)
     {
-        shown = null;
         onlyLines = false;
         var asked = files.Normalize(ToolInput.RequiredString(target, "path"));
+        var symbol = ToolInput.String(target, "symbol") is { Length: > 0 } s ? s.Trim() : null;
+        var section = ToolInput.String(target, "section") is { Length: > 0 } h ? h.TrimStart('#', ' ').Trim() : null;
+        var ranged = target["start_line"] is not null || target["end_line"] is not null;
+        if ((symbol is null ? 0 : 1) + (section is null ? 0 : 1) + (ranged ? 1 : 0) > 1)
+        {
+            output.Append($"{asked}: give one of symbol, section or start_line/end_line\n");
+            return false;
+        }
+
         if (files.DirectoryExists(asked) && !files.FileExists(asked))
         {
             output.Append($"{(asked.Length == 0 ? "the root" : asked)} is a folder; files lists what is in it\n");
@@ -148,11 +160,25 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         var decoded = text.DecodeText(content);
         var lines = TextFiles.Lines(decoded.Text);
         output.Append($"{path} ({lines.Length} lines, {content.Length} bytes{(decoded.IsUtf8 ? "" : $", {decoded.EncodingName}; edits keep it so")})\n");
-        var ranged = target["start_line"] is not null || target["end_line"] is not null;
+        if (symbol is not null)
+        {
+            var found = Symbol(path, symbol, lines, output, shown, out var whole);
+            onlyLines = found && whole && path == asked;
+            return found;
+        }
+
+        if (section is not null)
+        {
+            var found = Section(path, section, decoded.Text, lines, output, shown, out var whole);
+            onlyLines = found && whole && path == asked;
+            return found;
+        }
+
         if (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver)
         {
             var outline = Outline(path, decoded.Text, lines);
-            output.Append($"[too big to read whole: its outline with line numbers follows; read the ranges you need with start_line and end_line, at most {MaxLines} lines a file]\n");
+            output.Append("[too big to read whole: its outline with line numbers follows; read what you need by symbol (a definition), section "
+                + $"(a Markdown heading) or start_line and end_line, at most {MaxLines} lines a file]\n");
             foreach (var entry in outline.Take(MaxOutlineEntries))
             {
                 output.Append(entry).Append('\n');
@@ -174,20 +200,178 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         }
 
         var askedEnd = Math.Min(lines.Length, ToolInput.Int(target, "end_line") ?? lines.Length);
-        var end = Math.Min(askedEnd, start + MaxLines - 1);
-        for (var n = start; n <= end; n++)
-        {
-            output.Append(n).Append('\t').Append(lines[n - 1]).Append('\n');
-        }
-
+        var end = Write(path, lines, start, askedEnd, output, shown);
         if (end < askedEnd)
         {
             output.Append($"[stopped at line {end}; read on with start_line {end + 1}]\n");
         }
 
-        shown = new ShownLines(path, start, lines[(start - 1)..end]);
-        onlyLines = path == asked && end == askedEnd;
+        // A range that stops inside a function leaves its rest unread: say where it ends.
+        var cut = end == askedEnd && end < lines.Length ? Continuing(path, end) : null;
+        if (cut is not null)
+        {
+            var last = Math.Min(cut.EndLine, lines.Length);
+            output.Append($"[{cut.Kind} {cut.Qualified} continues to line {last} ({last - end} more lines); read on with start_line {end + 1}, end_line {last}]\n");
+        }
+
+        onlyLines = path == asked && end == askedEnd && cut is null;
         return true;
+    }
+
+    /// <returns>The last line written: <paramref name="last"/>, or less when it is more than one read shows.</returns>
+    private static int Write(string path, string[] lines, int first, int last, StringBuilder output, List<ShownLines> shown)
+    {
+        var end = Math.Min(last, first + MaxLines - 1);
+        for (var n = first; n <= end; n++)
+        {
+            output.Append(n).Append('\t').Append(lines[n - 1]).Append('\n');
+        }
+
+        shown.Add(new ShownLines(path, first, lines[(first - 1)..end]));
+        return end;
+    }
+
+    /// <param name="whole">The answer is the definition's lines and nothing else.</param>
+    private bool Symbol(string path, string symbol, string[] lines, StringBuilder output, List<ShownLines> shown, out bool whole)
+    {
+        whole = false;
+        if (code?.File(path) is not { Definitions.Count: > 0 } file)
+        {
+            output.Append($"{path}: no definitions are known in this file; read a range with start_line and end_line\n");
+            return false;
+        }
+
+        // A qualified name written out whole wins over the names it ends with.
+        var exact = file.Definitions.Where(d => string.Equals(d.Qualified, symbol, StringComparison.Ordinal)).ToList();
+        var matches = exact.Count > 0 ? exact : [.. file.Definitions.Where(d => d.Name == symbol || EndsWithName(d.Qualified, symbol))];
+        if (matches.Count == 0)
+        {
+            output.Append($"no definition {symbol} in {path}; the closest it has: {string.Join(", ", Closest(file.Definitions, symbol))}\n");
+            return false;
+        }
+
+        var total = matches.Sum(d => Math.Min(d.EndLine, lines.Length) - Math.Min(d.FirstLine, lines.Length) + 1);
+        if (matches.Count > 1 && total > MaxLines)
+        {
+            output.Append($"[{matches.Count} definitions match {symbol}, {total} lines in all: read one by its qualified name or its lines]\n");
+            foreach (var line in Outlines.Code(matches, outlineLine))
+            {
+                output.Append(line).Append('\n');
+            }
+
+            return true;
+        }
+
+        whole = matches.Count == 1;
+        foreach (var d in matches)
+        {
+            if (matches.Count > 1)
+            {
+                output.Append($"[{d.Kind} {d.Qualified}]\n");
+            }
+
+            var last = Math.Min(d.EndLine, lines.Length);
+            var end = Write(path, lines, Math.Min(d.FirstLine, lines.Length), last, output, shown);
+            if (end < last)
+            {
+                output.Append($"[stopped at line {end}; read on with start_line {end + 1}, end_line {last}]\n");
+                whole = false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <param name="whole">The answer is the section's lines and nothing else.</param>
+    private static bool Section(string path, string title, string content, string[] lines, StringBuilder output, List<ShownLines> shown, out bool whole)
+    {
+        whole = false;
+        var headings = MarkdownSections.Outline(content);
+        var found = headings.Where(h => string.Equals(h.Title, title, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (found.Count == 0)
+        {
+            output.Append(headings.Count == 0
+                ? $"{path} has no Markdown headings; read a range with start_line and end_line\n"
+                : $"no section {title} in {path}; its headings: {string.Join(" | ", headings.Take(MaxHeadingsNamed).Select(h => h.Title))}\n");
+            return false;
+        }
+
+        var heading = found[0];
+        var last = Math.Min(heading.EndLine, lines.Length);
+        var end = Write(path, lines, Math.Min(heading.Line, lines.Length), last, output, shown);
+        if (end < last)
+        {
+            output.Append($"[stopped at line {end}; read on with start_line {end + 1}, end_line {last}]\n");
+        }
+
+        if (found.Count > 1)
+        {
+            output.Append($"[{found.Count - 1} more sections titled {title}, at lines {string.Join(", ", found.Skip(1).Select(h => h.Line))}]\n");
+        }
+
+        whole = end == last && found.Count == 1;
+        return true;
+    }
+
+    // Cart.Total ends Shop.Cart.Total, and Player::Attack ends game::Player::Attack; Total does not end Subtotal.
+    private static bool EndsWithName(string qualified, string symbol) =>
+        qualified.Length > symbol.Length && qualified.EndsWith(symbol, StringComparison.Ordinal)
+        && !char.IsLetterOrDigit(qualified[^(symbol.Length + 1)]) && qualified[^(symbol.Length + 1)] != '_';
+
+    // Names that hold what was asked first, then the nearest by edit distance.
+    private static IEnumerable<string> Closest(IReadOnlyList<Definition> definitions, string symbol)
+    {
+        var name = symbol[(symbol.LastIndexOfAny(['.', ':']) + 1)..];
+        return definitions.Select(d => d.Qualified).Distinct(StringComparer.Ordinal)
+            .OrderBy(q => q.Contains(name, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(q => Distance(q[(q.LastIndexOfAny(['.', ':']) + 1)..], name))
+            .ThenBy(q => q, StringComparer.Ordinal)
+            .Take(MaxClosestNames);
+    }
+
+    private static int Distance(string a, string b)
+    {
+        var row = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++)
+        {
+            row[j] = j;
+        }
+
+        for (var i = 1; i <= a.Length; i++)
+        {
+            var diagonal = row[0];
+            row[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var above = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (char.ToLowerInvariant(a[i - 1]) == char.ToLowerInvariant(b[j - 1]) ? 0 : 1));
+                diagonal = above;
+            }
+        }
+
+        return row[b.Length];
+    }
+
+    // The innermost definition the line falls inside, if it holds no other: a function, not the class between its methods.
+    private Definition? Continuing(string path, int line)
+    {
+        if (code?.File(path) is not { Definitions.Count: > 0 } file)
+        {
+            return null;
+        }
+
+        Definition? inner = null;
+        foreach (var d in file.Definitions)
+        {
+            if (d.Line <= line && line < d.EndLine && (inner is null || d.EndLine - d.Line < inner.EndLine - inner.Line))
+            {
+                inner = d;
+            }
+        }
+
+        return inner is not null && !file.Definitions.Any(d => d != inner && d.Line >= inner.Line && d.EndLine <= inner.EndLine && (d.Line > inner.Line || d.EndLine < inner.EndLine))
+            ? inner
+            : null;
     }
 
     private string? SameNameInstead(string path)

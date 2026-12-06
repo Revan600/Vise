@@ -10,8 +10,14 @@ namespace Vise.CodeIntel.Engine;
 /// <param name="MaxArguments">The most arguments a call passes; <see cref="int.MaxValue"/> for a variadic one, -1 when unknown.</param>
 /// <param name="Signature">The header as written, on one line, without attributes, body or value.</param>
 /// <param name="Summary">The first sentence of the doc comment above it (or of its docstring); empty without one.</param>
+/// <param name="DocLine">The first line of the doc comment and attributes above it, or of its statement; 0 when unknown.</param>
 public sealed record Definition(
-    string Kind, string Name, string Qualified, int Line, int EndLine, int MinArguments = -1, int MaxArguments = -1, string Signature = "", string Summary = "");
+    string Kind, string Name, string Qualified, int Line, int EndLine, int MinArguments = -1, int MaxArguments = -1, string Signature = "", string Summary = "",
+    int DocLine = 0)
+{
+    /// <summary>Where the definition starts with what documents it: its doc comment, attributes and the head of its statement.</summary>
+    public int FirstLine => DocLine is > 0 and var first && first < Line ? first : Line;
+}
 
 /// <summary>Applies a language's definition rules to the statements of a file, first matching rule per statement.</summary>
 public sealed partial class DefinitionFinder
@@ -131,8 +137,9 @@ public sealed partial class DefinitionFinder
             var written = name.Qualifier.Length > 0 ? name.Qualifier + name.Separator + name.Name : name.Name;
             var qualified = scope.Length > 0 ? scope + separator + written : written;
             var (min, max) = Arguments.OfDefinition(tokens, text, name.End, implicitParameters, parameters);
+            var (summary, top) = Summary(tokens[0], structure, s, lines);
             found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine, min, max,
-                Signature(tokens, name, text, statement.Opens), Summary(tokens[0], structure, s, lines)));
+                Signature(tokens, name, text, statement.Opens), summary, top));
         }
 
         return true;
@@ -372,19 +379,17 @@ public sealed partial class DefinitionFinder
         return null;
     }
 
-    private string Summary(Token start, FileStructure structure, int s, List<int> lines)
+    /// <returns>The first sentence of the doc comment (or docstring), and the first line of the comment and attributes above the start.</returns>
+    private (string Text, int Top) Summary(Token start, FileStructure structure, int s, List<int> lines)
     {
         var text = structure.Text;
-        if (outline.Docstring && Docstring(structure, s) is { Length: > 0 } docstring)
-        {
-            return docstring;
-        }
+        var docstring = outline.Docstring ? Docstring(structure, s) : "";
 
         // Only a definition that starts its line has the lines above it to itself.
         var lineStart = lines[start.Line - 1];
         if (!text.AsSpan(lineStart, start.Start - lineStart).IsWhiteSpace())
         {
-            return "";
+            return (docstring, start.Line);
         }
 
         var above = start.Line - 1;
@@ -393,10 +398,13 @@ public sealed partial class DefinitionFinder
             above--;
         }
 
-        if (above < 1)
-        {
-            return "";
-        }
+        var (comment, top) = above < 1 ? ("", above + 1) : Comment(text, lines, above);
+        return (docstring.Length > 0 ? docstring : comment, top);
+    }
+
+    /// <summary>The doc comment that ends on line <paramref name="above"/>: its sentence and first line; none starts below it.</summary>
+    private (string Text, int Top) Comment(string text, List<int> lines, int above)
+    {
 
         var last = Line(text, lines, above).Trim();
         foreach (var (open, close) in blockComments)
@@ -411,7 +419,7 @@ public sealed partial class DefinitionFinder
                 var opening = Line(text, lines, first).TrimStart();
                 if (opening.StartsWith(open, StringComparison.Ordinal))
                 {
-                    return Sentence(BlockLines(text, lines, first, above, open, close));
+                    return (Sentence(BlockLines(text, lines, first, above, open, close)), first);
                 }
 
                 if (first < above && opening.Contains(close, StringComparison.Ordinal))
@@ -429,16 +437,17 @@ public sealed partial class DefinitionFinder
             }
 
             var comment = new List<string>();
-            for (var n = above; n >= 1 && Line(text, lines, n).Trim() is var line && line.StartsWith(marker, StringComparison.Ordinal); n--)
+            var n = above;
+            for (; n >= 1 && Line(text, lines, n).Trim() is var line && line.StartsWith(marker, StringComparison.Ordinal); n--)
             {
                 comment.Add(line[marker.Length..].TrimStart(marker.ToCharArray()));
             }
 
             comment.Reverse();
-            return Sentence(comment);
+            return (Sentence(comment), n + 1);
         }
 
-        return "";
+        return ("", above + 1);
     }
 
     private bool Attribute(string line)

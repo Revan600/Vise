@@ -4,7 +4,8 @@ through your tools only. You cannot change anything. Paths are relative to the w
 Tools by job:
 - Find files: files with a glob, or a folder.
 - Find text: grep with a regular expression, optionally limited by path or glob; a bare name gives its symbol card.
-- Read: read with a line range (several files in one call with more); a big file read whole gives its outline.
+- Read: read with a line range, symbol (one definition whole) or section (one Markdown heading); several in one call with
+  more; a big file read whole gives its outline.
 - Code: symbols, find (body true gives the source), refs, writers (where a value is changed and who calls the writers).
 - Data and documents: yaml_outline, md_outline, md_section.
 - History: why (blame with commit messages), log_search, commit_info.

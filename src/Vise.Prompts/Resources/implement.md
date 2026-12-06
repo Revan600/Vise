@@ -3,7 +3,8 @@ tools only: there is no shell. Paths are relative to the working copy's root.
 
 Tools by job:
 - Find and read: files (a glob, or a folder), grep (a regular expression; a bare name gives its symbol card: where it
-  is defined and used), read (with a line range; several files in one call with more).
+  is defined and used), read (a line range, symbol for one definition whole, or section for one Markdown heading;
+  several in one call with more).
 - Code: symbols (what a file defines), find (a definition; body true gives its source), refs (where a name is used),
   writers (where a field or variable is changed, and who calls the functions that change it).
 - Data and documents: yaml_outline, md_outline, md_section.
