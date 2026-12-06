@@ -27,7 +27,7 @@ public sealed class SftpAreaFiles(SftpClient sftp, string root) : IAreaFiles
         sftp.SetAttributes(full, attributes);
     }
 
-    private string Full(string path) => SftpTree.Join(root, path);
+    private string Full(string path) => SftpTree.Join(root, AreaPath.Checked(path));
 }
 
 /// <summary>Folder operations SFTP has no single request for.</summary>
@@ -75,7 +75,8 @@ public static class SftpTree
 
         foreach (var entry in sftp.ListDirectory(directory))
         {
-            if (entry.Name is "." or "..")
+            // A name with a separator from the remote side would land outside the local folder.
+            if (!AreaPath.IsPlainName(entry.Name))
             {
                 continue;
             }
@@ -98,7 +99,8 @@ public static class SftpTree
         Directory.CreateDirectory(localDirectory);
         foreach (var entry in sftp.ListDirectory(directory))
         {
-            if (entry.Name is "." or "..")
+            // A name with a separator from the remote side would land outside the local folder.
+            if (!AreaPath.IsPlainName(entry.Name))
             {
                 continue;
             }

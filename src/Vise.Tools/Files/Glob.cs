@@ -33,7 +33,7 @@ public static class Glob
             }
         }
 
-        return new Regex(regex.Append('$').ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return new Regex(regex.Append('$').ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
     /// <summary>As ripgrep matches: a glob without a slash is matched against the file name in any folder.</summary>

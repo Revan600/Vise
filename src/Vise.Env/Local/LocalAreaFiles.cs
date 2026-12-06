@@ -28,7 +28,7 @@ public sealed class LocalAreaFiles(string root) : IAreaFiles
         File.SetAttributes(full, isReadOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly);
     }
 
-    private string Full(string path) => Path.Combine(Root, path.Replace('/', Path.DirectorySeparatorChar));
+    private string Full(string path) => Path.Combine(Root, AreaPath.Checked(path).Replace('/', Path.DirectorySeparatorChar));
 }
 
 /// <summary>A lock file held open without sharing; the system releases it when the process dies.</summary>

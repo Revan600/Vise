@@ -32,6 +32,19 @@ public sealed class BuildAreaTests : IDisposable
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData("../outside.txt")]
+    [InlineData("a/../../outside.txt")]
+    [InlineData("/etc/passwd")]
+    [InlineData("C:/x.txt")]
+    public void A_path_out_of_the_area_is_refused(string path)
+    {
+        var files = new LocalAreaFiles(area.Root);
+
+        Assert.Throws<ArgumentException>(() => files.Write(path, [1]));
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(area.Root)!, "outside.txt")));
+    }
+
     private static Dictionary<string, byte[]?> Changes(params (string Path, string? Content)[] changes) =>
         changes.ToDictionary(c => c.Path, c => c.Content is null ? null : Encoding.UTF8.GetBytes(c.Content));
 
