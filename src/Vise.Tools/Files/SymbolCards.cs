@@ -9,6 +9,18 @@ using Vise.Workspace;
 
 namespace Vise.Tools.Files;
 
+/// <summary>Where a card looks for uses: under a file or folder, in the files a glob takes. Definitions are looked up everywhere.</summary>
+internal readonly record struct CardScope(string Under, string? Glob = null)
+{
+    private readonly Func<string, bool>? takes = Glob is null ? null : Files.Glob.Matcher(Glob);
+
+    public bool Takes(string path) => takes is null || takes(path);
+
+    /// <summary>" (under src, in *.cs)" when the search was narrowed; empty otherwise.</summary>
+    public string Text => Under.Length == 0 && Glob is null ? ""
+        : $" ({(Under.Length > 0 ? $"under {Under}" : "")}{(Under.Length > 0 && Glob is not null ? ", " : "")}{(Glob is null ? "" : $"in {Glob}")})";
+}
+
 /// <summary>
 /// grep for a bare name answers with where it is defined and used, each use with the member it stands in: models
 /// search symbols with grep more than with find and refs, so grep gives what those would.
@@ -24,17 +36,17 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     /// <summary>Name, Type.Member or Type::Member.</summary>
     public static bool IsSymbol(string pattern) => Bare().IsMatch(pattern) || Qualified().IsMatch(pattern);
 
-    /// <summary>The card of one name, or null when the code under <paramref name="under"/> defines no such name.</summary>
-    public string? Card(string pattern, string under)
+    /// <summary>The card of one name: its definitions anywhere, its uses in the scope; null when the code defines no such name.</summary>
+    public string? Card(string pattern, CardScope scope)
     {
-        var definitions = Definitions(pattern, under);
+        var definitions = Definitions(pattern, Everywhere(scope.Under));
         if (definitions.Count == 0)
         {
             return null;
         }
 
         var name = LastSegment(pattern);
-        var uses = Uses(pattern, under, definitions);
+        var uses = Uses(pattern, scope, definitions);
         var card = new StringBuilder($"{pattern}: symbol card. grep with raw true gives plain lines.\nDefined ({definitions.Count}):\n");
         foreach (var at in definitions.Take(MaxDefinitions))
         {
@@ -49,7 +61,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         card.Append($"Read one whole with its doc comment: {Outlines.ReadCall(definitions[0].File.Path, "symbol", definitions[0].Definition.Qualified)}\n");
 
         var shown = Math.Min(uses.Count, options.CardUses);
-        card.Append(uses.Count == 0 ? "Used: nowhere in code.\n" : $"Used in {Places(uses.Count)}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
+        card.Append(uses.Count == 0 ? $"Used: nowhere in code{scope.Text}.\n" : $"Used in {Places(uses.Count)}{scope.Text}{(shown < uses.Count ? $", showing {shown}" : "")}:\n");
         foreach (var use in uses.Take(shown))
         {
             card.Append("  ").Append(use.Line).Append('\n');
@@ -60,7 +72,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             card.Append($"  ... {uses.Count - shown} more uses not shown (give path to narrow)\n");
         }
 
-        Mentions(name, under, card);
+        Mentions(name, scope, card);
         return card.ToString();
     }
 
@@ -69,7 +81,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     /// a name, one of them in the signature of a definition of that name. Null for anything else: <c>new Cart</c> and
     /// <c>return total</c> search code, and no signature of Cart or total holds new or return.
     /// </summary>
-    public string? Declared(string pattern, string under)
+    public string? Declared(string pattern, string under = "")
     {
         var words = pattern.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (words.Length < 2 || !IsSymbol(words[^1]) || !words[..^1].All(w => Word().IsMatch(w)))
@@ -78,17 +90,17 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         }
 
         var before = words[..^1];
-        return Definitions(words[^1], under).Any(at => before.Any(w => HasWord(at.Definition.Signature, w))) ? words[^1] : null;
+        return Definitions(words[^1], Everywhere(under)).Any(at => before.Any(w => HasWord(at.Definition.Signature, w))) ? words[^1] : null;
     }
 
     /// <summary>A short card per name of <c>A|B|C</c> (each name or its declaration), or null when it is not a list of names or none is defined.</summary>
-    public string? Multi(string pattern, string under)
+    public string? Multi(string pattern, CardScope scope)
     {
-        var names = pattern.Split('|').Select(s => Declared(s, under) ?? s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
+        var names = pattern.Split('|').Select(s => Declared(s, scope.Under) ?? s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
         if (names.Count == 1)
         {
             // record Cart|class Cart: declarations of one name ask for its card.
-            return IsSymbol(names[0]) ? Card(names[0], under) : null;
+            return IsSymbol(names[0]) ? Card(names[0], scope) : null;
         }
 
         if (names.Count > 8 || !names.All(IsSymbol))
@@ -101,7 +113,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         DefinitionAt? first = null;
         foreach (var name in names)
         {
-            var definitions = Definitions(name, under);
+            var definitions = Definitions(name, Everywhere(scope.Under));
             if (definitions.Count == 0)
             {
                 card.Append($"{name}: not defined in code\n");
@@ -110,10 +122,10 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
 
             known++;
             first ??= definitions[0];
-            var uses = Uses(name, under, definitions);
+            var uses = Uses(name, scope, definitions);
             card.Append($"{name}: defined {string.Join("; ", definitions.Take(3).Select(Describe))}{(definitions.Count > 3 ? $"; {definitions.Count - 3} more" : "")}\n");
             var byFile = uses.GroupBy(u => u.Path).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ({g.Count()})");
-            card.Append(uses.Count == 0 ? "  used nowhere in code\n" : $"  used in {Places(uses.Count)}, most in {string.Join(", ", byFile)}\n");
+            card.Append(uses.Count == 0 ? $"  used nowhere in code{scope.Text}\n" : $"  used in {Places(uses.Count)}{scope.Text}, most in {string.Join(", ", byFile)}\n");
         }
 
         if (first is { } read)
@@ -131,7 +143,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     public string? Defined(string pattern, string under)
     {
         // The search may have looked in the wrong place: the names are looked up everywhere but in reference trees not asked for.
-        var scope = under.StartsWith(External, StringComparison.Ordinal) ? under : "";
+        var scope = Everywhere(under);
         var lines = new List<string>();
         foreach (var name in Identifier().Matches(pattern).Select(m => m.Value).Distinct(StringComparer.Ordinal))
         {
@@ -150,18 +162,22 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         return lines.Count == 0 ? null : "\n[the code defines names of the pattern, maybe not as the pattern writes them:\n" + string.Join("\n", lines) + "]";
     }
 
+    // Definitions are looked up in all the work's code: a path or glob that narrows the uses may miss where a name is defined.
+    // Reference trees take part only when the search is under them.
+    private static string Everywhere(string under) => under.StartsWith(External, StringComparison.Ordinal) ? under : "";
+
     private List<DefinitionAt> Definitions(string pattern, string under) =>
         [.. code.Find(pattern.Replace("::", ".", StringComparison.Ordinal)).Where(a => Under(a.File.Path, under))];
 
     /// <param name="query">The name as asked: a qualified one puts the uses that are surely of it first and leaves out those on a receiver of another type.</param>
-    private List<(string Path, string Line)> Uses(string query, string under, List<DefinitionAt> definitions)
+    private List<(string Path, string Line)> Uses(string query, CardScope scope, List<DefinitionAt> definitions)
     {
         // A line that defines the name is no use of it, whichever definition of the name it holds.
         var defined = definitions.Concat(code.Find(LastSegment(query))).Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
         var uses = new List<(string, string)>();
-        foreach (var r in code.References(query, under, MaxCounted))
+        foreach (var r in code.References(query, scope.Under, MaxCounted))
         {
-            if (defined.Contains((r.Path, r.Line)) || r.Why == "other type")
+            if (defined.Contains((r.Path, r.Line)) || r.Why == "other type" || !scope.Takes(r.Path))
             {
                 continue;
             }
@@ -177,12 +193,13 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     private string? Owner(string path, int line) =>
         code.File(path)?.Definitions.Where(d => d.Line <= line && line <= d.EndLine).MaxBy(d => d.Line)?.Qualified;
 
-    private void Mentions(string name, string under, StringBuilder card)
+    private void Mentions(string name, CardScope scope, StringBuilder card)
     {
         var word = new Regex($@"\b{Regex.Escape(name)}\b", RegexOptions.CultureInvariant);
         var found = new List<string>();
         var total = 0;
-        foreach (var path in files.Files(under).Where(p => !code.Indexes(p)).Order(StringComparer.Ordinal))
+        var paths = files.FileExists(scope.Under) ? [scope.Under] : files.Files(scope.Under);
+        foreach (var path in paths.Where(p => !code.Indexes(p) && scope.Takes(p)).Order(StringComparer.Ordinal))
         {
             var content = files.Read(path);
             if (BinaryContent.Is(content))

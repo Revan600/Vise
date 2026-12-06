@@ -218,6 +218,30 @@ public sealed class GrepToolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_path_or_glob_narrows_a_card_s_uses_and_its_definitions_are_found_anywhere()
+    {
+        workspace.With("src/Cart.cs", "class Cart\n{\n    public int Total() => 1;\n}\n");
+        workspace.With("src/Till.cs", "class Till\n{\n    int Ring(Cart cart) => cart.Total();\n}\n");
+        workspace.With("tests/CartTests.cs", "class CartTests\n{\n    int Sums(Cart cart) => cart.Total();\n}\n");
+        workspace.With("docs/cart.md", "Total sums the cart.\n");
+
+        var everywhere = await Grep(new JsonObject { ["pattern"] = "Total" }, cards: true);
+        var underTests = await Grep(new JsonObject { ["pattern"] = "Total", ["path"] = "tests" }, cards: true);
+        var byGlob = await Grep(new JsonObject { ["pattern"] = "Total", ["glob"] = "*Tests.cs" }, cards: true);
+        var several = await Grep(new JsonObject { ["pattern"] = "Total|Cart", ["path"] = "tests", ["glob"] = "*.cs" }, cards: true);
+
+        Assert.Contains("Used in 2 places:\n", everywhere.Content, StringComparison.Ordinal);
+        Assert.Contains("Mentioned outside code: 1 line", everywhere.Content, StringComparison.Ordinal);
+        Assert.Contains("Defined (1):\n  src/Cart.cs:3  method Cart.Total  public int Total()\n", underTests.Content, StringComparison.Ordinal);
+        Assert.Contains("Used in 1 place (under tests):\n  tests/CartTests.cs:3  in CartTests.Sums: int Sums(Cart cart) => cart.Total();\n", underTests.Content,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Mentioned outside code", underTests.Content, StringComparison.Ordinal);
+        Assert.Contains("Used in 1 place (in *Tests.cs):\n  tests/CartTests.cs:3", byGlob.Content, StringComparison.Ordinal);
+        Assert.Contains("Total: defined src/Cart.cs:3  method Cart.Total  public int Total()\n  used in 1 place (under tests, in *.cs), most in tests/CartTests.cs (1)\n",
+            several.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_qualified_name_s_card_shows_its_uses_and_not_those_on_another_type()
     {
         workspace.With("src/Shop.cs", """
