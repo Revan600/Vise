@@ -169,7 +169,7 @@ public sealed class TestTaskTests : IDisposable
             shop.Repo.Commit();
             using var model = new ScriptedModelServer(
             [
-                ScriptedModelServer.ToolCall("c1", "find", new JsonObject { ["name"] = "helper" }),
+                ScriptedModelServer.ToolCall("c1", "read", new JsonObject { ["symbol"] = "helper" }),
                 ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = "ext/lib/util/helper.py" }),
                 ScriptedModelServer.ToolCall("c3", "grep", new JsonObject { ["pattern"] = "def helper" }),
                 ScriptedModelServer.Text("helper doubles its argument."),
@@ -181,7 +181,8 @@ public sealed class TestTaskTests : IDisposable
             var requests = model.Requests;
             Assert.Equal(0, exit);
             Assert.Contains("ext/lib/", requests[0], StringComparison.Ordinal);
-            Assert.Contains("ext/lib/util/helper.py:1-2 function helper", requests[1], StringComparison.Ordinal);
+            // The work defines no helper: the reference tree's definition is the answer.
+            Assert.Contains("ext/lib/util/helper.py (2 lines)  function helper", requests[1], StringComparison.Ordinal);
             Assert.Contains("return x * 2", requests[2], StringComparison.Ordinal);
             Assert.Contains("no matches", requests[3], StringComparison.Ordinal);
         }

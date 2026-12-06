@@ -233,6 +233,7 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
         // A line that defines the name is no use of it, whichever definition of the name it holds.
         var defined = definitions.Concat(code.Find(LastSegment(query))).Select(d => (d.File.Path, d.Definition.Line)).ToHashSet();
         var uses = new List<(string, string)>();
+        var qualified = !Bare().IsMatch(query);
         foreach (var r in code.References(query, scope.Under, MaxCounted, scope.Arguments))
         {
             if (defined.Contains((r.Path, r.Line)) || r.Why == "other type" || !scope.Takes(r.Path))
@@ -241,7 +242,8 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
             }
 
             var owner = Owner(r.Path, r.Line);
-            uses.Add((r.Path, $"{r.Path}:{r.Line}{(owner is null ? "" : $"  in {owner}")}: {Cut(r.Text.Trim())}"));
+            var loose = qualified && !r.Exact ? " (by name only)" : "";
+            uses.Add((r.Path, $"{r.Path}:{r.Line}{(owner is null ? "" : $"  in {owner}")}{loose}: {Cut(r.Text.Trim())}"));
         }
 
         return uses;

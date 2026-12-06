@@ -365,19 +365,17 @@ public sealed class GrepToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Symbols_of_a_range_keep_the_definitions_that_reach_into_it()
+    public async Task An_outline_of_a_range_keeps_the_definitions_that_reach_into_it()
     {
         workspace.With("src/Cart.cs", "class Cart\n{\n    int A() => 1;\n    int B() => 2;\n    int C() => 3;\n}\n");
 
-        var part = await new Vise.Tools.Code.SymbolsTool(Files, Index()).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["start_line"] = 4, ["end_line"] = 4 }, Token);
+        var part = await new ReadTool(Files, code: Index()).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["outline"] = true, ["start_line"] = 4, ["end_line"] = 4 }, Token);
 
-        Assert.Equal(
-            "1-6  class Cart\n4-4    method int B()\n[read a definition whole with its doc comment: read {\"path\": \"src/Cart.cs\", \"symbol\": \"Cart.B\"}]\n",
-            part.Content);
+        Assert.EndsWith("]\n1-6  class Cart\n4-4    method int B()\n", part.Content, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Symbols_show_signatures_nested_under_their_types_and_summaries_as_far_as_they_fit()
+    public async Task An_outline_shows_signatures_nested_under_their_types_and_summaries_as_far_as_they_fit()
     {
         workspace.With("src/Cart.cs", """
             namespace Shop
@@ -390,8 +388,12 @@ public sealed class GrepToolTests : IDisposable
                 }
             }
             """);
-        Task<ToolOutcome> Symbols(int lineChars) =>
-            new Vise.Tools.Code.SymbolsTool(Files, Index(), new ReadOptions { OutlineLineChars = lineChars }).InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs" }, Token);
+        async Task<string> Symbols(int lineChars)
+        {
+            var outline = await new ReadTool(Files, code: Index(), options: new ReadOptions { OutlineLineChars = lineChars })
+                .InvokeAsync(new JsonObject { ["path"] = "src/Cart.cs", ["outline"] = true }, Token);
+            return outline.Content[(outline.Content.IndexOf("]\n", StringComparison.Ordinal) + 2)..];
+        }
 
         var whole = await Symbols(0);
         var narrow = await Symbols(110);
@@ -400,12 +402,11 @@ public sealed class GrepToolTests : IDisposable
         Assert.Equal(
             "1-9  namespace Shop\n"
             + "4-8    public sealed class Cart  // A cart of items.\n"
-            + "7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every item in the cart and rounds the total down.\n"
-            + "[read a definition whole with its doc comment: read {\"path\": \"src/Cart.cs\", \"symbol\": \"Shop.Cart.Total\"}]\n",
-            whole.Content);
-        Assert.Contains("7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every\u2026\n", narrow.Content);
-        Assert.Contains("4-8    public sealed class Cart  // A\u2026\n", tight.Content);
-        Assert.Contains("7-7      method public decimal Total(IR\u2026\n", tight.Content);
-        Assert.All(tight.Content.Split('\n').Where(line => !line.StartsWith('[')), line => Assert.True(line.Length <= 40, line));
+            + "7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every item in the cart and rounds the total down.\n",
+            whole);
+        Assert.Contains("7-7      method public decimal Total(IReadOnlyList<Item> items, int round = 2)  // Sums the prices of every\u2026\n", narrow);
+        Assert.Contains("4-8    public sealed class Cart  // A\u2026\n", tight);
+        Assert.Contains("7-7      method public decimal Total(IR\u2026\n", tight);
+        Assert.All(tight.Split('\n'), line => Assert.True(line.Length <= 40, line));
     }
 }

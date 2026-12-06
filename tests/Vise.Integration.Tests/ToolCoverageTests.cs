@@ -8,14 +8,14 @@ using Vise.CodeIntel.Languages;
 using Vise.CodeIntel.Text;
 using Vise.Review;
 using Vise.TestSupport;
-using Vise.Tools.Code;
+using Vise.Tools.Files;
 using Vise.Tools.Edit;
 using Vise.Tools.Registry;
 using Vise.Workspace;
 
 namespace Vise.Integration.Tests;
 
-/// <summary>Tools and gates that had no test of their own: the registry's access, refs, delete, rename and the review's form gate.</summary>
+/// <summary>Tools and gates that had no test of their own: the registry's access, qualified uses, delete, rename and the review's form gate.</summary>
 public sealed class ToolCoverageTests : IDisposable
 {
     private readonly TempWorkspace workspace = new();
@@ -29,25 +29,26 @@ public sealed class ToolCoverageTests : IDisposable
     [Fact]
     public void A_read_only_registry_holds_no_tool_that_writes()
     {
-        var registry = new ToolRegistry([new DeleteTool(Files), new RefsTool(Files, Index())], ToolAccess.Read);
+        var registry = new ToolRegistry([new DeleteTool(Files), new GrepTool(Files, null, Index())], ToolAccess.Read);
 
-        Assert.Equal(["refs"], registry.Schemas.Select(s => s.Name));
+        Assert.Equal(["grep"], registry.Schemas.Select(s => s.Name));
         Assert.Null(registry.Find("delete"));
         Assert.NotNull(new ToolRegistry([new DeleteTool(Files)], ToolAccess.Write).Find("delete"));
     }
 
     [Fact]
-    public async Task Refs_with_a_qualifier_marks_exact_ones_and_says_why()
+    public async Task A_qualified_card_marks_the_uses_known_only_by_name()
     {
-        workspace.With("a.cs", "class Cart { int Total() => 1; int Twice() => Total() * 2; }\nclass Use { void Run(Cart c) { c.Total(); x.Total(); } }\n");
+        workspace.With("a.cs", "class Cart\n{\n    int Total() => 1;\n    int Twice() => Total() * 2;\n}\nclass Use\n{\n    void Run(Cart c) { c.Total(); x.Total(); }\n}\n");
 
-        var refs = await new RefsTool(Files, Index()).InvokeAsync(new JsonObject { ["name"] = "Cart.Total" }, Token);
-        var none = await new RefsTool(Files, Index()).InvokeAsync(new JsonObject { ["name"] = "Nowhere" }, Token);
+        var card = await new GrepTool(Files, null, Index()).InvokeAsync(new JsonObject { ["pattern"] = "Cart.Total" }, Token);
+        var none = await new GrepTool(Files, null, Index()).InvokeAsync(new JsonObject { ["pattern"] = "Nowhere" }, Token);
 
-        Assert.Contains("a.cs:1 exact (scope):", refs.Content);
-        Assert.Contains("a.cs:2 exact (type):", refs.Content);
-        Assert.Contains("not exact (name)", refs.Content);
-        Assert.Equal("no occurrence of Nowhere in code", none.Content);
+        // In Cart itself and on a Cart receiver it is surely Cart.Total; on x it is only the same name.
+        Assert.Contains("a.cs:4  in Cart.Twice: int Twice() => Total() * 2;\n", card.Content, StringComparison.Ordinal);
+        Assert.Contains("a.cs:8  in Use.Run: void Run(Cart c) { c.Total(); x.Total(); }\n", card.Content, StringComparison.Ordinal);
+        Assert.Contains("a.cs:8  in Use.Run (by name only): void Run(Cart c) { c.Total(); x.Total(); }\n", card.Content, StringComparison.Ordinal);
+        Assert.StartsWith("no matches", none.Content, StringComparison.Ordinal);
     }
 
     [Fact]
