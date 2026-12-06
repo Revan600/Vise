@@ -17,6 +17,7 @@ public sealed class ProviderSeat : IDisposable
 {
     private readonly FileStream? lockStream;
     private readonly string? holderFile;
+    private bool disposed;
 
     private ProviderSeat(FileStream? lockStream, string? holderFile, string provider, int index)
     {
@@ -54,8 +55,16 @@ public sealed class ProviderSeat : IDisposable
             }
 
             var holder = Path.ChangeExtension(path, ".holder");
-            File.WriteAllText(holder, string.Create(CultureInfo.InvariantCulture,
-                $"{HostFiles.SeatHeader}\n{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
+            try
+            {
+                File.WriteAllText(holder, string.Create(CultureInfo.InvariantCulture,
+                    $"{HostFiles.SeatHeader}\n{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Someone reads the holder file this moment: the seat is ours, only its note waits for the next taker.
+            }
+
             return new ProviderSeat(stream, holder, provider.Name, i);
         }
 
@@ -97,13 +106,20 @@ public sealed class ProviderSeat : IDisposable
 
     public void Dispose()
     {
+        // A second call would delete the holder file of whoever took the seat since.
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
         if (holderFile is not null)
         {
             try
             {
                 File.Delete(holderFile);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // The next holder overwrites it.
             }
@@ -126,6 +142,11 @@ public sealed class ProviderSeat : IDisposable
         catch (InvalidOperationException)
         {
             return false;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // A process this user may not look into exists: it holds the seat.
+            return true;
         }
     }
 }

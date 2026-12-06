@@ -93,6 +93,33 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public void A_seat_given_back_twice_leaves_the_next_holders_note()
+    {
+        var limited = Provider("a", seats: 1);
+        var first = ProviderSeat.TryTake(Seats, limited, "z1")!;
+        first.Dispose();
+        using var second = ProviderSeat.TryTake(Seats, limited, "z2");
+
+        first.Dispose();
+
+        Assert.Equal(["z2"], ProviderSeat.Holders(Seats).Select(h => h.Run));
+    }
+
+    [Fact]
+    public void A_seat_whose_note_is_being_read_is_still_taken()
+    {
+        var limited = Provider("a", seats: 1);
+        Directory.CreateDirectory(Seats);
+        var note = Path.Combine(Seats, "a-0.holder");
+        File.WriteAllText(note, "old");
+        using var reader = new FileStream(note, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        using var seat = ProviderSeat.TryTake(Seats, limited, "z1");
+
+        Assert.Equal(0, seat!.Index);
+    }
+
+    [Fact]
     public void A_provider_without_a_limit_always_has_a_seat()
     {
         using var seat = ProviderSeat.TryTake(Seats, Provider("free"), "z");
