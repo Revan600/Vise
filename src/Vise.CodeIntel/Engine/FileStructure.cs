@@ -205,12 +205,22 @@ public sealed class FileStructure
         for (var k = start; k < end; k++)
         {
             var word = Word(code[k]);
+            if (word.Length == 0 || NotAKeyword(k))
+            {
+                continue;
+            }
+
             if (language.BlockClosers.Contains(word))
             {
                 opens--;
             }
-            else if ((k == start && language.BlockOpeners.Contains(word)) || language.BlockOpenersAnywhere.Contains(word))
+            else if (k == start && language.BlockOpeners.Contains(word))
             {
+                opens += language.EndlessOpeners.Contains(word) && Endless(k, end) ? 0 : 1;
+            }
+            else if (language.BlockOpenersAnywhere.Contains(word) || (language.BlockOpeners.Contains(word) && k > start && IsAny(code[k - 1], ValueStarts)))
+            {
+                // x = if ok then 1 else 2 end: an opener where a value starts opens too; one after a value is a modifier (x = 1 if ok).
                 opens++;
             }
         }
@@ -226,6 +236,47 @@ public sealed class FileStructure
         {
             stack.Add(statements.Count - 1);
         }
+    }
+
+    // Where a value starts: after an assignment or an opening bracket or a comma.
+    private static readonly string[] ValueStarts = ["=", "(", "[", ",", "<<", "||=", "&&=", "+=", "-=", "*=", "/=", "=>"];
+
+    // A method called end (range.end), a symbol (:end) or a hash key (end: 1) is no block word.
+    private bool NotAKeyword(int k) =>
+        (k > 0 && code[k - 1].Kind == TokenKind.Symbol && (IsAny(code[k - 1], Members) || (Is(code[k - 1], ":") && code[k - 1].Start + 1 == code[k].Start)))
+        || (k + 1 < code.Count && Is(code[k + 1], ":") && code[k].Start + code[k].Length == code[k + 1].Start);
+
+    private static readonly string[] Members = [".", "&.", "::"];
+
+    // def twice(x) = x * 2: the name, its parameters, then "=". A setter (def name=(v)) is no such one.
+    private bool Endless(int k, int end)
+    {
+        var j = k + 1;
+        j += j < end && code[j].Kind == TokenKind.Identifier ? 1 : j < end ? 1 : 0;
+        while (j + 1 < end && Is(code[j], ".") && code[j + 1].Kind == TokenKind.Identifier)
+        {
+            j += 2;
+        }
+
+        if (j + 1 < end && Is(code[j], "=") && code[j - 1].Start + code[j - 1].Length == code[j].Start && Is(code[j + 1], "("))
+        {
+            return false;
+        }
+
+        if (j < end && Is(code[j], "("))
+        {
+            for (var depth = 0; j < end; j++)
+            {
+                depth += Is(code[j], "(") ? 1 : Is(code[j], ")") ? -1 : 0;
+                if (depth == 0)
+                {
+                    j++;
+                    break;
+                }
+            }
+        }
+
+        return j < end && Is(code[j], "=");
     }
 
     private int Directive(IReadOnlyList<Token> tokens, int i)

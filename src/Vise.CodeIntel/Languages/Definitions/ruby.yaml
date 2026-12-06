@@ -4,15 +4,17 @@ files: ["*.rb", "*.rake", "*.gemspec", "Rakefile", "Gemfile"]
 comments:
   line: ["#"]
   block: [["=begin", "=end"]]
+  atLineStart: true
 strings:
   - { open: '"', escape: '\', multiline: true, interpolation: ["#{", "}"] }
   - { open: "'", escape: '\', multiline: true }
   - { open: '`', escape: '\', multiline: true }
-identifier: { start: "@$", part: "?!" }
+identifier: { start: "@$", part: "?!", annotation: "@" }
 operators: ["::", "<=>", "===", "==", "!=", "=~", "!~", "<=", ">=", "&&", "||", "**", "<<", ">>", "+=", "-=", "||=", "&&=", "=>", "->", "..."]
 blocks:
   open: [class, module, def, if, unless, while, until, case, begin, for]
   openAnywhere: [do]
+  endless: [def]
   close: [end]
 qualifiers: ["::", "."]
 keywords: [

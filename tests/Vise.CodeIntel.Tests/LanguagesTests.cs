@@ -78,7 +78,7 @@ public sealed class LanguagesTests
     {
         Assert.Equal(
             ["package shop 1", "struct Cart 3", "member Cart.Owner 4", "member Cart.A 5", "member Cart.B 5", "interface Pricer 8",
-             "methodSpec Pricer.Total 9", "method Total 12", "var Default 17", "func main 19"],
+             "methodSpec Pricer.Total 9", "method Cart.Total 12", "var Default 17", "func main 19"],
             Defs("cart.go", """
                 package shop
 

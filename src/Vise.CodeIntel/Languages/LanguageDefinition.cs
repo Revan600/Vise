@@ -26,6 +26,9 @@ public enum Anchor
     Start,
     End,
     Any,
+
+    /// <summary>The pattern covers the statement (or part) from its first token to its last.</summary>
+    Whole,
 }
 
 /// <param name="Escape">The escape character, or null when the string has none.</param>
@@ -57,9 +60,10 @@ public sealed record StringRule(
 /// block, such as the names after <c>typedef struct { ... }</c>. Null for ordinary statements.
 /// </param>
 /// <param name="Cut">Each part ends before the first of these outside brackets: <c>=</c> drops an initialiser.</param>
+/// <param name="Group">A word that opens a parenthesised group of declarations, one a line (Go's <c>const ( A = 1 \n B = 2 )</c>): the pattern applies to each line.</param>
 public sealed record DefinitionRule(
     string Kind, string Pattern, bool Scope, BodyRule Body, IReadOnlyList<string> Inside, Anchor Anchor, IReadOnlyList<string> Exclude, string? Split,
-    bool Directive, string? After, IReadOnlyList<string> Cut);
+    bool Directive, string? After, IReadOnlyList<string> Cut, string? Group = null);
 
 /// <summary>
 /// For brace languages without semicolons (Go, Kotlin, JavaScript): a line end outside brackets ends a statement, unless
@@ -83,6 +87,15 @@ public sealed record LanguageDefinition
     public IReadOnlyList<(string Open, string Close)> BlockComments { get; init; } = [];
 
     public bool NestedComments { get; init; }
+
+    /// <summary>Block comments open only at the start of a line (Ruby's <c>=begin</c>).</summary>
+    public bool BlockCommentsAtLineStart { get; init; }
+
+    /// <summary>A word starting with this is an annotation (<c>@Override</c>), never a defined name; empty where such a word is a name.</summary>
+    public string AnnotationMark { get; init; } = "";
+
+    /// <summary>For <see cref="BlockStyle.Keywords"/>: openers whose header followed by <c>=</c> has no block (<c>def twice(x) = x * 2</c>).</summary>
+    public IReadOnlyList<string> EndlessOpeners { get; init; } = [];
 
     public IReadOnlyList<StringRule> Strings { get; init; } = [];
 

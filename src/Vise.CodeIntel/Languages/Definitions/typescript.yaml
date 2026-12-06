@@ -2,12 +2,13 @@
 name: typescript
 extends: javascript
 files: ["*.ts", "*.tsx", "*.mts", "*.cts"]
+# Shifts are not operators here: ">>" closes two type argument lists (Map<string, Array<number>>).
+operators: ["===", "!==", "=>", "...", "?.", "??=", "??", "**=", "**", "==", "!=", "<=", ">=", "&&=", "||=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "<<"]
+# Reserved words only: type, get, set, string, number and the like name fields and methods too.
 keywords: [
-  await, break, case, catch, class, const, continue, debugger, default, delete, do, else, export, extends, false, finally,
-  for, function, if, import, in, instanceof, let, new, null, return, static, super, switch, this, throw, true, try,
-  typeof, var, void, while, with, yield, async, of, get, set, interface, type, enum, namespace, module, declare, abstract,
-  implements, private, protected, public, readonly, keyof, infer, is, as, satisfies, override, any, unknown, never,
-  number, string, boolean, symbol, bigint, object, undefined]
+  break, case, catch, class, const, continue, debugger, default, delete, do, else, enum, export, extends, false, finally,
+  for, function, if, import, in, instanceof, new, null, return, super, switch, this, throw, true, try, typeof, var, void,
+  while, with, implements, interface, let, package, private, protected, public, static, yield]
 declarations: ['{name} \?? : {type}']
 definitions:
   - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true }
@@ -16,5 +17,10 @@ definitions:
   - { kind: enumerator, pattern: "{name}", inside: [enum], split: "," }
   - { kind: namespace, pattern: "namespace|module {name:qualified}", at: any, body: required, scope: true }
   - { kind: function, pattern: "function \\*? {name} <...>? (", at: any }
+  # Arrows with a declared return type: const load = async (id: string): Promise<number> => ...
+  - { kind: function, pattern: "export? const|let|var {name} = async? <...>? (...) : * =>", at: start }
+  - { kind: function, pattern: "export? const|let|var {name} : * = async? <...>? (...) :? * =>", at: start }
+  # A class field holding an arrow is a method that keeps its this: handle = (e: Event): void => { ... }
+  - { kind: method, pattern: "static? readonly? {name} \\?? = async? * =>", at: start, inside: [class] }
   - { kind: method, pattern: "{name} \\?? <...>? (...)", at: any, inside: [class, interface], exclude: ["=", ".", "new", "return"] }
   - { kind: property, pattern: "{name} \\?|!? :|=", at: any, body: none, inside: [class, interface], exclude: ["(", "=", "."] }

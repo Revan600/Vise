@@ -59,6 +59,9 @@ public static class LanguageLoader
             LineComments = comments is null ? parent?.LineComments ?? [] : reader.List(comments, "line"),
             BlockComments = comments is null ? parent?.BlockComments ?? [] : reader.Pairs(comments, "block"),
             NestedComments = comments is null ? parent?.NestedComments ?? false : reader.Bool(comments, "nested"),
+            BlockCommentsAtLineStart = comments is null ? parent?.BlockCommentsAtLineStart ?? false : reader.Bool(comments, "atLineStart"),
+            AnnotationMark = identifier is null ? parent?.AnnotationMark ?? "" : reader.Optional(identifier, "annotation") ?? "",
+            EndlessOpeners = blocks is YamlMappingNode endless ? reader.List(endless, "endless") : parent?.EndlessOpeners ?? [],
             Strings = Has("strings") || parent is null ? reader.Seq(root, "strings").Select(reader.String).ToList() : parent.Strings,
             Operators = Has("operators") || parent is null ? [.. reader.List(root, "operators").OrderByDescending(o => o.Length)] : parent.Operators,
             IdentifierStart = identifier is null ? parent?.IdentifierStart ?? "" : reader.Optional(identifier, "start") ?? "",
@@ -176,8 +179,8 @@ public static class LanguageLoader
                 Optional(map, "raw") switch
                 {
                     null => null,
-                    var raw when raw is "cpp" or "quotes" => raw,
-                    _ => throw Error(map, "raw is cpp or quotes"),
+                    var raw when raw is "cpp" or "quotes" or "triple" or "char" or "hashes" or "regex" => raw,
+                    _ => throw Error(map, "raw is cpp, quotes, triple, char, hashes or regex"),
                 },
                 interpolation);
         }
@@ -206,13 +209,15 @@ public static class LanguageLoader
                     null or "start" => Anchor.Start,
                     "end" => Anchor.End,
                     "any" => Anchor.Any,
-                    _ => throw Error(map, "at is start, end or any"),
+                    "whole" => Anchor.Whole,
+                    _ => throw Error(map, "at is start, end, any or whole"),
                 },
                 List(map, "exclude"),
                 Optional(map, "split"),
                 Bool(map, "directive"),
                 Optional(map, "after"),
-                List(map, "cut"));
+                List(map, "cut"),
+                Optional(map, "group"));
         }
     }
 }

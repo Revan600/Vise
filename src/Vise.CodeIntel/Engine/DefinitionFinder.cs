@@ -12,6 +12,7 @@ public sealed record Definition(string Kind, string Name, string Qualified, int 
 public sealed class DefinitionFinder
 {
     private const string TopLevel = "file";
+    private const string FileNamespace = "namespace";
     private readonly (DefinitionRule Rule, TokenPattern Pattern, TokenPattern? After)[] rules;
     private readonly string separator;
     private readonly IReadOnlyList<string> implicitParameters;
@@ -27,12 +28,15 @@ public sealed class DefinitionFinder
     {
         var statements = structure.Statements;
         var owners = new (string Kind, string Scope)[statements.Count];
+        // A namespace declared without a body (C#'s "namespace A.B;") holds the statements after it at its level.
+        var carried = new Dictionary<int, (string Kind, string Scope)>();
         var found = new List<Definition>();
         var text = structure.Text;
         for (var s = 0; s < statements.Count; s++)
         {
             var statement = statements[s];
-            var (parentKind, scope) = statement.Parent < 0 ? (TopLevel, "") : owners[statement.Parent];
+            var (parentKind, scope) = carried.TryGetValue(statement.Parent, out var held) ? held
+                : statement.Parent < 0 ? (TopLevel, "") : owners[statement.Parent];
             owners[s] = (parentKind, scope);
             var tokens = structure.TokensOf(statement);
             foreach (var (rule, pattern, after) in rules)
@@ -49,7 +53,19 @@ public sealed class DefinitionFinder
 
                 var before = found.Count;
                 var matched = false;
-                if (rule.Split is { } split)
+                if (rule.Group is { } group)
+                {
+                    if (GroupLines(tokens, text, group) is not { } lines)
+                    {
+                        continue;
+                    }
+
+                    foreach (var (start, end) in lines)
+                    {
+                        matched |= Add(found, pattern, rule, tokens[start..end], text, scope, statement);
+                    }
+                }
+                else if (rule.Split is { } split)
                 {
                     foreach (var (start, end) in Parts(tokens, text, split))
                     {
@@ -64,6 +80,11 @@ public sealed class DefinitionFinder
                 if (matched)
                 {
                     owners[s] = (rule.Kind, rule.Scope && statement.Opens && found.Count > before ? found[before].Qualified : scope);
+                    if (rule.Scope && !statement.Opens && rule.Kind == FileNamespace && found.Count > before)
+                    {
+                        carried[statement.Parent] = (rule.Kind, found[before].Qualified);
+                    }
+
                     break;
                 }
             }
@@ -93,6 +114,11 @@ public sealed class DefinitionFinder
 
     private static NameMatch? Find(TokenPattern pattern, Anchor anchor, ReadOnlySpan<Token> tokens, string text)
     {
+        if (anchor == Anchor.Whole)
+        {
+            return pattern.Match(tokens, text, 0, toEnd: true, out var whole) >= 0 ? whole : null;
+        }
+
         if (anchor == Anchor.Start)
         {
             return pattern.Match(tokens, text, 0, toEnd: false, out var atStart) >= 0 ? atStart : null;
@@ -142,6 +168,7 @@ public sealed class DefinitionFinder
         return tokens.Length;
     }
 
+    // Words inside a type's arguments (std::function<void(int)>) are no reason to exclude.
     private static bool Excluded(ReadOnlySpan<Token> tokens, string text, IReadOnlyList<string> exclude)
     {
         if (exclude.Count == 0)
@@ -150,9 +177,10 @@ public sealed class DefinitionFinder
         }
 
         var depth = 0;
+        var angles = 0;
         foreach (var token in tokens)
         {
-            if (depth == 0)
+            if (depth == 0 && angles == 0)
             {
                 foreach (var word in exclude)
                 {
@@ -164,9 +192,44 @@ public sealed class DefinitionFinder
             }
 
             depth += Depth(token, text);
+            angles += token.Kind == TokenKind.Symbol && token.Length == 1
+                ? text[token.Start] == '<' ? 1 : text[token.Start] == '>' && angles > 0 ? -1 : 0
+                : 0;
         }
 
         return false;
+    }
+
+    // "const (" then "A = 1" and "B = 2" on lines of their own, then ")": each line a declaration; null when the statement is no such group.
+    private static List<(int Start, int End)>? GroupLines(ReadOnlySpan<Token> tokens, string text, string word)
+    {
+        if (tokens.Length < 3 || !text.AsSpan(tokens[0].Start, tokens[0].Length).SequenceEqual(word)
+            || tokens[1].Kind != TokenKind.Symbol || text[tokens[1].Start] != '(')
+        {
+            return null;
+        }
+
+        var close = tokens[^1].Kind == TokenKind.Symbol && text[tokens[^1].Start] == ')' ? tokens.Length - 1 : tokens.Length;
+        var lines = new List<(int, int)>();
+        var depth = 0;
+        var start = 2;
+        for (var k = 2; k < close; k++)
+        {
+            if (depth == 0 && k > start && tokens[k].Line > tokens[k - 1].Line)
+            {
+                lines.Add((start, k));
+                start = k;
+            }
+
+            depth += Depth(tokens[k], text);
+        }
+
+        if (close > start)
+        {
+            lines.Add((start, close));
+        }
+
+        return lines;
     }
 
     private static List<(int Start, int End)> Parts(ReadOnlySpan<Token> tokens, string text, string separator)

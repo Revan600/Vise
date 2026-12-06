@@ -57,6 +57,7 @@ definitions:
   - { kind: typedef, pattern: "typedef * ( * {name} ) (...)", at: end }
   - { kind: typedef, pattern: "typedef * {name} [...]?", at: end, body: none, split: "," }
   - { kind: typedef, pattern: "using {name} = *", body: none, inside: [file, namespace, class, struct] }
+  - { kind: typedef, pattern: "template <...> using {name} = *", body: none, inside: [file, namespace, class, struct] }
 
   - { kind: function, pattern: "{name:qualified} <...>? (...)", at: any, body: required,
       exclude: ["=", ".", "->", "return", "new", "throw", "sizeof", "case"] }
@@ -74,6 +75,9 @@ definitions:
   - { kind: member, pattern: "{ident:qualified} * {name:scoped} [...]? = *", at: any, body: none, inside: [file, namespace], exclude: ["(", "extern", "return"] }
   - { kind: member, pattern: "{ident:qualified} * {name:scoped} [...]?", at: end, body: none, inside: [file, namespace], exclude: ["(", "extern", "return"] }
 
+  # A member with a brace initialiser reads as a block: int level{0};
+  - { kind: member, pattern: "{ident:qualified} * {name} [...]?", at: end, body: required, inside: [class, struct, union],
+      exclude: ["(", "using", "typedef", "friend", "operator", "="] }
   # Declarations, one or more declarators, each without its initialiser or bit width: int a, b[4] = {0}, *c : 3;
   - { kind: member, pattern: "{ident:qualified}? * {name} [...]?", at: end, split: ",", cut: ["=", ":"], body: none, inside: [class, struct, union],
       exclude: ["(", "using", "typedef", "friend", "operator"] }

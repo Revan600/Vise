@@ -6,10 +6,10 @@ comments:
   block: [["/*", "*/"]]
   nested: true
 strings:
-  - { open: '"""', raw: quotes }
+  - { open: '"""', raw: triple }
   - { open: '"', escape: '\', interpolation: ["${", "}"] }
   - { open: "'", escape: '\' }
-identifier: { start: "@" }
+identifier: { start: "@", annotation: "@" }
 operators: ["?.", "?:", "!!", "->", "::", "..<", "..", "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%="]
 blocks: braces
 newlines:

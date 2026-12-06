@@ -5,10 +5,10 @@ comments:
   line: ["//"]
   block: [["/*", "*/"]]
 strings:
-  - { open: '"""', raw: quotes }
+  - { open: '"""', escape: '\', multiline: true }
   - { open: '"', escape: '\' }
   - { open: "'", escape: '\' }
-identifier: { start: "@" }
+identifier: { start: "@", annotation: "@" }
 operators: ["->", "::", ">>>=", "<<=", ">>=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", "..."]
 blocks: braces
 valueBracesAfter: ["=", "return", ",", "]"]
@@ -26,7 +26,8 @@ definitions:
   - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true, exclude: ["=", "new"] }
   - { kind: enum, pattern: "enum {name} *", at: any, body: required, scope: true }
   - { kind: record, pattern: "record {name} *", at: any, body: required, scope: true }
-  - { kind: enumConstant, pattern: "{name} (...)?", at: end, inside: [enum], split: "," }
+  # Constants are the enum's first statement: names alone, with arguments at most; members after them have a type.
+  - { kind: enumConstant, pattern: "{name} (...)?", at: whole, body: none, inside: [enum], split: "," }
   - { kind: method, pattern: "{name} (...)", at: any, inside: [class, interface, enum, record, annotation], exclude: ["=", "new", ".", "return", "throw"] }
   - { kind: field, pattern: "{ident:qualified}? * {name} [...]?", at: end, split: ",", cut: ["="], body: none, inside: [class, interface, enum, record],
       exclude: ["(", "return", "import", "package", "throw"] }

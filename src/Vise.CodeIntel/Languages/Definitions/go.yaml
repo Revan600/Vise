@@ -21,7 +21,7 @@ keywords: [
 declarations: ['{name} \*? {type}', '{name} := &? {type} {', '{name} := new ( {type}']
 definitions:
   - { kind: package, pattern: "package {name}", body: none }
-  - { kind: method, pattern: "func (...) {name} [...]? (" }
+  - { kind: method, pattern: "func {owner} {name} [...]? (" }
   - { kind: func, pattern: "func {name} [...]? (" }
   - { kind: struct, pattern: "type {name} [...]? struct", body: required, scope: true }
   - { kind: interface, pattern: "type {name} [...]? interface", body: required, scope: true }
@@ -30,3 +30,7 @@ definitions:
   - { kind: methodSpec, pattern: "{name} (", inside: [interface] }
   - { kind: const, pattern: "const {name}", inside: [file] }
   - { kind: var, pattern: "var {name}", inside: [file] }
+  # Groups: const ( A = 1 ... ), one declaration a line.
+  - { kind: const, pattern: "{name}", group: const, cut: ["="], inside: [file] }
+  - { kind: var, pattern: "{name}", group: var, cut: ["="], inside: [file] }
+  - { kind: type, pattern: "{name}", group: type, inside: [file] }

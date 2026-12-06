@@ -8,6 +8,8 @@ strings:
   - { open: '`', escape: '\', multiline: true, interpolation: ["${", "}"] }
   - { open: '"', escape: '\' }
   - { open: "'", escape: '\' }
+  # A pattern where a value can start; after an operand a slash divides.
+  - { open: '/', raw: regex }
 identifier: { start: "$#", part: "$" }
 operators: ["===", "!==", "=>", "...", "?.", "??=", "??", "**=", "**", "==", "!=", "<=", ">=", "&&=", "||=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "<<", ">>>", ">>"]
 blocks: braces
@@ -18,7 +20,7 @@ valueBracesAfter: ["=", "return", ",", ":", "default", "("]
 keywords: [
   await, break, case, catch, class, const, continue, debugger, default, delete, do, else, export, extends, false, finally,
   for, function, if, import, in, instanceof, let, new, null, return, static, super, switch, this, throw, true, try,
-  typeof, var, void, while, with, yield, async, of, get, set]
+  typeof, var, void, while, with, yield]
 declarations: ['{name} = new {type}']
 definitions:
   - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true }
@@ -27,6 +29,7 @@ definitions:
   - { kind: function, pattern: "export? const|let|var {name} = async? (...) =>", at: start }
   - { kind: function, pattern: "export? const|let|var {name} = async? {ident} =>", at: start }
   - { kind: method, pattern: "{name} (...)", at: any, body: required, inside: [class], exclude: ["=", ".", "new", "return"] }
+  - { kind: method, pattern: "static? {name} = async? * =>", at: start, inside: [class] }
   - { kind: field, pattern: "static? {name} =?", at: start, body: none, inside: [class] }
   - { kind: constant, pattern: "export? const {name}", at: start, body: none, inside: [file] }
   - { kind: variable, pattern: "export? let|var {name}", at: start, body: none, inside: [file] }

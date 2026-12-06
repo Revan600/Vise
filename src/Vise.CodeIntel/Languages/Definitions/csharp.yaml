@@ -21,6 +21,8 @@ conditionals:
   end: [endif]
 blocks: braces
 valueBracesAfter: ["=", "=>", "return", "switch", "new", ","]
+# After an assignment a brace holds values: new Cart { Count = 1 }, new() { A = 1 }.
+valueBracesInStatementAfter: ["="]
 qualifiers: ["."]
 keywords: [
   abstract, as, base, bool, break, byte, case, catch, char, checked, class, const, continue, decimal, default, delegate, do,
@@ -40,6 +42,11 @@ definitions:
   - { kind: enumerator, pattern: "[...]? {name}", inside: [enum], split: "," }
   - { kind: delegate, pattern: "delegate * {name} <...>? (...)", at: any, body: none }
   - { kind: method, pattern: "{name} <...>? (...)", at: any, inside: [class, struct, interface, record],
+      exclude: ["=", "=>", "new", ".", "?.", "return", "await", "throw", "nameof", "typeof", "sizeof", "default", "is", "as"] }
+  # An explicit interface member (void IDisposable.Dispose()) and an operator (operator +, implicit operator int).
+  - { kind: method, pattern: "{name:scoped} <...>? (...)", at: any, inside: [class, struct, record],
+      exclude: ["=", "=>", "new", "?.", "return", "await", "throw", "nameof", "typeof", "sizeof", "default", "is", "as"] }
+  - { kind: method, pattern: "{name:qualified} (...)", at: any, inside: [class, struct, record],
       exclude: ["=", "=>", "new", ".", "?.", "return", "await", "throw", "nameof", "typeof", "sizeof", "default", "is", "as"] }
   - { kind: property, pattern: "{name}", at: end, body: required, inside: [class, struct, interface, record], exclude: ["=", "=>"] }
   - { kind: property, pattern: "{name} => *", at: any, body: none, inside: [class, struct, interface, record], exclude: ["="] }

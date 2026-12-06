@@ -7,9 +7,11 @@ comments:
   block: [["/*", "*/"]]
   nested: true
 strings:
-  - { open: '#"', close: '"#', multiline: true, prefixes: [r, br] }
+  - { open: '#', raw: hashes, prefixes: [r, br] }
   - { open: '"', multiline: true, prefixes: [r, br] }
   - { open: '"', escape: '\', multiline: true, prefixes: ['', b, c] }
+  # A character, not a lifetime ('a): only a complete literal counts.
+  - { open: "'", raw: char, prefixes: ['', b] }
 operators: ["::", "->", "=>", "..=", "...", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<"]
 blocks: braces
 valueBracesAfter: ["=", "return", ","]
@@ -27,8 +29,9 @@ definitions:
   - { kind: implementation, pattern: "impl <...>? {ident:qualified} for {name:qualified} <...>? *", at: any, body: required, scope: true }
   - { kind: implementation, pattern: "impl <...>? {name:qualified} <...>? *", at: any, body: required, scope: true }
   - { kind: macro, pattern: "macro_rules ! {name}", at: any, body: required }
-  - { kind: enumerator, pattern: "{name}", inside: [enum], split: "," }
-  - { kind: field, pattern: "pub? (...)? {name} :", inside: [struct], split: "," }
+  # Attributes (#[serde(...)], #[default]) may stand before a field or a variant.
+  - { kind: enumerator, pattern: "#? [...]? #? [...]? #? [...]? {name}", inside: [enum], split: "," }
+  - { kind: field, pattern: "#? [...]? #? [...]? #? [...]? pub? (...)? {name} :", inside: [struct], split: "," }
   - { kind: method, pattern: "fn {name}", at: any, inside: [implementation, trait] }
   - { kind: function, pattern: "fn {name}", at: any }
   - { kind: constant, pattern: "const|static mut? {name}", at: any, body: none, inside: [file, module, implementation, trait] }

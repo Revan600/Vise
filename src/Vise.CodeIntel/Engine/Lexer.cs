@@ -98,15 +98,10 @@ public sealed class Lexer(LanguageDefinition language)
             return;
         }
 
-        if (char.IsAsciiDigit(c) || (c == '.' && s.Position + 1 < text.Length && char.IsAsciiDigit(text[s.Position + 1])))
+        // ".5" is a number; "x.0" (a tuple field) is a member access.
+        if (char.IsAsciiDigit(c) || (c == '.' && s.Position + 1 < text.Length && char.IsAsciiDigit(text[s.Position + 1]) && !AfterOperand(s)))
         {
-            var end = s.Position + 1;
-            while (end < text.Length && (char.IsAsciiLetterOrDigit(text[end]) || text[end] is '_' or '.' or '\''
-                || (text[end] is '+' or '-' && text[end - 1] is 'e' or 'E' or 'p' or 'P')))
-            {
-                end++;
-            }
-
+            var end = NumberEnd(text, s.Position);
             s.Emit(TokenKind.Number, s.Position, end - s.Position);
             s.Position = end;
             return;
@@ -132,6 +127,45 @@ public sealed class Lexer(LanguageDefinition language)
         s.Position += length;
     }
 
+    // Digits, letters of suffixes and hex, separators; a dot only before a digit or as the last thing of the number
+    // ("1." but not "0..len" or "5.times"); a sign only in an exponent followed by a digit ("1e-5", not "0x1e-x").
+    private static int NumberEnd(string text, int start)
+    {
+        var hex = text[start] == '0' && start + 1 < text.Length && text[start + 1] is 'x' or 'X';
+        var dotted = text[start] == '.';
+        var end = start + 1;
+        while (end < text.Length)
+        {
+            var ch = text[end];
+            var next = end + 1 < text.Length ? text[end + 1] : '\0';
+            if (char.IsAsciiLetterOrDigit(ch) || ch == '_' || (ch == '\'' && char.IsAsciiHexDigit(next)))
+            {
+                end++;
+            }
+            else if (ch == '.' && !dotted && !hex && (char.IsAsciiDigit(next) || !(char.IsLetter(next) || next is '_' or '.')))
+            {
+                dotted = true;
+                end++;
+            }
+            else if (ch is '+' or '-' && char.IsAsciiDigit(next) && (hex ? text[end - 1] is 'p' or 'P' : text[end - 1] is 'e' or 'E'))
+            {
+                end++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return end;
+    }
+
+    // The previous token ends an operand: what follows is an operator, a member access or a division, not a new value.
+    private static bool AfterOperand(State s) =>
+        s.Tokens.Count > 0 && s.Tokens[^1] is var last
+        && (last.Kind is TokenKind.Identifier or TokenKind.Number or TokenKind.StringLiteral
+            || (last.Kind == TokenKind.Symbol && last.Length == 1 && s.Text[last.Start] is ')' or ']'));
+
     private void EndLine(ref State s)
     {
         if (s.InDirective)
@@ -154,7 +188,7 @@ public sealed class Lexer(LanguageDefinition language)
         var rest = s.Text.AsSpan(s.Position);
         foreach (var (open, close) in language.BlockComments)
         {
-            if (!rest.StartsWith(open))
+            if (!rest.StartsWith(open) || (language.BlockCommentsAtLineStart && !s.AtLineStart))
             {
                 continue;
             }
@@ -199,8 +233,25 @@ public sealed class Lexer(LanguageDefinition language)
     /// <summary>A string at the current position: one of a rule's prefixes (<c>""</c> for none) and its opening delimiter.</summary>
     private bool TryString(ref State s)
     {
-        var text = s.Text;
         var start = s.Position;
+        var token = s.Make(TokenKind.StringLiteral, start, 0);
+        var line = (s.Line, s.LineStart, s.AtLineStart);
+        if (StringEnd(ref s, start, s.Tokens.Count > 0 ? s.Tokens[^1] : null) is not (> 0 and var end))
+        {
+            (s.Line, s.LineStart, s.AtLineStart) = line;
+            return false;
+        }
+
+        s.Tokens.Add(token with { Length = end - start });
+        s.Position = end;
+        return true;
+    }
+
+    /// <summary>Where the string starting at <paramref name="start"/> ends, or -1 when none starts there (a rule may decline: a lifetime is no character).</summary>
+    /// <param name="nested">Inside an interpolation hole, where a slash is always division.</param>
+    private int StringEnd(ref State s, int start, Token? previous, bool nested = false)
+    {
+        var text = s.Text;
         foreach (var rule in language.Strings)
         {
             var open = -1;
@@ -218,22 +269,26 @@ public sealed class Lexer(LanguageDefinition language)
                 continue;
             }
 
-            var token = s.Make(TokenKind.StringLiteral, start, 0);
             var end = rule.Raw switch
             {
                 "cpp" => RawCpp(ref s, open + rule.Open.Length),
                 "quotes" => RawQuotes(ref s, open),
+                "triple" => Triple(ref s, open + rule.Open.Length),
+                "char" => CharLiteral(text, open),
+                "hashes" => Hashes(ref s, open),
+                "regex" => nested ? -1 : RegexLiteral(s, open, previous),
                 _ => Delimited(ref s, open + rule.Open.Length, rule),
             };
-            s.Tokens.Add(token with { Length = end - start });
-            s.Position = end;
-            return true;
+            if (end > 0)
+            {
+                return end;
+            }
         }
 
-        return false;
+        return -1;
     }
 
-    private static int Delimited(ref State s, int i, StringRule rule)
+    private int Delimited(ref State s, int i, StringRule rule)
     {
         var text = s.Text;
         var holes = 0;
@@ -251,7 +306,7 @@ public sealed class Lexer(LanguageDefinition language)
                 return i + rule.Close.Length;
             }
 
-            if (rule.Escape == c && i + 1 < text.Length)
+            if (holes == 0 && rule.Escape == c && i + 1 < text.Length)
             {
                 i = text[i + 1] == '\n' ? Advance(ref s, i + 1) : i + 2;
                 continue;
@@ -259,23 +314,38 @@ public sealed class Lexer(LanguageDefinition language)
 
             if (rule.Interpolation is var (holeOpen, holeClose))
             {
-                if (text.AsSpan(i).StartsWith(holeOpen) && !(holes == 0 && text.AsSpan(i + holeOpen.Length).StartsWith(holeOpen)))
+                if (holes > 0)
+                {
+                    // Inside a hole is code: its strings and braces end inside it.
+                    if (text.AsSpan(i).StartsWith(holeClose))
+                    {
+                        holes--;
+                        i += holeClose.Length;
+                        continue;
+                    }
+
+                    if (StringEnd(ref s, i, null, nested: true) is > 0 and var nested)
+                    {
+                        i = nested;
+                        continue;
+                    }
+
+                    if (text.AsSpan(i).StartsWith(holeOpen) || (holeClose == "}" && c == '{'))
+                    {
+                        holes++;
+                        i += text.AsSpan(i).StartsWith(holeOpen) ? holeOpen.Length : 1;
+                        continue;
+                    }
+                }
+                else if (text.AsSpan(i).StartsWith(holeOpen + holeOpen))
+                {
+                    i += 2 * holeOpen.Length;
+                    continue;
+                }
+                else if (text.AsSpan(i).StartsWith(holeOpen))
                 {
                     holes++;
                     i += holeOpen.Length;
-                    continue;
-                }
-
-                if (holes > 0 && text.AsSpan(i).StartsWith(holeClose))
-                {
-                    holes--;
-                    i += holeClose.Length;
-                    continue;
-                }
-
-                if (holes == 0 && text.AsSpan(i).StartsWith(holeOpen + holeOpen))
-                {
-                    i += 2 * holeOpen.Length;
                     continue;
                 }
             }
@@ -289,6 +359,105 @@ public sealed class Lexer(LanguageDefinition language)
         }
 
         return i;
+    }
+
+    // Three quotes open; a run of three or more closes, all of it (Kotlin: """a"""" is a" ).
+    private static int Triple(ref State s, int i)
+    {
+        while (i < s.Text.Length)
+        {
+            if (s.Text.AsSpan(i).StartsWith("\"\"\""))
+            {
+                while (i < s.Text.Length && s.Text[i] == '"')
+                {
+                    i++;
+                }
+
+                return i;
+            }
+
+            i = Advance(ref s, i);
+        }
+
+        return i;
+    }
+
+    // 'x', '\n', '\u{1F600}', a surrogate pair; anything else after a quote ('a in a lifetime) is no character.
+    private static int CharLiteral(string text, int open)
+    {
+        var i = open + 1;
+        if (i >= text.Length || text[i] == '\n')
+        {
+            return -1;
+        }
+
+        if (text[i] == '\\')
+        {
+            for (var k = i + 2; k < Math.Min(text.Length, i + 14); k++)
+            {
+                if (text[k] == '\'')
+                {
+                    return k + 1;
+                }
+            }
+
+            return -1;
+        }
+
+        var width = char.IsHighSurrogate(text[i]) ? 2 : 1;
+        return i + width < text.Length && text[i + width] == '\'' ? i + width + 1 : -1;
+    }
+
+    // r#"..."#, r##"..."##: the quote closes with as many hashes as opened; r#type is a raw name, no string.
+    private static int Hashes(ref State s, int open)
+    {
+        var i = open;
+        while (i < s.Text.Length && s.Text[i] == '#')
+        {
+            i++;
+        }
+
+        return i < s.Text.Length && s.Text[i] == '"' ? Until(ref s, i + 1, "\"" + new string('#', i - open)) : -1;
+    }
+
+    // A slash starts a pattern where a value can start (after an operator, a keyword or at the start), not after an operand.
+    private int RegexLiteral(State s, int open, Token? previous)
+    {
+        var text = s.Text;
+        if (previous is { } last && (AfterOperand(s) && !(last.Kind == TokenKind.Identifier && language.IsKeyword(text.AsSpan(last.Start, last.Length)))
+            || (last.Kind == TokenKind.Symbol && text[last.Start] == '}')))
+        {
+            return -1;
+        }
+
+        var inClass = false;
+        for (var i = open + 1; i < text.Length; i++)
+        {
+            switch (text[i])
+            {
+                case '\n':
+                    return -1;
+                case '\\':
+                    i++;
+                    break;
+                case '[':
+                    inClass = true;
+                    break;
+                case ']':
+                    inClass = false;
+                    break;
+                case '/' when !inClass:
+                    var end = i + 1;
+                    while (end < text.Length && char.IsAsciiLetter(text[end]))
+                    {
+                        end++;
+                    }
+
+                    return end;
+            }
+        }
+
+        return -1;
     }
 
     // R"tag( ... )tag"

@@ -20,7 +20,8 @@ public readonly record struct NameMatch(int Start, int End, string Name, string 
 /// <item><c>*</c> any tokens, as few as possible.</item>
 /// <item><c>a|b</c> one of the words or symbols; anything else is itself.</item>
 /// <item>A trailing <c>?</c> makes the element optional; a leading <c>\</c> makes it a plain token (<c>\*</c>, <c>\?</c>).</item>
-/// <item>Names never start with <c>@</c>: in languages that allow it, such a word is an annotation.</item>
+/// <item><c>{owner}</c> a parenthesised receiver (<c>(c *Cart)</c>): its type becomes the name's qualifier.</item>
+/// <item>Names never start with the language's annotation mark: such a word is an annotation.</item>
 /// </list>
 /// </summary>
 public sealed class TokenPattern
@@ -38,6 +39,7 @@ public sealed class TokenPattern
         TypeName,
         Group,
         Any,
+        Owner,
     }
 
     private readonly record struct Element(Kind Kind, string[] Texts, char Open, char Close, bool Optional);
@@ -145,13 +147,17 @@ public sealed class TokenPattern
             case Kind.Value:
                 return tokens[at].Kind is TokenKind.Number or TokenKind.StringLiteral ? at + 1 : -1;
             case Kind.Name or Kind.WordName:
-                if (tokens[at].Kind != TokenKind.Identifier || text[tokens[at].Start] == '@' || (element.Kind == Kind.Name && IsKeyword(tokens[at], text)))
+                if (tokens[at].Kind != TokenKind.Identifier || (language.AnnotationMark.Length > 0 && text.AsSpan(tokens[at].Start).StartsWith(language.AnnotationMark))
+                    || (element.Kind == Kind.Name && IsKeyword(tokens[at], text)))
                 {
                     return -1;
                 }
 
-                name = name with { Start = at, End = at + 1, Name = text.Substring(tokens[at].Start, tokens[at].Length), Qualifier = "", Separator = "" };
+                // A receiver matched before keeps its type as the qualifier.
+                name = name with { Start = at, End = at + 1, Name = text.Substring(tokens[at].Start, tokens[at].Length), Qualifier = name.Qualifier ?? "", Separator = name.Separator ?? "" };
                 return at + 1;
+            case Kind.Owner:
+                return Owner(tokens, text, at, ref name);
             case Kind.QualifiedName or Kind.ScopedName or Kind.QualifiedIdent or Kind.TypeName:
                 var end = Qualified(tokens, text, at, element.Kind is Kind.QualifiedName or Kind.ScopedName or Kind.TypeName, out var last);
                 if (end < 0 || (element.Kind == Kind.ScopedName && last == at))
@@ -189,6 +195,29 @@ public sealed class TokenPattern
             default:
                 return -1;
         }
+    }
+
+    // ( c *Cart ), ( Cart ), ( c *Cart[T] ): the last name before the type's own brackets is the owner.
+    private static int Owner(ReadOnlySpan<Token> tokens, string text, int at, ref NameMatch name)
+    {
+        if (!Is(tokens[at], text, "(") || Group(tokens, text, at, '(', ')') is not (> 0 and var end))
+        {
+            return -1;
+        }
+
+        var owner = -1;
+        for (var k = at + 1; k < end - 1 && !Is(tokens[k], text, "["); k++)
+        {
+            owner = tokens[k].Kind == TokenKind.Identifier ? k : owner;
+        }
+
+        if (owner < 0)
+        {
+            return -1;
+        }
+
+        name = name with { Qualifier = text.Substring(tokens[owner].Start, tokens[owner].Length), Separator = "." };
+        return end;
     }
 
     /// <summary>Segments joined by qualifiers; <paramref name="last"/> is where the final segment starts.</summary>
@@ -364,6 +393,7 @@ public sealed class TokenPattern
             "{type}" => new Element(Kind.TypeName, [], default, default, optional),
             "{ident}" => new Element(Kind.Ident, [], default, default, optional),
             "{ident:qualified}" => new Element(Kind.QualifiedIdent, [], default, default, optional),
+            "{owner}" => new Element(Kind.Owner, [], default, default, optional),
             "*" => new Element(Kind.Any, [], default, default, false),
             "(...)" => new Element(Kind.Group, [], '(', ')', optional),
             "[...]" => new Element(Kind.Group, [], '[', ']', optional),

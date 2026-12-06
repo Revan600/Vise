@@ -118,10 +118,10 @@ public sealed class DefinitionTests
 
         Assert.Equal(
         [
-            "namespace Shop.Pricing 1-1", "class Prices 2-12", "field Prices.count 4-4", "event Prices.Changed 5-5",
-            "property Prices.Total 6-6", "property Prices.Twice 7-7", "method Prices.Sum 9-9", "method Prices.Prices 10-10",
-            "enum Prices.Mode 11-11", "enumerator Prices.Mode.Fast 11-11", "enumerator Prices.Mode.Slow 11-11", "record Item 13-13",
-            "delegate Handler 14-14",
+            "namespace Shop.Pricing 1-1", "class Shop.Pricing.Prices 2-12", "field Shop.Pricing.Prices.count 4-4", "event Shop.Pricing.Prices.Changed 5-5",
+            "property Shop.Pricing.Prices.Total 6-6", "property Shop.Pricing.Prices.Twice 7-7", "method Shop.Pricing.Prices.Sum 9-9",
+            "method Shop.Pricing.Prices.Prices 10-10", "enum Shop.Pricing.Prices.Mode 11-11", "enumerator Shop.Pricing.Prices.Mode.Fast 11-11",
+            "enumerator Shop.Pricing.Prices.Mode.Slow 11-11", "record Shop.Pricing.Item 13-13", "delegate Shop.Pricing.Handler 14-14",
         ], defs);
     }
 
