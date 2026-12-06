@@ -4,6 +4,7 @@ using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Sessions;
+using Vise.Events.Runs;
 using Vise.Review;
 
 namespace Vise.Cli.Commands;
@@ -34,11 +35,21 @@ internal static class ReviewCommand
         var info = SessionFile.Load(sessionDir);
         var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
         var config = ProjectConfigLoader.Load(project.ViseDir);
-        using var host = new AgentRunner(provider, Path.Combine(sessionDir, "review"), pooled: false);
-        var opened = SessionContext.Open(project, config, sessionDir, vcs, info.BaseRevision, host, cancellationToken);
-        var gate = Reviews.Create(config, zone, sessionDir, provider, opened.Tools, opened.Session, new ProjectPrompts(project, config, host), info.Briefs, rounds: 1)!;
+        using var control = RunControls.Start(zone, project.Root, config, cancellationToken);
+        using var host = new AgentRunner(provider, Path.Combine(sessionDir, "review"), pooled: false, control);
+        var opened = SessionContext.Open(project, config, sessionDir, vcs, info.BaseRevision, host, control.Token);
+        var gate = Reviews.Create(config, zone, sessionDir, provider, opened.Tools, opened.Session, new ProjectPrompts(project, config, host), info.Briefs,
+            control, rounds: 1)!;
 
-        await gate.CheckAsync("", cancellationToken);
+        try
+        {
+            await gate.CheckAsync("", control.Token);
+        }
+        catch (OperationCanceledException) when (control.EndStatus is not null)
+        {
+            Console.WriteLine($"VISE STATUS: {control.EndStatus} ({control.EndReason})");
+            return RunControls.ExitCode(control.EndStatus);
+        }
         foreach (var line in gate.Lines)
         {
             Console.WriteLine(line);

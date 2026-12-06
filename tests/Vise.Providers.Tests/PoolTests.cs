@@ -226,6 +226,25 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_seat_given_back_during_the_gates_serves_another_conversation_and_is_taken_again()
+    {
+        var single = Provider("a", seats: 1);
+        var authorSays = new Observer();
+        using var author = await Open(new PoolPick(single, "k"), null, Models("a"), authorSays);
+
+        author.ReleaseSeat();
+        var reviewerSays = new Observer();
+        using (var reviewer = await Open(new PoolPick(single, "k"), null, Models("a"), reviewerSays))
+        {
+            Assert.Equal(["seat a 0"], reviewerSays.Lines);
+        }
+
+        await author.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
+        Assert.Equal(["seat a 0", "seat a 0"], authorSays.Lines);
+        Assert.Null(ProviderSeat.TryTake(Seats, single, "third"));
+    }
+
+    [Fact]
     public async Task Give_up_after_counts_failures_in_a_row()
     {
         var calls = 0;

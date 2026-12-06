@@ -31,8 +31,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     private readonly IPoolObserver observer;
     private readonly TimeProvider time;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
-    private IModelClient current = null!;
-    private ProviderSeat seat = null!;
+    private IModelClient? current;
+    private PoolPick currentPick = null!;
+    private ProviderSeat? seat;
     private int steps;
 
     // Messages before this index came from another provider: their thinking and signatures are not sent on.
@@ -51,9 +52,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         this.delay = delay;
     }
 
-    public string Provider => current.Provider;
+    public string Provider => current!.Provider;
 
-    public string Model => current.Model;
+    public string Model => current!.Model;
 
     /// <summary>Takes a seat at <paramref name="first"/>; when all are taken, moves to a pool provider with a free one, else waits.</summary>
     /// <param name="pool">Null for a run that stays on its provider (a reviewer).</param>
@@ -62,23 +63,66 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         IPoolObserver observer, TimeProvider time, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken cancellationToken)
     {
         var client = new PooledModelClient(pool, create, seatsDir, run, observer, time, delay);
+        await client.TakeSeatAsync(first, 0, cancellationToken);
+        return client;
+    }
+
+    /// <summary>
+    /// Gives the seat back while the run does not talk to the model (its gates: a full run, a review on another
+    /// conversation). The next request takes one again. A run that waits for a seat then never holds one, so two runs
+    /// whose reviewers wait for each other's seats cannot lock up.
+    /// </summary>
+    public void ReleaseSeat()
+    {
+        seat?.Dispose();
+        seat = null;
+    }
+
+    public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
+    {
+        steps++;
+        if (seat is null)
+        {
+            await TakeSeatAsync(currentPick, request.Messages.Count, cancellationToken);
+        }
+
+        while (true)
+        {
+            try
+            {
+                return await current!.SendAsync(Clean(request), cancellationToken);
+            }
+            catch (ProviderException e) when (pool is not null && pool.CanSwitch(current!.Provider) && Next(e) is { } next)
+            {
+                observer.Switched(steps, current.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
+                seat?.Dispose();
+                seat = next.Seat;
+                await UseAsync(next.Pick, request.Messages.Count, cancellationToken);
+            }
+        }
+    }
+
+    public void Dispose() => seat?.Dispose();
+
+    // A seat at the wanted provider, or at a pool provider with a free one; with none free, the wait is for the wanted one.
+    private async Task TakeSeatAsync(PoolPick wanted, int messages, CancellationToken cancellationToken)
+    {
         var started = time.GetTimestamp();
-        var pick = first;
+        var pick = wanted;
         var taken = ProviderSeat.TryTake(seatsDir, pick.Settings, run);
         while (taken is null && pool is not null && pool.CanSwitch(pick.Settings.Name)
                && pool.NextAfter(pick.Settings.Name, null, "busy") is { } other)
         {
-            observer.Switched(0, pick.Settings.Name, other.Settings.Name, other.Settings.Model,
+            observer.Switched(steps, pick.Settings.Name, other.Settings.Name, other.Settings.Model,
                 $"busy: all {pick.Settings.MaxConcurrent} seat(s) of {pick.Settings.Name} taken by other runs");
             pick = other;
             taken = ProviderSeat.TryTake(seatsDir, pick.Settings, run);
         }
 
-        // Every provider the pool could give is busy too: wait for the first one.
-        if (taken is null && pick != first)
+        if (taken is null && pick != wanted)
         {
-            observer.Switched(0, pick.Settings.Name, first.Settings.Name, first.Settings.Model, "no provider with a free seat: waiting for the first one");
-            pick = first;
+            observer.Switched(steps, pick.Settings.Name, wanted.Settings.Name, wanted.Settings.Model, "no provider with a free seat: waiting for the first one");
+            pick = wanted;
         }
 
         TimeSpan? noticed = null;
@@ -95,38 +139,31 @@ public sealed class PooledModelClient : IModelClient, IDisposable
             taken = ProviderSeat.TryTake(seatsDir, pick.Settings, run);
         }
 
-        client.seat = taken;
-        client.current = await create(pick.Settings, pick.Key, cancellationToken);
+        seat = taken;
+        await UseAsync(pick, messages, cancellationToken);
         observer.SeatTaken(pick.Settings.Name, taken.Index, time.GetElapsedTime(started));
-        return client;
     }
 
-    public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
+    private async Task UseAsync(PoolPick pick, int messages, CancellationToken cancellationToken)
     {
-        steps++;
-        while (true)
+        if (current is not null && current.Provider == pick.Settings.Name)
         {
-            try
-            {
-                return await current.SendAsync(Clean(request), cancellationToken);
-            }
-            catch (ProviderException e) when (pool is not null && pool.CanSwitch(current.Provider) && Next(e) is { } next)
-            {
-                observer.Switched(steps, current.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
-                seat.Dispose();
-                seat = next.Seat;
-                current = await create(next.Pick.Settings, next.Pick.Key, cancellationToken);
-                foreignBefore = request.Messages.Count;
-            }
+            return;
         }
-    }
 
-    public void Dispose() => seat?.Dispose();
+        if (current is not null)
+        {
+            foreignBefore = messages;
+        }
+
+        current = await create(pick.Settings, pick.Key, cancellationToken);
+        currentPick = pick;
+    }
 
     // The next provider with a free seat: the failed one cools down, busy ones are only skipped.
     private (PoolPick Pick, ProviderSeat Seat)? Next(ProviderException failure)
     {
-        var pick = pool!.NextAfter(current.Provider, failure.Failure, failure.Message);
+        var pick = pool!.NextAfter(current!.Provider, failure.Failure, failure.Message);
         while (pick is not null)
         {
             if (ProviderSeat.TryTake(seatsDir, pick.Settings, run) is { } free)

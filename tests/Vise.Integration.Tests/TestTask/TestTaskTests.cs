@@ -10,6 +10,7 @@ namespace Vise.Integration.Tests.TestTask;
 /// a failing <c>run_tests</c>, the fix, a passing one, done through the gates), <c>vise publish</c>. Every environment
 /// kind must give the same outcome and leave the repository as it was.
 /// </summary>
+[Collection(ViseHome.Collection)]
 public sealed class TestTaskTests : IDisposable
 {
     private const string Provider = "scripted";

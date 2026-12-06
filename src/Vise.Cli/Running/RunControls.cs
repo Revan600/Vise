@@ -1,0 +1,32 @@
+using Vise.Config.Paths;
+using Vise.Config.Project;
+using Vise.Core.Agent;
+using Vise.Events.Runs;
+
+namespace Vise.Cli.Running;
+
+/// <summary>The run control of a command: its entry in the user's registry of runs and its silence limits.</summary>
+internal static class RunControls
+{
+    public const int StalledExit = 4;
+    public const int StoppedExit = 5;
+
+    // Time for the run to notice a limit of its own (a model request, a command) and write an event about it.
+    private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
+
+    public static RunRegistry Registry() => new(Path.Combine(UserPaths.FromEnvironment().Home, "runs"));
+
+    public static RunControl Start(string zone, string workspace, ProjectConfig config, CancellationToken cancellationToken)
+    {
+        var step = AgentRunner.ModelTimeout + Margin;
+        var tests = config.Tests is { } t ? TimeSpan.FromMinutes((config.Build?.TimeoutMinutes ?? 0) + t.TimeoutMinutes) + Margin : step;
+        var entry = Registry().Register(zone, workspace, DateTimeOffset.UtcNow);
+        return new RunControl(entry, new SilenceLimits(step, tests > step ? tests : step), TimeProvider.System,
+            status => Environment.Exit(ExitCode(status)), watch: true, cancellationToken);
+    }
+
+    public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
+
+    /// <summary>The result of a run ended from outside: its usage is in the journal, not here.</summary>
+    public static AgentResult Ended(RunControl control) => new(AgentStatus.Failed, control.EndReason ?? control.EndStatus!, 0, new(0, 0, 0, 0, 0), 0);
+}

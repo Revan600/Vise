@@ -6,6 +6,7 @@ using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Core.Agent;
+using Vise.Events.Runs;
 using Vise.Prompts;
 using Vise.Workspace;
 
@@ -36,17 +37,27 @@ internal static class ResearchCommand
         var project = new ProjectPaths(workspace.FullName);
         var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
         var revision = await vcs.ResolveAsync("HEAD", cancellationToken);
-        using var runner = new AgentRunner(provider, project.SessionDir(zone));
         var config = ProjectConfigLoader.Load(project.ViseDir);
+        using var control = RunControls.Start(zone, project.Root, config, cancellationToken);
+        using var runner = new AgentRunner(provider, project.SessionDir(zone), control: control);
         var files = ReferenceTrees.Mount(new DirectoryFiles(project.Root, WorkSessions.Paths), project, config);
         var text = new SourceText(config.Code.FallbackEncodings);
         var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
-            journal: null, runner, cancellationToken);
+            journal: null, runner, control.Token);
         var prompts = new ProjectPrompts(project, config, runner);
-        var result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
-            ToolSets.Read(new ToolContext(files, code, text, vcs, revision)), ToolAccess.Read, cancellationToken);
-        var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
+        AgentResult result;
+        try
+        {
+            result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
+                ToolSets.Read(new ToolContext(files, code, text, vcs, revision)), ToolAccess.Read, control.Token);
+        }
+        catch (OperationCanceledException) when (control.EndStatus is not null)
+        {
+            result = RunControls.Ended(control);
+        }
+
+        var status = control.EndStatus ?? (result.Status == AgentStatus.Ok ? "ok" : "fail");
         await runner.FinishAsync(status, result, [], cancellationToken);
-        return status == "ok" ? 0 : 1;
+        return status switch { "ok" => 0, RunControl.Stalled or RunControl.Stopped => RunControls.ExitCode(status), _ => 1 };
     }
 }

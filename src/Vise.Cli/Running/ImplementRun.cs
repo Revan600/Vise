@@ -4,6 +4,7 @@ using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Sessions;
 using Vise.Core.Agent;
+using Vise.Events.Runs;
 using Vise.Prompts;
 using Vise.Review;
 using Vise.Testing;
@@ -49,14 +50,16 @@ internal static class ImplementRun
         var revision = info?.BaseRevision ?? await vcs.ResolveAsync(request.BaseReference, cancellationToken);
         var localChanges = await vcs.LocalChangesAsync(cancellationToken);
 
-        using var runner = new AgentRunner(request.Provider, sessionDir);
+        var config = ProjectConfigLoader.Load(project.ViseDir);
+        using var control = RunControls.Start(request.Zone, project.Root, config, cancellationToken);
+        var token = control.Token;
+        using var runner = new AgentRunner(request.Provider, sessionDir, control: control);
         if (localChanges.Count > 0)
         {
             runner.Warn($"the workspace has {localChanges.Count} uncommitted change(s); a file the agent changes carries them into its commit");
         }
 
-        var config = ProjectConfigLoader.Load(project.ViseDir);
-        var opened = SessionContext.Open(project, config, sessionDir, vcs, revision, runner, cancellationToken);
+        var opened = SessionContext.Open(project, config, sessionDir, vcs, revision, runner, token);
         var session = opened.Session;
         info ??= new SessionInfo(request.Zone, "implement", vcs.Name, project.Root, request.BaseReference, revision, DateTimeOffset.UtcNow);
         if (Inside(project, request.Brief) is { } briefPath && !info.Briefs.Contains(briefPath))
@@ -72,7 +75,7 @@ internal static class ImplementRun
         var code = opened.Code;
         ITool[] tools = [.. ToolSets.Implement(context, session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
         var prompts = new ProjectPrompts(project, config, runner);
-        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs);
+        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
 
         if (tests is null)
         {
@@ -98,13 +101,21 @@ internal static class ImplementRun
         var task = !request.Continuing ? brief
             : history.Count > 0 ? Rework(brief)
             : GoOn(brief, session.Files.Changes().Keys);
-        if (tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, cancellationToken) is { } baseCheck)
+        AgentResult result;
+        try
         {
-            task += "\n\n" + baseCheck;
-        }
+            if (tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, token) is { } baseCheck)
+            {
+                task += "\n\n" + baseCheck;
+            }
 
-        var result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
-            tools, ToolAccess.Write, cancellationToken, gates, conversation, history);
+            result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
+                tools, ToolAccess.Write, token, gates, conversation, history);
+        }
+        catch (OperationCanceledException) when (control.EndStatus is not null)
+        {
+            result = RunControls.Ended(control);
+        }
 
         // Changes made after the agent's last snapshot become a snapshot of their own, so nothing is lost on publish.
         session.SnapshotIfChanged(FinalSnapshotMessage);
@@ -114,7 +125,7 @@ internal static class ImplementRun
             runner.Warn($"changed in the workspace while the agent worked on them: {string.Join(", ", drift)}");
         }
 
-        var status = result.Status switch
+        var status = control.EndStatus ?? result.Status switch
         {
             AgentStatus.Failed => "fail",
             AgentStatus.Blocked => "blocked",
@@ -136,7 +147,7 @@ internal static class ImplementRun
         }
 
         await runner.FinishAsync(status, result, lines, cancellationToken);
-        return status switch { "ok" => 0, Unreviewed => UnreviewedExit, _ => 1 };
+        return status switch { "ok" => 0, Unreviewed => UnreviewedExit, RunControl.Stalled or RunControl.Stopped => RunControls.ExitCode(status), _ => 1 };
     }
 
     private static string? Inside(ProjectPaths project, FileInfo file)

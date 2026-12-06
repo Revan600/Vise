@@ -16,6 +16,7 @@ namespace Vise.Integration.Tests.TestTask;
 /// (comma-separated, default all), <c>VISE_BENCH_REPORT</c> (a Markdown file).
 /// </para>
 /// </summary>
+[Collection(ViseHome.Collection)]
 public sealed class ReviewBench : IDisposable
 {
     private const string Author = "bench-author";

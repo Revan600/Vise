@@ -23,6 +23,7 @@
     <Project Path="tests/Vise.Config.Tests/Vise.Config.Tests.csproj" />
     <Project Path="tests/Vise.Core.Tests/Vise.Core.Tests.csproj" />
     <Project Path="tests/Vise.Env.Tests/Vise.Env.Tests.csproj" />
+    <Project Path="tests/Vise.Events.Tests/Vise.Events.Tests.csproj" />
     <Project Path="tests/Vise.Prompts.Tests/Vise.Prompts.Tests.csproj" />
     <Project Path="tests/Vise.Integration.Tests/Vise.Integration.Tests.csproj" />
     <Project Path="tests/Vise.Providers.Tests/Vise.Providers.Tests.csproj" />

@@ -5,17 +5,23 @@ using System.Text.Json.Nodes;
 
 namespace Vise.Integration.Tests.TestTask;
 
-/// <summary>A chat-completions endpoint that answers with recorded replies in order and keeps every request.</summary>
+/// <summary>
+/// A chat-completions endpoint that answers with recorded replies in order (the last one ever after), after an optional
+/// delay, and keeps every request. A reply made by <see cref="Error"/> answers with that HTTP status.
+/// </summary>
 public sealed class ScriptedModelServer : IDisposable
 {
     private readonly HttpListener listener = new();
     private readonly IReadOnlyList<JsonObject> replies;
     private readonly List<string> requests = [];
     private readonly Task serving;
+    private readonly TimeSpan delay;
+    private readonly CancellationTokenSource stopping = new();
 
-    public ScriptedModelServer(IReadOnlyList<JsonObject> replies)
+    public ScriptedModelServer(IReadOnlyList<JsonObject> replies, TimeSpan delay = default)
     {
         this.replies = replies;
+        this.delay = delay;
         var port = FreePort();
         Url = $"http://localhost:{port}/v1/chat/completions";
         listener.Prefixes.Add($"http://localhost:{port}/");
@@ -50,13 +56,17 @@ public sealed class ScriptedModelServer : IDisposable
         },
         "tool_calls");
 
+    public static JsonObject Error(int status) => new() { ["__status"] = status };
+
     public static JsonObject Text(string text) => Reply(new JsonObject { ["role"] = "assistant", ["content"] = text }, "stop");
 
     public void Dispose()
     {
+        stopping.Cancel();
         listener.Stop();
         listener.Close();
         serving.Wait(TimeSpan.FromSeconds(5));
+        stopping.Dispose();
     }
 
     private static JsonObject Reply(JsonObject message, string finish) => new()
@@ -80,6 +90,15 @@ public sealed class ScriptedModelServer : IDisposable
                 return;
             }
 
+            _ = Task.Run(() => AnswerAsync(context));
+        }
+    }
+
+    // Each request on its own: runs at once wait for their own replies.
+    private async Task AnswerAsync(HttpListenerContext context)
+    {
+        try
+        {
             using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
             var body = await reader.ReadToEndAsync();
             int index;
@@ -89,11 +108,23 @@ public sealed class ScriptedModelServer : IDisposable
                 index = requests.Count - 1;
             }
 
-            var answer = Encoding.UTF8.GetBytes(replies[Math.Min(index, replies.Count - 1)].ToJsonString());
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, stopping.Token);
+            }
+
+            var reply = replies[Math.Min(index, replies.Count - 1)];
+            var status = reply["__status"]?.GetValue<int>() ?? 200;
+            var answer = Encoding.UTF8.GetBytes(status == 200 ? reply.ToJsonString() : "{\"error\":\"scripted failure\"}");
+            context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
             context.Response.ContentLength64 = answer.Length;
             await context.Response.OutputStream.WriteAsync(answer);
             context.Response.Close();
+        }
+        catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException or OperationCanceledException or IOException)
+        {
+            // The server stopped, or the client gave up.
         }
     }
 

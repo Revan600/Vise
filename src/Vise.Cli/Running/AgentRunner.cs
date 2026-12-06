@@ -5,7 +5,10 @@ using Vise.Config.Paths;
 using Vise.Config.Providers;
 using Vise.Contracts.Events;
 using Vise.Core.Agent;
+using Vise.Abstractions.Agent;
+using Vise.Abstractions.Events;
 using Vise.Events;
+using Vise.Events.Runs;
 using Vise.Providers;
 using Vise.Providers.Http;
 using Vise.Providers.Pool;
@@ -19,12 +22,13 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     /// <summary>The provider name that lets the pool pick one.</summary>
     public const string AutoProvider = "auto";
 
-    private static readonly TimeSpan ModelTimeout = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan ModelTimeout = TimeSpan.FromMinutes(15);
 
     private readonly TimeProvider time = TimeProvider.System;
     private readonly string sessionDir;
     private readonly string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-    private readonly JsonlEventSink events;
+    private readonly JsonlEventSink journal;
+    private readonly IEventSink events;
     private readonly HttpClient http = new() { Timeout = ModelTimeout };
     private readonly UserPaths userPaths = UserPaths.FromEnvironment();
     private readonly ProviderPool pool;
@@ -34,7 +38,8 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     private PooledModelClient? model;
 
     /// <param name="pooled">The run may move to another provider of the pool when its own fails (an implementer, not a reviewer).</param>
-    public AgentRunner(string providerName, string sessionDir, bool pooled = true)
+    /// <param name="control">The command's run, told of every event: for vise stop, vise watch and the silence watch.</param>
+    public AgentRunner(string providerName, string sessionDir, bool pooled = true, RunControl? control = null)
     {
         var catalog = ProviderCatalog.Load(userPaths.ProvidersFile);
         var keys = new ApiKeyResolver(userPaths, Environment.GetEnvironmentVariable);
@@ -47,7 +52,9 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         }
 
         this.sessionDir = sessionDir;
-        events = new JsonlEventSink(Path.Combine(sessionDir, $"{stamp}.jsonl"));
+        var path = Path.Combine(sessionDir, $"{stamp}.jsonl");
+        journal = new JsonlEventSink(path);
+        events = control?.Watch(journal, path) ?? journal;
         started = time.GetTimestamp();
     }
 
@@ -68,7 +75,8 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         try
         {
             model ??= await OpenAsync(zone, mode, cancellationToken);
-            return await new AgentLoop(model, tools, events, time, gates, gateEveryAnswer)
+            var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
+            return await new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer)
                 .RunAsync(system, task, cancellationToken, history, conversation is null ? null : conversation.Append);
         }
         catch (ProviderException e)
@@ -104,6 +112,18 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         catch (ConfigException)
         {
             return null;
+        }
+    }
+
+    // The run gives its seat back while a gate works (a full run, a review): it does not talk to the model meanwhile.
+    private sealed class SeatFreeGate(IDoneGate inner, PooledModelClient model) : IDoneGate
+    {
+        public string Name => inner.Name;
+
+        public Task<GateVerdict> CheckAsync(string report, CancellationToken cancellationToken)
+        {
+            model.ReleaseSeat();
+            return inner.CheckAsync(report, cancellationToken);
         }
     }
 
@@ -159,7 +179,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     public void Dispose()
     {
         model?.Dispose();
-        events.Dispose();
+        journal.Dispose();
         http.Dispose();
     }
 }

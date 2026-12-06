@@ -1,5 +1,6 @@
 using Vise.Abstractions.Agent;
 using Vise.Abstractions.Tools;
+using Vise.Events.Runs;
 using Vise.Review;
 using Vise.Tools.Registry;
 
@@ -9,7 +10,7 @@ namespace Vise.Cli.Running;
 /// A review conversation on its own provider and journal (<c>review/round-N</c> in the session): read-only tools that note
 /// what it opens, and a gate that sends a reply out of form back to it, a few times at most.
 /// </summary>
-internal sealed class AgentReviewer(string zone, string provider, string sessionDir, string system, IReadOnlyList<ITool> tools) : IReviewer
+internal sealed class AgentReviewer(string zone, string provider, string sessionDir, string system, IReadOnlyList<ITool> tools, RunControl? control) : IReviewer
 {
     public const int FormRetries = 3;
     private int round;
@@ -17,7 +18,7 @@ internal sealed class AgentReviewer(string zone, string provider, string session
     public async Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, CancellationToken cancellationToken)
     {
         round++;
-        using var runner = new AgentRunner(provider, Path.Combine(sessionDir, "review", $"round-{round}"), pooled: false);
+        using var runner = new AgentRunner(provider, Path.Combine(sessionDir, "review", $"round-{round}"), pooled: false, control);
         var tracker = new ReadTracker(new ToolRegistry(tools, ToolAccess.Read));
         var form = new FormGate(check, tracker);
         var result = await runner.RunAsync($"{zone}/review", "review", system, task, tracker, cancellationToken, [form], gateEveryAnswer: true);
