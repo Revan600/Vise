@@ -1,4 +1,6 @@
+using Vise.Abstractions.Models;
 using Vise.Abstractions.Tools;
+using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Providers;
 using Vise.Contracts.Events;
@@ -6,13 +8,17 @@ using Vise.Core.Agent;
 using Vise.Events;
 using Vise.Providers;
 using Vise.Providers.Http;
+using Vise.Providers.Pool;
 using Vise.Tools.Registry;
 
 namespace Vise.Cli.Running;
 
-/// <summary>One agent run of any mode: provider, journal, loop, report and the summary lines.</summary>
-internal sealed class AgentRunner : IDisposable
+/// <summary>One agent run of any mode: provider (and its pool), journal, loop, report and the summary lines.</summary>
+internal sealed class AgentRunner : IDisposable, IPoolObserver
 {
+    /// <summary>The provider name that lets the pool pick one.</summary>
+    public const string AutoProvider = "auto";
+
     private static readonly TimeSpan ModelTimeout = TimeSpan.FromMinutes(15);
 
     private readonly TimeProvider time = TimeProvider.System;
@@ -20,15 +26,26 @@ internal sealed class AgentRunner : IDisposable
     private readonly string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
     private readonly JsonlEventSink events;
     private readonly HttpClient http = new() { Timeout = ModelTimeout };
-    private readonly ProviderSettings settings;
-    private readonly string apiKey;
+    private readonly UserPaths userPaths = UserPaths.FromEnvironment();
+    private readonly ProviderPool pool;
+    private readonly bool pooled;
+    private readonly PoolPick? named;
     private readonly long started;
+    private PooledModelClient? model;
 
-    public AgentRunner(string providerName, string sessionDir)
+    /// <param name="pooled">The run may move to another provider of the pool when its own fails (an implementer, not a reviewer).</param>
+    public AgentRunner(string providerName, string sessionDir, bool pooled = true)
     {
-        var userPaths = UserPaths.FromEnvironment();
-        settings = ProviderCatalog.Load(userPaths.ProvidersFile).Get(providerName);
-        apiKey = new ApiKeyResolver(userPaths, Environment.GetEnvironmentVariable).Resolve(settings);
+        var catalog = ProviderCatalog.Load(userPaths.ProvidersFile);
+        var keys = new ApiKeyResolver(userPaths, Environment.GetEnvironmentVariable);
+        pool = new ProviderPool(catalog, p => TryKey(keys, p), new ProviderHealth(Path.Combine(userPaths.Home, "health.bin"), time), time, Random.Shared);
+        this.pooled = pooled;
+        if (!providerName.Equals(AutoProvider, StringComparison.OrdinalIgnoreCase))
+        {
+            var settings = catalog.Get(providerName);
+            named = new PoolPick(settings, keys.Resolve(settings));
+        }
+
         this.sessionDir = sessionDir;
         events = new JsonlEventSink(Path.Combine(sessionDir, $"{stamp}.jsonl"));
         started = time.GetTimestamp();
@@ -48,17 +65,56 @@ internal sealed class AgentRunner : IDisposable
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null)
     {
-        var model = new ModelClientFactory(http, new RetryPolicy(), Warn).Create(settings, apiKey);
-        events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, settings.Name, settings.Model));
         try
         {
+            model ??= await OpenAsync(zone, mode, cancellationToken);
             return await new AgentLoop(model, tools, events, time, gates, gateEveryAnswer)
                 .RunAsync(system, task, cancellationToken, history, conversation is null ? null : conversation.Append);
         }
-        catch (Abstractions.Models.ProviderException e)
+        catch (ProviderException e)
         {
             return new AgentResult(AgentStatus.Failed, e.Message, 0, new(0, 0, 0, 0, 0), 0);
         }
+    }
+
+    private async Task<PooledModelClient> OpenAsync(string zone, string mode, CancellationToken cancellationToken)
+    {
+        var first = named ?? pool.Pick() ?? throw new ConfigException("no usable provider in the pool: every one is disabled, review-only, without a key or cooling down");
+        events.Write(new SessionStarted(time.GetUtcNow(), RunEvent.SchemaVersion, zone, mode, first.Settings.Name, first.Settings.Model));
+        return await PooledModelClient.OpenAsync(first, pooled ? pool : null, Create, Path.Combine(userPaths.Home, "seats"),
+            $"{zone} {sessionDir}", this, time, Task.Delay, cancellationToken);
+    }
+
+    // With somewhere to move, a failing provider is given up after switchAfter failures in a row instead of waited out.
+    private IModelClient Create(ProviderSettings settings, string key) =>
+        new ModelClientFactory(http, new RetryPolicy { GiveUpAfter = pooled && pool.CanSwitch(settings.Name) ? pool.Settings.SwitchAfter : 0 }, Warn,
+            Path.Combine(userPaths.Home, "rate"), time).Create(settings, key);
+
+    private static string? TryKey(ApiKeyResolver keys, ProviderSettings provider)
+    {
+        try
+        {
+            return keys.Resolve(provider);
+        }
+        catch (ConfigException)
+        {
+            return null;
+        }
+    }
+
+    void IPoolObserver.SeatTaken(string provider, int seat, TimeSpan waited) =>
+        events.Write(new SeatTaken(time.GetUtcNow(), provider, seat, (long)waited.TotalMilliseconds));
+
+    void IPoolObserver.SeatWaiting(string provider, int seats, TimeSpan waited)
+    {
+        events.Write(new SeatWaiting(time.GetUtcNow(), provider, seats, (long)waited.TotalMilliseconds));
+        Console.Error.WriteLine($"SEAT WAIT: all {seats} seat(s) of {provider} are taken; waited {waited.TotalSeconds:0} s");
+    }
+
+    void IPoolObserver.Switched(int atStep, string from, string target, string model, string reason)
+    {
+        events.Write(new ProviderSwitched(time.GetUtcNow(), atStep, from, target, model, reason));
+        Console.Error.WriteLine($"PROVIDER SWITCH: {from} -> {target} ({reason})");
     }
 
     public void Record(RunEvent e) => events.Write(e);
@@ -97,6 +153,7 @@ internal sealed class AgentRunner : IDisposable
 
     public void Dispose()
     {
+        model?.Dispose();
         events.Dispose();
         http.Dispose();
     }

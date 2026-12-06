@@ -3,9 +3,11 @@ using System.Text.Json;
 namespace Vise.Config.Providers;
 
 /// <summary>The providers of <c>~/.vise/providers.json</c>.</summary>
-public sealed class ProviderCatalog(IReadOnlyList<ProviderSettings> providers)
+public sealed class ProviderCatalog(IReadOnlyList<ProviderSettings> providers, PoolSettings? pool = null)
 {
     public IReadOnlyList<ProviderSettings> Providers { get; } = providers;
+
+    public PoolSettings Pool { get; } = pool ?? new PoolSettings();
 
     public static ProviderCatalog Load(string path)
     {
@@ -18,7 +20,7 @@ public sealed class ProviderCatalog(IReadOnlyList<ProviderSettings> providers)
         {
             var file = JsonSerializer.Deserialize(File.ReadAllText(path), ConfigJsonContext.Default.ProvidersFile)
                 ?? throw new ConfigException($"{path} is empty");
-            return new ProviderCatalog(file.Providers);
+            return new ProviderCatalog(file.Providers, file.Pool);
         }
         catch (JsonException e)
         {

@@ -6,7 +6,10 @@ using Vise.Abstractions.Models;
 
 namespace Vise.Providers.Http;
 
-/// <summary>Posts one JSON request with retries: rate limits and overload wait, server and transport errors retry, account limits fail at once.</summary>
+/// <summary>
+/// Posts one JSON request with retries: rate limits and overload wait, server and transport errors retry, account limits
+/// fail at once; with <see cref="RetryPolicy.GiveUpAfter"/> the provider is given up after that many failures in a row.
+/// </summary>
 internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, Func<TimeSpan, CancellationToken, Task> delay, Action<string> warn)
 {
     public async Task<JsonObject> PostAsync(string provider, Func<HttpRequestMessage> createRequest, CancellationToken cancellationToken)
@@ -29,6 +32,7 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
             {
+                GiveUpAfter(attempt, $"{provider}: transport error ({e.Message})");
                 if (++serverErrors > policy.ServerErrorRetries)
                 {
                     throw new ProviderException($"{provider}: transport error after {serverErrors} tries: {e.Message}");
@@ -45,13 +49,19 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
 
             var code = (int)status;
             var label = $"{provider}: HTTP {code} {Truncate(text, 200)}";
+            if (code is 401 or 402 or 403)
+            {
+                throw new ProviderException($"{label} (account refused, not retried)", ProviderFailure.Account);
+            }
+
             if (code is 429 or 503 or 529)
             {
                 if (IsAccountLimit(text))
                 {
-                    throw new ProviderException($"{label} (account limit, not retried)");
+                    throw new ProviderException($"{label} (account limit, not retried)", ProviderFailure.Account);
                 }
 
+                GiveUpAfter(attempt, label);
                 var pause = retryAfter is { } ra && ra > TimeSpan.Zero ? ra : policy.Backoff(attempt);
                 if (waited + pause > policy.RateLimitBudget)
                 {
@@ -62,13 +72,26 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
                 continue;
             }
 
-            if (code is 500 or 502 or 504 && ++serverErrors <= policy.ServerErrorRetries)
+            if (code is 500 or 502 or 504)
             {
-                waited += await WaitAsync(policy.Backoff(serverErrors), label, cancellationToken);
-                continue;
+                GiveUpAfter(attempt, label);
+                if (++serverErrors <= policy.ServerErrorRetries)
+                {
+                    waited += await WaitAsync(policy.Backoff(serverErrors), label, cancellationToken);
+                    continue;
+                }
             }
 
             throw new ProviderException(label);
+        }
+    }
+
+    // Every attempt so far failed: it is the count of failures in a row.
+    private void GiveUpAfter(int failures, string last)
+    {
+        if (policy.GiveUpAfter > 0 && failures >= policy.GiveUpAfter)
+        {
+            throw new ProviderException($"{last}: {failures} failed requests in a row");
         }
     }
 
@@ -88,7 +111,7 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
     [GeneratedRegex("PerMinute|per minute", RegexOptions.IgnoreCase)]
     private static partial Regex PerMinute();
 
-    [GeneratedRegex("balance|insufficient|quota exceeded|exceeded your (current )?quota|subscription plan", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("balance|insufficient|quota exceeded|exceeded your (current )?quota|subscription plan|billing", RegexOptions.IgnoreCase)]
     private static partial Regex AccountLimit();
 
     internal static StringContent JsonContent(JsonObject body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");

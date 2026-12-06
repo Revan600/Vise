@@ -14,6 +14,9 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(RunnerEnd), "runner_end")]
 [JsonDerivedType(typeof(CodeIndexReady), "code_index")]
 [JsonDerivedType(typeof(PromptFiles), "prompt_files")]
+[JsonDerivedType(typeof(SeatTaken), "seat")]
+[JsonDerivedType(typeof(SeatWaiting), "seat_wait")]
+[JsonDerivedType(typeof(ProviderSwitched), "provider_switch")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
     public const int SchemaVersion = 1;
@@ -57,3 +60,12 @@ public sealed record FinalAnswer(DateTimeOffset Ts, string Text) : RunEvent(Ts);
 public sealed record GateChecked(DateTimeOffset Ts, string Gate, bool Passed, string Feedback) : RunEvent(Ts);
 
 public sealed record RunnerEnd(DateTimeOffset Ts, string Status, long WallMs, double CostUsd) : RunEvent(Ts);
+
+/// <param name="Seat">The seat's number, or -1 for a provider without a limit of runs at once.</param>
+public sealed record SeatTaken(DateTimeOffset Ts, string Provider, int Seat, long WaitedMs) : RunEvent(Ts);
+
+/// <summary>All seats of the provider are taken by other runs; said again every minute of the wait.</summary>
+public sealed record SeatWaiting(DateTimeOffset Ts, string Provider, int Seats, long WaitedMs) : RunEvent(Ts);
+
+/// <param name="Step">The step whose request moved, or 0 when the run moved before its first request.</param>
+public sealed record ProviderSwitched(DateTimeOffset Ts, int Step, string From, string To, string Model, string Reason) : RunEvent(Ts);

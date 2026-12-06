@@ -17,7 +17,7 @@ internal sealed class AgentReviewer(string zone, string provider, string session
     public async Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, CancellationToken cancellationToken)
     {
         round++;
-        using var runner = new AgentRunner(provider, Path.Combine(sessionDir, "review", $"round-{round}"));
+        using var runner = new AgentRunner(provider, Path.Combine(sessionDir, "review", $"round-{round}"), pooled: false);
         var tracker = new ReadTracker(new ToolRegistry(tools, ToolAccess.Read));
         var form = new FormGate(check, tracker);
         var result = await runner.RunAsync($"{zone}/review", "review", system, task, tracker, cancellationToken, [form], gateEveryAnswer: true);

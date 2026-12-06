@@ -51,6 +51,39 @@ public sealed record ProviderSettings
     public TokenPrice? Price { get; init; }
 
     public bool Enabled { get; set; } = true;
+
+    /// <summary>How often the pool picks this provider against the others.</summary>
+    public int Weight { get; set; } = 1;
+
+    /// <summary>Runs on this machine that may use the provider at once (seats); 0 is no limit.</summary>
+    public int MaxConcurrent { get; set; }
+
+    /// <summary>Reviews only: never an implementer's provider, nor a fallback in the pool.</summary>
+    public bool ReviewOnly { get; set; }
+
+    /// <summary>Requests a minute; 0 is no limit.</summary>
+    public int Rpm { get; set; }
+
+    /// <summary>Input tokens a minute; 0 is no limit.</summary>
+    public long Tpm { get; set; }
+
+    /// <summary>Requests a UTC day; 0 is no limit.</summary>
+    public int Rpd { get; set; }
+
+    /// <summary>Cached input tokens count toward <see cref="Tpm"/>.</summary>
+    public bool TpmCountsCached { get; set; } = true;
 }
 
-public sealed record ProvidersFile(List<ProviderSettings> Providers);
+/// <summary>How a run moves between providers.</summary>
+public sealed record PoolSettings
+{
+    /// <summary>Failed requests in a row after which the conversation moves to another provider; 0 never moves.</summary>
+    public int SwitchAfter { get; set; } = 3;
+
+    public double CooldownMinutes { get; set; } = 15;
+
+    /// <summary>The cool-down after an account limit (balance, quota, billing, no key).</summary>
+    public double AccountCooldownMinutes { get; set; } = 60;
+}
+
+public sealed record ProvidersFile(List<ProviderSettings> Providers, PoolSettings? Pool = null);

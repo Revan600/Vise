@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using System.Globalization;
+using Vise.Config.Providers;
+
+namespace Vise.Providers.Pool;
+
+/// <summary>A run that holds a seat: its process, since when and what it is.</summary>
+public sealed record SeatHolder(string Provider, int Seat, int ProcessId, DateTimeOffset Since, string Run);
+
+/// <summary>
+/// One of a provider's <c>maxConcurrent</c> seats on this machine: a lock file in <c>~/.vise/seats</c> held open without
+/// sharing. The system closes it when the holder exits or dies, so a crashed run never keeps a seat. A holder file next
+/// to it says who sits there.
+/// </summary>
+public sealed class ProviderSeat : IDisposable
+{
+    private readonly FileStream? lockStream;
+    private readonly string? holderFile;
+
+    private ProviderSeat(FileStream? lockStream, string? holderFile, string provider, int index)
+    {
+        this.lockStream = lockStream;
+        this.holderFile = holderFile;
+        Provider = provider;
+        Index = index;
+    }
+
+    public string Provider { get; }
+
+    /// <summary>The seat's number, or -1 for a provider without a limit.</summary>
+    public int Index { get; }
+
+    /// <summary>A free seat, or null when all are taken. A provider without <c>maxConcurrent</c> always has one.</summary>
+    public static ProviderSeat? TryTake(string seatsDir, ProviderSettings provider, string run)
+    {
+        if (provider.MaxConcurrent <= 0)
+        {
+            return new ProviderSeat(null, null, provider.Name, -1);
+        }
+
+        Directory.CreateDirectory(seatsDir);
+        for (var i = 0; i < provider.MaxConcurrent; i++)
+        {
+            var path = Path.Combine(seatsDir, $"{FileGate.Safe(provider.Name)}-{i}.lock");
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            var holder = Path.ChangeExtension(path, ".holder");
+            File.WriteAllText(holder, string.Create(CultureInfo.InvariantCulture,
+                $"{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
+            return new ProviderSeat(stream, holder, provider.Name, i);
+        }
+
+        return null;
+    }
+
+    /// <summary>The seats held now by live processes.</summary>
+    public static IReadOnlyList<SeatHolder> Holders(string seatsDir)
+    {
+        if (!Directory.Exists(seatsDir))
+        {
+            return [];
+        }
+
+        var holders = new List<SeatHolder>();
+        foreach (var file in Directory.EnumerateFiles(seatsDir, "*.holder"))
+        {
+            string[] lines;
+            try
+            {
+                lines = File.ReadAllLines(file);
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            var name = Path.GetFileNameWithoutExtension(file);
+            if (lines.Length >= 4 && int.TryParse(lines[0], CultureInfo.InvariantCulture, out var pid) && Alive(pid)
+                && DateTimeOffset.TryParse(lines[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var since)
+                && int.TryParse(name[(name.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture, out var seat))
+            {
+                holders.Add(new SeatHolder(lines[2], seat, pid, since, lines[3]));
+            }
+        }
+
+        return holders;
+    }
+
+    public void Dispose()
+    {
+        if (holderFile is not null)
+        {
+            try
+            {
+                File.Delete(holderFile);
+            }
+            catch (IOException)
+            {
+                // The next holder overwrites it.
+            }
+        }
+
+        lockStream?.Dispose();
+    }
+
+    private static bool Alive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+}
