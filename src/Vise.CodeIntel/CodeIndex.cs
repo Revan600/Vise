@@ -20,6 +20,8 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 {
     private static readonly string[] Separators = ["::", "."];
     private static readonly string[] MemberAccess = [".", "->", "?."];
+    private static readonly string[] Assignments = ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "??=", "||=", "&&=", ":=", "**=", "//=", ".="];
+    private static readonly string[] Increments = ["++", "--"];
     private readonly Lazy<TreeIndex> baseTree = new(baseIndex);
     private readonly Dictionary<string, IndexedFile> parsedChanges = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
@@ -68,9 +70,10 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
     /// <summary>
     /// Identifier tokens spelled as the query's name, outside comments and strings, in indexed files under <paramref name="under"/>;
-    /// with <paramref name="arguments"/>, only calls passing that many. With a qualifier, exact ones come first.
+    /// with <paramref name="arguments"/>, only calls passing that many; with <paramref name="writesOnly"/>, only those
+    /// that change the name (assigned, incremented). With a qualifier, exact ones come first.
     /// </summary>
-    public IReadOnlyList<Reference> References(string query, string under, int limit, int? arguments = null)
+    public IReadOnlyList<Reference> References(string query, string under, int limit, int? arguments = null, bool writesOnly = false)
     {
         var (qualifier, name) = Split(query);
         var segment = Split(qualifier).Name;
@@ -108,7 +111,7 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
                 // A definition's own parameter list is not a call.
                 var call = definedAt.Contains(token.Line) ? null : Arguments.OfCall(tokens, text, i);
-                if (arguments is { } wanted && call != wanted)
+                if ((arguments is { } wanted && call != wanted) || (writesOnly && !IsWrite(tokens, text, i)))
                 {
                     continue;
                 }
@@ -213,6 +216,34 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
 
     private static bool Is(string text, Token token, string word) =>
         token.Kind == TokenKind.Identifier && text.AsSpan(token.Start, token.Length).SequenceEqual(word);
+
+    // name = ..., name[i] += ..., name++, --name; not name == ... .
+    private static bool IsWrite(ReadOnlySpan<Token> tokens, string text, int name)
+    {
+        if (name > 0 && IsAnySymbol(text, tokens[name - 1], Increments))
+        {
+            return true;
+        }
+
+        var next = name + 1;
+        while (next < tokens.Length && IsAnySymbol(text, tokens[next], ["["]))
+        {
+            for (var depth = 0; next < tokens.Length; next++)
+            {
+                depth += IsAnySymbol(text, tokens[next], ["["]) ? 1 : IsAnySymbol(text, tokens[next], ["]"]) ? -1 : 0;
+                if (depth == 0)
+                {
+                    next++;
+                    break;
+                }
+            }
+        }
+
+        return next < tokens.Length && (IsAnySymbol(text, tokens[next], Assignments) || IsAnySymbol(text, tokens[next], Increments));
+    }
+
+    private static bool IsAnySymbol(string text, Token token, string[] symbols) =>
+        token.Kind == TokenKind.Symbol && symbols.Any(s => text.AsSpan(token.Start, token.Length).SequenceEqual(s));
 
     private static bool IsMember(string text, Token token) =>
         token.Kind == TokenKind.Symbol && MemberAccess.Any(s => text.AsSpan(token.Start, token.Length).SequenceEqual(s));

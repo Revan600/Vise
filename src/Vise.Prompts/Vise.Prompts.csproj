@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../Vise.CodeIntel/Vise.CodeIntel.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Resources\*.md" LogicalName="Vise.Prompts.%(Filename).md" />
   </ItemGroup>
 </Project>

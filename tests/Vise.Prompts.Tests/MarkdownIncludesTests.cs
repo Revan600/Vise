@@ -1,3 +1,4 @@
+using Vise.CodeIntel.Text;
 using Vise.TestSupport;
 
 namespace Vise.Prompts.Tests;

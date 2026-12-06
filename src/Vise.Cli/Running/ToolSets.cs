@@ -3,6 +3,7 @@ using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Text;
 using Vise.Tools.Code;
+using Vise.Tools.Docs;
 using Vise.Tools.Edit;
 using Vise.Tools.Files;
 using Vise.Tools.Work;
@@ -15,7 +16,8 @@ internal static class ToolSets
     public static ITool[] Read(IWorkspaceFiles files, CodeIndex code, SourceText text) =>
     [
         new ReadTool(files, text), new GrepTool(files, text), new FilesTool(files),
-        new SymbolsTool(files, code), new FindTool(code), new RefsTool(files, code),
+        new MarkdownOutlineTool(files, text), new MarkdownSectionTool(files, text), new YamlOutlineTool(files, text),
+        new SymbolsTool(files, code), new FindTool(code), new RefsTool(files, code), new WritersTool(files, code),
     ];
 
     public static ITool[] Implement(IWorkspaceFiles files, IWorkChanges work, CodeIndex code, SourceText text) =>

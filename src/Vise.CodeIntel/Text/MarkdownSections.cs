@@ -1,4 +1,4 @@
-namespace Vise.Prompts;
+namespace Vise.CodeIntel.Text;
 
 /// <summary>Markdown headings: their outline, and the text under one of them.</summary>
 public static class MarkdownSections
