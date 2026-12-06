@@ -45,6 +45,12 @@ public sealed record ProviderSettings
 
     public Dictionary<string, string>? Headers { get; init; }
 
+    /// <summary>
+    /// Anthropic: marks the system prompt and the newest message for the prompt cache (<c>cache_control</c>), which the
+    /// Anthropic API needs to cache at all; servers that cache on their own (DeepSeek) need it off.
+    /// </summary>
+    public bool PromptCache { get; set; }
+
     /// <summary>Sent as OpenRouter's <c>provider</c> object.</summary>
     public JsonObject? Routing { get; init; }
 

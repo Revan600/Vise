@@ -72,4 +72,34 @@ public class AnthropicWireFormatTests
         Assert.Equal("*.cs", Assert.Single(response.Content.OfType<ToolUseBlock>()).Input["glob"]!.GetValue<string>());
         Assert.Null(response.CostUsd);
     }
+
+    [Fact]
+    public void Redacted_thinking_comes_back_as_it_came()
+    {
+        var body = JsonNode.Parse("""
+            {"stop_reason":"tool_use","content":[{"type":"redacted_thinking","data":"enc"},{"type":"tool_use","id":"t1","name":"read","input":{}}]}
+            """)!.AsObject();
+
+        var response = wire.ParseResponse(body);
+        var request = new ModelRequest("s", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, response.Content)]);
+        var sent = wire.BuildRequest(request, Settings.Anthropic())["messages"]![1]!["content"]![0]!;
+
+        Assert.Equal("redacted_thinking", sent["type"]!.GetValue<string>());
+        Assert.Equal("enc", sent["data"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void The_prompt_cache_marks_the_system_prompt_and_the_newest_block_only_when_asked()
+    {
+        var request = new ModelRequest("sys", [], [ChatMessage.UserText("q"), new ChatMessage(ChatRole.Assistant, [new TextBlock("a")]), ChatMessage.UserText("more")]);
+
+        var cached = wire.BuildRequest(request, Settings.Anthropic() with { PromptCache = true });
+        var plain = wire.BuildRequest(request, Settings.Anthropic());
+
+        Assert.Equal("ephemeral", cached["system"]![0]!["cache_control"]!["type"]!.GetValue<string>());
+        Assert.Equal("ephemeral", cached["messages"]![2]!["content"]![0]!["cache_control"]!["type"]!.GetValue<string>());
+        Assert.Null(cached["messages"]![0]!["content"]![0]!["cache_control"]);
+        Assert.Equal("sys", plain["system"]!.GetValue<string>());
+        Assert.Null(plain["tools"]);
+    }
 }

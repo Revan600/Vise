@@ -15,19 +15,33 @@ internal sealed class AnthropicWireFormat : IWireFormat
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
         var needsThinking = settings.Thinking == ThinkingStyle.Effort && settings.Effort != "off";
+        var messages = new JsonArray(request.Messages.Select(m => (JsonNode)Message(m, needsThinking)).ToArray());
         var body = new JsonObject
         {
             ["model"] = settings.Model,
             ["max_tokens"] = settings.MaxTokens,
-            ["system"] = request.System,
-            ["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode)new JsonObject
+            ["system"] = settings.PromptCache
+                ? new JsonArray(new JsonObject { ["type"] = "text", ["text"] = request.System, ["cache_control"] = Ephemeral() })
+                : request.System,
+            ["messages"] = messages,
+        };
+        // An empty tools list is refused by some servers; none is the same request.
+        if (request.Tools.Count > 0)
+        {
+            body["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode)new JsonObject
             {
                 ["name"] = t.Name,
                 ["description"] = t.Description,
                 ["input_schema"] = t.InputSchema.DeepClone(),
-            }).ToArray()),
-            ["messages"] = new JsonArray(request.Messages.Select(m => (JsonNode)Message(m, needsThinking)).ToArray()),
-        };
+            }).ToArray());
+        }
+
+        // The conversation up to the newest message is the prefix the next request repeats.
+        if (settings.PromptCache && messages.LastOrDefault()?["content"] is JsonArray { Count: > 0 } last && last[^1] is JsonObject newest)
+        {
+            newest["cache_control"] = Ephemeral();
+        }
+
         ApplyThinking(body, settings);
         return body;
     }
@@ -55,6 +69,10 @@ internal sealed class AnthropicWireFormat : IWireFormat
                     break;
                 case "thinking":
                     content.Add(new ThinkingBlock(block["thinking"]?.GetValue<string>() ?? "", block.DeepClone()));
+                    break;
+                case "redacted_thinking":
+                    // Encrypted reasoning: no text, but the API wants it back with the tool calls it led to.
+                    content.Add(new ThinkingBlock("", block.DeepClone()));
                     break;
                 case "tool_use":
                     content.Add(new ToolUseBlock(
@@ -100,7 +118,7 @@ internal sealed class AnthropicWireFormat : IWireFormat
             blocks.Add((JsonNode)(block switch
             {
                 TextBlock t => new JsonObject { ["type"] = "text", ["text"] = t.Text },
-                ThinkingBlock { ProviderData: JsonObject original } when original["type"]?.GetValue<string>() == "thinking" => original.DeepClone(),
+                ThinkingBlock { ProviderData: JsonObject original } when original["type"]?.GetValue<string>() is "thinking" or "redacted_thinking" => original.DeepClone(),
                 ThinkingBlock t => new JsonObject { ["type"] = "thinking", ["thinking"] = t.Text },
                 ToolUseBlock u => new JsonObject { ["type"] = "tool_use", ["id"] = u.Id, ["name"] = u.Name, ["input"] = u.Input.DeepClone() },
                 ToolResultBlock r => new JsonObject
@@ -117,6 +135,9 @@ internal sealed class AnthropicWireFormat : IWireFormat
         return new JsonObject { ["role"] = message.Role == ChatRole.User ? "user" : "assistant", ["content"] = blocks };
     }
 
+    private static JsonObject Ephemeral() => new() { ["type"] = "ephemeral" };
+
+    // Effort is DeepSeek's form (thinking enabled with output_config.effort), Budget Z.ai's and Anthropic's.
     private static void ApplyThinking(JsonObject body, ProviderSettings settings)
     {
         if (settings.Effort == "off" || settings.Thinking == ThinkingStyle.None)
