@@ -5,7 +5,7 @@ using Vise.Env.Areas;
 namespace Vise.Env.Ssh;
 
 /// <summary>A build area on a remote machine, reached over SFTP.</summary>
-public sealed class SftpAreaFiles(SftpClient sftp, string root) : IAreaFiles
+public sealed class SftpAreaFiles(ISftpClient sftp, string root) : IAreaFiles
 {
     public string Root => root;
 
@@ -41,7 +41,7 @@ public static class SftpTree
         return slash <= 0 ? "/" : path[..slash];
     }
 
-    public static void CreateDirectories(SftpClient sftp, string directory)
+    public static void CreateDirectories(ISftpClient sftp, string directory)
     {
         if (directory == "/" || sftp.Exists(directory))
         {
@@ -59,14 +59,14 @@ public static class SftpTree
     }
 
     /// <summary>Creates or replaces the file; SFTP's own write keeps the old tail of a longer file.</summary>
-    public static void Upload(SftpClient sftp, string path, byte[] content)
+    public static void Upload(ISftpClient sftp, string path, byte[] content)
     {
         CreateDirectories(sftp, Parent(path));
         using var stream = new MemoryStream(content, writable: false);
         sftp.UploadFile(stream, path, canOverride: true);
     }
 
-    public static void DeleteTree(SftpClient sftp, string directory)
+    public static void DeleteTree(ISftpClient sftp, string directory)
     {
         if (!sftp.Exists(directory))
         {
@@ -95,7 +95,7 @@ public static class SftpTree
         sftp.DeleteDirectory(directory);
     }
 
-    public static void Download(SftpClient sftp, string directory, string localDirectory)
+    public static void Download(ISftpClient sftp, string directory, string localDirectory)
     {
         Directory.CreateDirectory(localDirectory);
         foreach (var entry in sftp.ListDirectory(directory))

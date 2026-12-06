@@ -9,17 +9,20 @@ namespace Vise.Env.Ssh;
 /// <summary>
 /// A lock folder on the remote machine: creating a folder succeeds for one client only. The holder rewrites a file in
 /// it on every heartbeat; a lock whose file has not changed for <paramref name="stale"/>, by this machine's clock, was
-/// left by a dead run and is taken over.
+/// left by a dead run and is taken over: renamed aside (one client wins the rename), checked to be the one seen stale,
+/// and only then removed.
 /// </summary>
-public sealed class SftpLock(SftpClient sftp, string directory, TimeProvider time, TimeSpan stale, TimeSpan heartbeat) : IAreaLock
+public sealed class SftpLock(ISftpClient sftp, string directory, TimeProvider time, TimeSpan stale, TimeSpan heartbeat) : IAreaLock
 {
     public static readonly TimeSpan DefaultStale = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan DefaultHeartbeat = TimeSpan.FromSeconds(30);
 
+    private readonly Lock gate = new();
     private DateTime? seenStamp;
     private long seenAt;
+    private bool held;
 
-    public SftpLock(SftpClient sftp, string directory, TimeProvider time) : this(sftp, directory, time, DefaultStale, DefaultHeartbeat)
+    public SftpLock(ISftpClient sftp, string directory, TimeProvider time) : this(sftp, directory, time, DefaultStale, DefaultHeartbeat)
     {
     }
 
@@ -35,15 +38,19 @@ public sealed class SftpLock(SftpClient sftp, string directory, TimeProvider tim
                 return null;
             }
 
-            SftpTree.DeleteTree(sftp, directory);
-            if (!TryCreate())
+            if (!TakeOver() || !TryCreate())
             {
                 return null;
             }
         }
 
         seenStamp = null;
-        Touch();
+        lock (gate)
+        {
+            held = true;
+            Touch();
+        }
+
         return new Held(this, time.CreateTimer(_ => TouchQuietly(), null, heartbeat, heartbeat));
     }
 
@@ -82,22 +89,75 @@ public sealed class SftpLock(SftpClient sftp, string directory, TimeProvider tim
         return time.GetElapsedTime(seenAt) > stale;
     }
 
-    private void Touch() =>
-        SftpTree.Upload(sftp, Owner, Encoding.UTF8.GetBytes($"{System.Environment.MachineName} {System.Environment.ProcessId} {DateTime.UtcNow:O}\n"));
+    // The stale lock goes aside under a name of this client's own; another client taking it over at the same time fails
+    // its rename. One that came alive meanwhile (a new stamp) goes back.
+    private bool TakeOver()
+    {
+        var aside = $"{directory.TrimEnd('/')}.stale-{Guid.NewGuid():N}";
+        try
+        {
+            sftp.RenameFile(directory, aside);
+        }
+        catch (SshException)
+        {
+            return false;
+        }
+
+        var owner = SftpTree.Join(aside, "owner");
+        var stamp = sftp.Exists(owner) ? sftp.GetLastWriteTimeUtc(owner) : sftp.GetLastWriteTimeUtc(aside);
+        if (stamp != seenStamp)
+        {
+            try
+            {
+                sftp.RenameFile(aside, directory);
+            }
+            catch (SshException)
+            {
+                // The folder was made again meanwhile: the live holder's heartbeat no longer finds its file and stops.
+                SftpTree.DeleteTree(sftp, aside);
+            }
+
+            return false;
+        }
+
+        SftpTree.DeleteTree(sftp, aside);
+        return true;
+    }
+
+    // Into the lock folder only: a heartbeat must not make the folder again once the lock is given back or taken over.
+    private void Touch()
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes($"{System.Environment.MachineName} {System.Environment.ProcessId} {DateTime.UtcNow:O}\n"));
+        sftp.UploadFile(stream, Owner, canOverride: true);
+    }
 
     private void TouchQuietly()
     {
-        try
+        lock (gate)
         {
-            Touch();
-        }
-        catch (Exception e) when (IsLost(e))
-        {
+            if (!held)
+            {
+                return;
+            }
+
+            try
+            {
+                Touch();
+            }
+            catch (Exception e) when (IsLost(e))
+            {
+            }
         }
     }
 
     private void Release()
     {
+        // A heartbeat running now finishes first; none writes after this.
+        lock (gate)
+        {
+            held = false;
+        }
+
         try
         {
             SftpTree.DeleteTree(sftp, directory);
