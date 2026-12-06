@@ -46,4 +46,70 @@ public sealed class CommandRunnerTests : IDisposable
         Assert.Equal(CommandEnd.Stalled, result.End);
         Assert.False(result.Succeeded);
     }
+
+    [Fact]
+    public async Task Output_that_comes_after_a_stop_is_dropped_not_written_to_a_closed_log()
+    {
+        var shell = new ScriptedShell { Exits = false };
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var running = new CommandRunner(TimeProvider.System).RunAsync(
+            new CommandSpec("x", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)), shell, Path.Combine(dir, "stop.log"), stop.Token);
+        shell.OnLine!("before");
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        shell.OnLine!("after");
+
+        Assert.True(shell.Killed);
+        Assert.Equal("before\n", File.ReadAllText(Path.Combine(dir, "stop.log")).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public async Task A_command_whose_output_stays_open_after_it_exits_is_not_waited_for_forever()
+    {
+        var shell = new ScriptedShell { Exits = true, Drains = false };
+
+        var result = await new CommandRunner(TimeProvider.System, TimeSpan.FromMilliseconds(200)).RunAsync(
+            new CommandSpec("x", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)), shell, Path.Combine(dir, "open.log"), Token);
+
+        Assert.Equal(CommandEnd.Exited, result.End);
+        Assert.Contains("the output was still open", result.Tail);
+    }
+
+    /// <summary>A command that runs until killed or exits at once, with output that drains or never ends.</summary>
+    private sealed class ScriptedShell : ICommandShell, IStartedCommand
+    {
+        private readonly TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool Exits { get; init; }
+
+        public bool Drains { get; init; } = true;
+
+        public bool Killed { get; private set; }
+
+        public Action<string>? OnLine { get; private set; }
+
+        public bool HasExited => Exits || Killed;
+
+        public int ExitCode => 0;
+
+        public IStartedCommand Start(string command, Action<string> onLine)
+        {
+            OnLine = onLine;
+            if (Exits && Drains)
+            {
+                done.TrySetResult();
+            }
+
+            return this;
+        }
+
+        public Task WaitForExitAsync(CancellationToken cancellationToken) => done.Task.WaitAsync(cancellationToken);
+
+        public void Kill() => Killed = true;
+
+        public void Dispose()
+        {
+        }
+    }
 }
