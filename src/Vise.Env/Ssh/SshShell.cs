@@ -6,7 +6,8 @@ namespace Vise.Env.Ssh;
 
 /// <summary>
 /// Runs commands in a folder of a POSIX machine. sshd starts every command as a session leader, so the command's
-/// process id, kept in <paramref name="pidFile"/>, names the process group that stopping it kills.
+/// process id, kept in a file of its own next to <paramref name="pidFile"/>, names the process group that stopping it
+/// kills; the file goes when the command ends, so no kill reads the id of a command before.
 /// </summary>
 public sealed class SshShell(SshClient client, string workingDirectory, string pidFile) : ICommandShell
 {
@@ -14,9 +15,10 @@ public sealed class SshShell(SshClient client, string workingDirectory, string p
 
     public IStartedCommand Start(string command, Action<string> onLine)
     {
-        var ssh = client.CreateCommand($"cd {Quote(workingDirectory)} && echo $$ > {Quote(pidFile)} && exec sh -c {Quote(command)}");
+        var pid = $"{pidFile}.{Guid.NewGuid():N}";
+        var ssh = client.CreateCommand($"cd {Quote(workingDirectory)} && echo $$ > {Quote(pid)} && exec sh -c {Quote(command)}");
         var execution = ssh.ExecuteAsync();
-        var started = new Started(client, ssh, pidFile);
+        var started = new Started(client, ssh, pid);
         started.Track(Task.WhenAll(execution, PumpAsync(ssh.OutputStream, onLine), PumpAsync(ssh.ExtendedOutputStream, onLine)));
         return started;
     }
@@ -49,9 +51,8 @@ public sealed class SshShell(SshClient client, string workingDirectory, string p
         {
             killed = true;
             var pid = Quote(pidFile);
-            using (client.RunCommand($"p=$(cat {pid} 2>/dev/null) && {{ kill -KILL -\"$p\" 2>/dev/null || kill -KILL \"$p\"; }}; true"))
-            {
-            }
+            // With the connection gone the remote command dies with its session: only the channel is left to close.
+            Quietly(() => client.RunCommand($"p=$(cat {pid} 2>/dev/null) && {{ kill -KILL -\"$p\" 2>/dev/null || kill -KILL \"$p\"; }}; true").Dispose());
 
             // A child that left the group can keep the channel open; closing it ends the wait.
             _ = Task.Delay(ChannelGrace).ContinueWith(_ =>
@@ -72,6 +73,22 @@ public sealed class SshShell(SshClient client, string workingDirectory, string p
                 await running;
             }
             catch (Exception) when (killed)
+            {
+            }
+            finally
+            {
+                Quietly(() => client.RunCommand($"rm -f {Quote(pidFile)}").Dispose());
+            }
+        }
+
+        private static void Quietly(Action remote)
+        {
+            try
+            {
+                remote();
+            }
+            catch (Exception e) when (e is Renci.SshNet.Common.SshException or System.Net.Sockets.SocketException or ObjectDisposedException
+                                          or InvalidOperationException)
             {
             }
         }
