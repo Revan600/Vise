@@ -50,6 +50,25 @@ public sealed class LexerAndLoaderTests
     }
 
     [Fact]
+    public void A_project_definition_may_extend_one_whose_file_sorts_after_it()
+    {
+        var folder = Directory.CreateTempSubdirectory("vise-languages-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "a.yaml"), "name: jobs\nextends: tasks\nfiles: ['*.jobs']\n");
+            File.WriteAllText(Path.Combine(folder, "b.yaml"), "name: tasks\nfiles: ['*.tasks']\nblocks: indent\ndefinitions:\n  - { kind: task, pattern: 'task {name}' }\n");
+
+            var catalog = LanguageCatalog.Load(folder);
+
+            Assert.Equal(["build"], new CodeParser(catalog.ForFile("x.jobs")!).Definitions("task build\n").Select(d => d.Name));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_project_definition_replaces_the_built_in_one_of_its_name()
     {
         var folder = Directory.CreateTempSubdirectory("vise-languages-").FullName;
