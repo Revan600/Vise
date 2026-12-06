@@ -13,7 +13,8 @@ public sealed class JsonlEventSink : IEventSink, IDisposable
     public JsonlEventSink(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite));
+        // One line end on every system: a journal reads the same wherever it was written.
+        writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { NewLine = "\n" };
     }
 
     public void Write(RunEvent runEvent)
