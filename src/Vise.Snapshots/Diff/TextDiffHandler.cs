@@ -13,6 +13,6 @@ public sealed class TextDiffHandler : IDiffHandler
         UnifiedDiff.Format(
             before is null ? null : path,
             after is null ? null : path,
-            before is null ? TextLines.Empty : TextLines.Parse(Encoding.UTF8.GetString(before)),
-            after is null ? TextLines.Empty : TextLines.Parse(Encoding.UTF8.GetString(after)));
+            before is null ? TextLines.Empty : TextLines.Parse(TextBytes.Decode(before)),
+            after is null ? TextLines.Empty : TextLines.Parse(TextBytes.Decode(after)));
 }

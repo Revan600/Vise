@@ -26,11 +26,17 @@ public static class FileMerge
             return new Result(ours, true);
         }
 
-        var text = ThreeWayMerge.Merge(Decode(baseContent), Decode(ours), Decode(theirs));
-        return new Result(Encoding.UTF8.GetBytes(text.Text), !text.IsClean);
+        // All three must read the same way, or the merged bytes would mix encodings.
+        var codec = TextBytes.Of(ours);
+        if (TextBytes.Of(baseContent) != codec || TextBytes.Of(theirs) != codec)
+        {
+            return new Result(ours, true);
+        }
+
+        var text = ThreeWayMerge.Merge(TextBytes.Decode(baseContent, codec), TextBytes.Decode(ours, codec), TextBytes.Decode(theirs, codec));
+        return new Result(TextBytes.Encode(text.Text, codec), !text.IsClean);
     }
 
     private static bool Same(byte[]? a, byte[]? b) => a is null ? b is null : b is not null && a.AsSpan().SequenceEqual(b);
 
-    private static string Decode(byte[] content) => new UTF8Encoding(false).GetString(content);
 }
