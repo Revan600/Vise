@@ -21,6 +21,9 @@ public sealed record TestRun(TestRunState State, TestOutcomes Outcomes, CommandR
 /// <summary>Builds and tests the work in an environment, with the project's commands and result format.</summary>
 public sealed class TestRunner(ProjectConfig config, IEnvironment environment, string resultsRoot)
 {
+    /// <summary>What an agent's run with no names runs; empty for the whole suite.</summary>
+    public IReadOnlyList<string> DefaultSelection => config.Tests?.DefaultSelection ?? [];
+
     /// <param name="selection">Tests or classes to run; empty for the whole suite.</param>
     /// <param name="build">Run the project's build command first.</param>
     public async Task<TestRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<string> selection, bool build, CancellationToken cancellationToken)

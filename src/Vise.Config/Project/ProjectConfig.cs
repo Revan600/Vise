@@ -60,6 +60,9 @@ public sealed record TestConfig
 
     public SelectionConfig? Selection { get; init; }
 
+    /// <summary>What <c>run_tests</c> runs when the agent names nothing; empty for the whole suite. Gates always run the whole suite.</summary>
+    public List<string> DefaultSelection { get; set; } = [];
+
     public ResultsConfig Results { get; set; } = new();
 
     public double TimeoutMinutes { get; set; } = 30;
