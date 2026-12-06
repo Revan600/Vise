@@ -73,6 +73,6 @@ public sealed record ProjectsFile(int Version, List<string> Projects)
     public const int CurrentVersion = 1;
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true, NewLine = "\n")]
 [JsonSerializable(typeof(ProjectsFile))]
 public sealed partial class HostJsonContext : JsonSerializerContext;

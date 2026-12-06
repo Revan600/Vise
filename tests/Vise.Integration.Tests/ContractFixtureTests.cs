@@ -39,6 +39,8 @@ public sealed class ContractFixtureTests : IDisposable
         foreach (var file in Directory.GetFiles(written, "*", SearchOption.AllDirectories))
         {
             var name = Path.GetRelativePath(written, file);
+            // The same bytes on every system: a line end of Windows in a text file would differ on the others.
+            Assert.True(name.EndsWith(".bin", StringComparison.Ordinal) || !File.ReadAllBytes(file).Contains((byte)'\r'), $"{name} has a Windows line end");
             var kept = Path.Combine(fixtures, name);
             Assert.True(File.Exists(kept), $"{name} is not among the fixtures; run with {UpdateVariable}=1");
             Assert.True(File.ReadAllBytes(file).AsSpan().SequenceEqual(File.ReadAllBytes(kept)), $"{name} differs from its fixture: the panel reads that; run with {UpdateVariable}=1 and update the panel");
