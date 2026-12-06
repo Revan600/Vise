@@ -3,6 +3,14 @@ namespace Vise.Abstractions.Vcs;
 /// <param name="Changes">Path to new content, or null for a deleted file.</param>
 public sealed record PublishedCommit(string Message, IReadOnlyDictionary<string, byte[]?> Changes);
 
+/// <summary>Where a line comes from: the revision that last changed it, or null for a line no revision has yet.</summary>
+public sealed record BlameLine(int Line, string? Revision, string Date, string Author, string Summary);
+
+public sealed record LogEntry(string Revision, string Date, string Author, string Subject);
+
+/// <param name="Files">Changed paths, each with its status letter (A, M, D, R).</param>
+public sealed record CommitInfo(string Revision, string Date, string Author, string Message, IReadOnlyList<string> Files);
+
 /// <summary>The version control system of a project, through the few operations Vise needs.</summary>
 public interface IVcs
 {
@@ -22,6 +30,17 @@ public interface IVcs
 
     /// <summary>Keeps these paths of a folder out of version control, in the system's own way.</summary>
     Task IgnoreAsync(string directory, IReadOnlyList<string> patterns, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Who last changed each line of <paramref name="content"/> (the file as it is now, work included), traced through the
+    /// history of <paramref name="revision"/>; lines the history does not have get a null revision.
+    /// </summary>
+    Task<IReadOnlyList<BlameLine>> BlameAsync(string revision, string path, byte[] content, int startLine, int endLine, CancellationToken cancellationToken);
+
+    /// <summary>Commits reachable from <paramref name="revision"/>, newest first; optionally touching a path, or whose message matches a pattern.</summary>
+    Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, int limit, CancellationToken cancellationToken);
+
+    Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken);
 }
 
 public sealed class VcsException(string message) : Exception(message);

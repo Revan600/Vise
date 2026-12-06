@@ -34,6 +34,8 @@ internal static class ResearchCommand
         }
 
         var project = new ProjectPaths(workspace.FullName);
+        var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
+        var revision = await vcs.ResolveAsync("HEAD", cancellationToken);
         using var runner = new AgentRunner(provider, project.SessionDir(zone));
         var config = ProjectConfigLoader.Load(project.ViseDir);
         var files = ReferenceTrees.Mount(new DirectoryFiles(project.Root, WorkSessions.Paths), project, config);
@@ -42,7 +44,7 @@ internal static class ResearchCommand
             journal: null, runner, cancellationToken);
         var prompts = new ProjectPrompts(project, config, runner);
         var result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
-            ToolSets.Read(files, code, text), ToolAccess.Read, cancellationToken);
+            ToolSets.Read(new ToolContext(files, code, text, vcs, revision)), ToolAccess.Read, cancellationToken);
         var status = result.Status == AgentStatus.Ok ? "ok" : "fail";
         await runner.FinishAsync(status, result, [], cancellationToken);
         return status == "ok" ? 0 : 1;

@@ -71,7 +71,7 @@ internal static class RunCommand
         var code = CodeIndexes.Create(project, config, text,
             () => session.Files.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : session.Files.Read(c.Key), StringComparer.Ordinal),
             path => files.FileExists(path) ? files.Read(path) : null, readerJournal, runner, cancellationToken);
-        ITool[] tools = [.. ToolSets.Implement(files, session, code, text), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
+        ITool[] tools = [.. ToolSets.Implement(new ToolContext(files, code, text, vcs, revision), session), .. tests is null ? [] : new ITool[] { new RunTestsTool(tests, session) }];
         var baseKey = $"{revision}|{string.Join(',', localChanges)}";
         var gates = Gates.Create(project, config, tests, session, baseKey);
         if (tests is null)

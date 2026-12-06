@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Formats.Tar;
 using Vise.Abstractions.Vcs;
 
@@ -69,6 +70,90 @@ public sealed class GitVcs(string repository) : IVcs
             Directory.CreateDirectory(directory);
             await File.AppendAllLinesAsync(file, missing, cancellationToken);
         }
+    }
+
+    public async Task<IReadOnlyList<BlameLine>> BlameAsync(string revision, string path, byte[] content, int startLine, int endLine, CancellationToken cancellationToken)
+    {
+        string porcelain;
+        try
+        {
+            porcelain = await git.RunAsync(["blame", "--porcelain", "-L", $"{startLine},{endLine}", "--contents", "-", revision, "--", path], cancellationToken, content);
+        }
+        catch (VcsException)
+        {
+            // A file the revision does not have: none of its lines has a history yet.
+            return [.. Enumerable.Range(startLine, Math.Max(0, endLine - startLine + 1)).Select(l => new BlameLine(l, null, "", "", ""))];
+        }
+
+        var commits = new Dictionary<string, (string Author, string Date, string Summary)>(StringComparer.Ordinal);
+        var lines = new List<BlameLine>();
+        string? sha = null;
+        var final = 0;
+        var author = "";
+        var date = "";
+        foreach (var line in porcelain.Split('\n'))
+        {
+            if (line.StartsWith('\t'))
+            {
+                var known = commits.GetValueOrDefault(sha!);
+                lines.Add(new BlameLine(final, sha == NoRevision ? null : sha, known.Date, known.Author, known.Summary));
+                continue;
+            }
+
+            var parts = line.Split(' ');
+            if (parts.Length >= 3 && parts[0].Length == 40 && parts[0].All(char.IsAsciiHexDigit))
+            {
+                sha = parts[0];
+                final = int.Parse(parts[2], CultureInfo.InvariantCulture);
+            }
+            else if (line.StartsWith("author ", StringComparison.Ordinal))
+            {
+                author = line[7..];
+            }
+            else if (line.StartsWith("author-time ", StringComparison.Ordinal))
+            {
+                date = DateTimeOffset.FromUnixTimeSeconds(long.Parse(line[12..], CultureInfo.InvariantCulture)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            else if (line.StartsWith("summary ", StringComparison.Ordinal) && sha is not null)
+            {
+                commits[sha] = (author, date, line[8..]);
+            }
+        }
+
+        return lines;
+    }
+
+    public async Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, int limit, CancellationToken cancellationToken)
+    {
+        List<string> args = ["log", $"-n{limit}", "--date=short", "--format=%H%x1f%ad%x1f%an%x1f%s"];
+        if (messagePattern is { Length: > 0 })
+        {
+            args.AddRange(["-i", "--extended-regexp", "--grep=" + messagePattern]);
+        }
+
+        args.Add(revision);
+        if (path is { Length: > 0 })
+        {
+            args.AddRange(["--", path]);
+        }
+
+        var output = await git.RunAsync(args, cancellationToken);
+        return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\u001f')).Where(f => f.Length == 4)
+            .Select(f => new LogEntry(f[0], f[1], f[2], f[3]))];
+    }
+
+    public async Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken)
+    {
+        var header = await git.RunAsync(["show", "-s", "--date=short", "--format=%H%x1f%ad%x1f%an%x1f%B", revision], cancellationToken);
+        var fields = header.Split('\u001f', 4);
+        if (fields.Length < 4)
+        {
+            throw new VcsException($"no commit {revision}");
+        }
+
+        var files = await git.RunAsync(["show", "--format=", "--name-status", revision], cancellationToken);
+        return new CommitInfo(fields[0], fields[1], fields[2], fields[3].Trim(),
+            [.. files.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Replace('\t', ' ').Trim())]);
     }
 
     private async Task StageAsync(string path, byte[]? content, Dictionary<string, string> environment, CancellationToken cancellationToken)
