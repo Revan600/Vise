@@ -13,7 +13,7 @@ public enum TokenKind : byte
     Directive,
     DirectiveEnd,
 
-    /// <summary>End of a logical line, for languages whose blocks are not braces.</summary>
+    /// <summary>End of a logical line, for languages whose line ends can end statements.</summary>
     Newline,
 }
 
@@ -122,7 +122,8 @@ public sealed class Lexer(LanguageDefinition language)
             }
         }
 
-        if (length == 1)
+        // Line ends inside brackets never end a statement; in brace languages a brace is a block, so it does not count.
+        if (length == 1 && (c is '(' or '[' or ')' or ']' || language.Blocks != BlockStyle.Braces))
         {
             s.Depth += c is '(' or '[' or '{' ? 1 : c is ')' or ']' or '}' && s.Depth > 0 ? -1 : 0;
         }
@@ -138,7 +139,8 @@ public sealed class Lexer(LanguageDefinition language)
             s.Emit(TokenKind.DirectiveEnd, s.Position, 0);
             s.InDirective = false;
         }
-        else if (language.Blocks != BlockStyle.Braces && s.Depth == 0 && s.Tokens.Count > 0 && s.Tokens[^1].Kind != TokenKind.Newline)
+        else if ((language.Blocks != BlockStyle.Braces || language.Newlines is not null)
+            && s.Depth == 0 && s.Tokens.Count > 0 && s.Tokens[^1].Kind != TokenKind.Newline)
         {
             s.Emit(TokenKind.Newline, s.Position, 0);
         }
@@ -150,16 +152,6 @@ public sealed class Lexer(LanguageDefinition language)
     private bool SkipComment(ref State s)
     {
         var rest = s.Text.AsSpan(s.Position);
-        foreach (var line in language.LineComments)
-        {
-            if (rest.StartsWith(line))
-            {
-                var end = s.Text.IndexOf('\n', s.Position);
-                s.Position = end < 0 ? s.Text.Length : end;
-                return true;
-            }
-        }
-
         foreach (var (open, close) in language.BlockComments)
         {
             if (!rest.StartsWith(open))
@@ -189,6 +181,16 @@ public sealed class Lexer(LanguageDefinition language)
 
             s.Position = i;
             return true;
+        }
+
+        foreach (var line in language.LineComments)
+        {
+            if (rest.StartsWith(line))
+            {
+                var end = s.Text.IndexOf('\n', s.Position);
+                s.Position = end < 0 ? s.Text.Length : end;
+                return true;
+            }
         }
 
         return false;

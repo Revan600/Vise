@@ -1,0 +1,20 @@
+# Lua. Kinds follow ctags: function.
+name: lua
+files: ["*.lua"]
+comments:
+  line: ["--"]
+  block: [["--[[", "]]"]]
+strings:
+  - { open: "[[", close: "]]", multiline: true }
+  - { open: '"', escape: '\' }
+  - { open: "'", escape: '\' }
+operators: ["==", "~=", "<=", ">=", "..", "...", "::", "//"]
+blocks:
+  open: []
+  openAnywhere: [function, do, then, repeat]
+  close: [end, elseif, until]
+qualifiers: [".", ":"]
+keywords: [and, break, do, else, elseif, end, false, for, function, goto, if, in, local, nil, not, or, repeat, return, then, true, until, while]
+definitions:
+  - { kind: function, pattern: "local? function {name:qualified}" }
+  - { kind: function, pattern: "local? {name:qualified} = function" }

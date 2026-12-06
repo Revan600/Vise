@@ -2,8 +2,11 @@ using Vise.CodeIntel.Languages;
 
 namespace Vise.CodeIntel.Engine;
 
-/// <summary>A captured name: its tokens, the name itself, and the qualifier written before it (<c>A::B</c> in <c>A::B::f</c>).</summary>
-public readonly record struct NameMatch(int Start, int End, string Name, string Qualifier);
+/// <summary>
+/// A captured name: its tokens, the name itself, the qualifier written before it (<c>A::B</c> in <c>A::B::f</c>) and the
+/// separator between them as written.
+/// </summary>
+public readonly record struct NameMatch(int Start, int End, string Name, string Qualifier, string Separator = "");
 
 /// <summary>
 /// A pattern over tokens, space-separated elements:
@@ -16,7 +19,8 @@ public readonly record struct NameMatch(int Start, int End, string Name, string 
 /// <item><c>(...)</c>, <c>[...]</c>, <c>{...}</c>, <c>&lt;...&gt;</c> a balanced group.</item>
 /// <item><c>*</c> any tokens, as few as possible.</item>
 /// <item><c>a|b</c> one of the words or symbols; anything else is itself.</item>
-/// <item>A trailing <c>?</c> makes the element optional.</item>
+/// <item>A trailing <c>?</c> makes the element optional; a leading <c>\</c> makes it a plain token (<c>\*</c>, <c>\?</c>).</item>
+/// <item>Names never start with <c>@</c>: in languages that allow it, such a word is an annotation.</item>
 /// </list>
 /// </summary>
 public sealed class TokenPattern
@@ -131,7 +135,7 @@ public sealed class TokenPattern
             case Kind.Value:
                 return tokens[at].Kind is TokenKind.Number or TokenKind.StringLiteral ? at + 1 : -1;
             case Kind.Name or Kind.WordName:
-                if (tokens[at].Kind != TokenKind.Identifier || (element.Kind == Kind.Name && IsKeyword(tokens[at], text)))
+                if (tokens[at].Kind != TokenKind.Identifier || text[tokens[at].Start] == '@' || (element.Kind == Kind.Name && IsKeyword(tokens[at], text)))
                 {
                     return -1;
                 }
@@ -153,7 +157,9 @@ public sealed class TokenPattern
 
                 if (element.Kind != Kind.QualifiedIdent)
                 {
-                    name = new NameMatch(at, end, SegmentName(tokens, text, last, end), last > at ? Join(tokens, text, at, Separator(tokens, text, last)) : "");
+                    var separator = last > at ? Separator(tokens, text, last) : -1;
+                    name = new NameMatch(at, end, SegmentName(tokens, text, last, end), separator < 0 ? "" : Join(tokens, text, at, separator),
+                        separator < 0 ? "" : text.Substring(tokens[separator].Start, tokens[separator].Length));
                 }
 
                 return end;
@@ -343,7 +349,7 @@ public sealed class TokenPattern
             "<...>" => new Element(Kind.Group, [], '<', '>', optional),
             _ when body.StartsWith('{') && body.EndsWith('}') && body.Length > 2 =>
                 throw new LanguageDefinitionException($"{language.Name}: unknown capture '{body}'"),
-            _ => new Element(Kind.Literal, body.Split('|'), default, default, optional),
+            _ => new Element(Kind.Literal, [.. body.Split('|').Select(a => a.Length > 1 && a[0] == '\\' ? a[1..] : a)], default, default, optional),
         };
     }
 }

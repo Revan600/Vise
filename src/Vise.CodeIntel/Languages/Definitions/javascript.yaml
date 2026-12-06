@@ -1,0 +1,31 @@
+# JavaScript. Kinds follow ctags: class, method, function, field (class field), variable, constant.
+name: javascript
+files: ["*.js", "*.mjs", "*.cjs", "*.jsx"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '`', escape: '\', multiline: true, interpolation: ["${", "}"] }
+  - { open: '"', escape: '\' }
+  - { open: "'", escape: '\' }
+identifier: { start: "$#", part: "$" }
+operators: ["===", "!==", "=>", "...", "?.", "??=", "??", "**=", "**", "==", "!=", "<=", ">=", "&&=", "||=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "<<", ">>>", ">>"]
+blocks: braces
+newlines:
+  continueAfter: [",", "(", "[", "{", "+", "-", "*", "/", "%", "&&", "||", "??", "=", ".", "?.", "=>", ":", "?", "==", "===", "!=", "!==", "<", ">", "<=", ">=", "extends", "implements"]
+  continueBefore: [".", "?.", "{", ")", "]", "&&", "||", "??", "?", ":", "=>", ",", "=", "+", "*", "/", "extends", "implements"]
+valueBracesAfter: ["=", "return", ",", ":", "default", "("]
+keywords: [
+  await, break, case, catch, class, const, continue, debugger, default, delete, do, else, export, extends, false, finally,
+  for, function, if, import, in, instanceof, let, new, null, return, static, super, switch, this, throw, true, try,
+  typeof, var, void, while, with, yield, async, of, get, set]
+definitions:
+  - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true }
+  - { kind: function, pattern: "function \\*? {name} (", at: any, body: required }
+  - { kind: function, pattern: "export? default? const|let|var {name} = async? function", at: start }
+  - { kind: function, pattern: "export? const|let|var {name} = async? (...) =>", at: start }
+  - { kind: function, pattern: "export? const|let|var {name} = async? {ident} =>", at: start }
+  - { kind: method, pattern: "{name} (...)", at: any, body: required, inside: [class], exclude: ["=", ".", "new", "return"] }
+  - { kind: field, pattern: "static? {name} =?", at: start, body: none, inside: [class] }
+  - { kind: constant, pattern: "export? const {name}", at: start, body: none, inside: [file] }
+  - { kind: variable, pattern: "export? let|var {name}", at: start, body: none, inside: [file] }

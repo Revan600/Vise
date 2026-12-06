@@ -1,0 +1,31 @@
+# Go. Kinds follow ctags: package, func, method, struct, interface, type, member, methodSpec, const, var.
+name: go
+files: ["*.go"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '`', multiline: true }
+  - { open: '"', escape: '\' }
+  - { open: "'", escape: '\' }
+operators: [":=", "...", "<-", "&^=", "&^", "&&", "||", "==", "!=", "<=", ">=", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>"]
+blocks: braces
+newlines:
+  continueAfter: [",", "(", "[", "{", "+", "-", "*", "/", "%", "&", "|", "^", "&&", "||", "=", ":=", ".", "<-", "==", "!=", "<", ">", "<=", ">="]
+  continueBefore: []
+valueBracesAfter: ["=", ":=", "return", ","]
+valueBracesInStatementAfter: ["=", ":="]
+keywords: [
+  break, case, chan, const, continue, default, defer, else, fallthrough, for, func, go, goto, if, import, interface, map,
+  package, range, return, select, struct, switch, type, var]
+definitions:
+  - { kind: package, pattern: "package {name}", body: none }
+  - { kind: method, pattern: "func (...) {name} [...]? (" }
+  - { kind: func, pattern: "func {name} [...]? (" }
+  - { kind: struct, pattern: "type {name} [...]? struct", body: required, scope: true }
+  - { kind: interface, pattern: "type {name} [...]? interface", body: required, scope: true }
+  - { kind: type, pattern: "type {name}", body: none }
+  - { kind: member, pattern: "{name}", inside: [struct], split: "," }
+  - { kind: methodSpec, pattern: "{name} (", inside: [interface] }
+  - { kind: const, pattern: "const {name}", inside: [file] }
+  - { kind: var, pattern: "var {name}", inside: [file] }

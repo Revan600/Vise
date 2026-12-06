@@ -33,14 +33,14 @@ public sealed class LanguageCatalog
         foreach (var resource in assembly.GetManifestResourceNames().Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
         {
             using var reader = new StreamReader(assembly.GetManifestResourceStream(resource)!);
-            Put(LanguageLoader.Parse(reader.ReadToEnd(), "built-in " + resource[ResourcePrefix.Length..]));
+            Put(LanguageLoader.Parse(reader.ReadToEnd(), "built-in " + resource[ResourcePrefix.Length..], byName.GetValueOrDefault));
         }
 
         if (projectLanguages is not null && Directory.Exists(projectLanguages))
         {
             foreach (var file in Directory.GetFiles(projectLanguages, "*.yaml").Order(StringComparer.Ordinal))
             {
-                Put(LanguageLoader.Parse(File.ReadAllText(file), file));
+                Put(LanguageLoader.Parse(File.ReadAllText(file), file, byName.GetValueOrDefault));
             }
         }
 

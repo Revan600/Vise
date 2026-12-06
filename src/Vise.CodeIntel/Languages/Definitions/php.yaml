@@ -1,0 +1,31 @@
+# PHP. Kinds follow ctags: namespace, class, interface, trait, enum, function, method (as function in a class), constant,
+# property.
+name: php
+files: ["*.php", "*.phtml", "*.inc"]
+comments:
+  line: ["//", "#"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '"', escape: '\', multiline: true }
+  - { open: "'", escape: '\', multiline: true }
+identifier: { start: "$" }
+operators: ["?->", "->", "::", "=>", "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "??=", "??", "++", "--", ".=", "+=", "-=", "*=", "/="]
+blocks: braces
+valueBracesAfter: ["=", "return", ","]
+qualifiers: ["::", "\\"]
+keywords: [
+  abstract, and, array, as, break, callable, case, catch, class, clone, const, continue, declare, default, do, echo, else,
+  elseif, empty, enddeclare, endfor, endforeach, endif, endswitch, endwhile, enum, extends, final, finally, fn, for, foreach,
+  function, global, goto, if, implements, include, instanceof, insteadof, interface, isset, list, match, namespace, new, or,
+  print, private, protected, public, readonly, require, return, static, switch, throw, trait, try, unset, use, var, while,
+  xor, yield]
+definitions:
+  - { kind: namespace, pattern: "namespace {name:qualified}", at: any }
+  - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true, exclude: ["new"] }
+  - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true }
+  - { kind: trait, pattern: "trait {name}", at: any, body: required, scope: true }
+  - { kind: enum, pattern: "enum {name} *", at: any, body: required, scope: true }
+  - { kind: method, pattern: "function &? {name} (", at: any, inside: [class, interface, trait, enum] }
+  - { kind: function, pattern: "function &? {name} (", at: any }
+  - { kind: constant, pattern: "const {ident}? {name}", at: any, body: none, split: ",", cut: ["="] }
+  - { kind: property, pattern: "* {name}", at: end, split: ",", cut: ["="], body: none, inside: [class, trait], exclude: ["function", "const", "use", "case"] }

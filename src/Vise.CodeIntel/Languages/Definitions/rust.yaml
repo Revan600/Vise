@@ -1,0 +1,33 @@
+# Rust. Kinds follow ctags: module, struct, enum, enumerator, trait, implementation, function, method, field, constant,
+# typedef, macro.
+name: rust
+files: ["*.rs"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+  nested: true
+strings:
+  - { open: '#"', close: '"#', multiline: true, prefixes: [r, br] }
+  - { open: '"', multiline: true, prefixes: [r, br] }
+  - { open: '"', escape: '\', multiline: true, prefixes: ['', b, c] }
+operators: ["::", "->", "=>", "..=", "...", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<"]
+blocks: braces
+valueBracesAfter: ["=", "return", ","]
+qualifiers: ["::"]
+keywords: [
+  as, async, await, break, const, continue, crate, dyn, else, enum, extern, false, fn, for, if, impl, in, let, loop, match,
+  mod, move, mut, pub, ref, return, self, Self, static, struct, super, trait, true, type, unsafe, use, where, while]
+definitions:
+  - { kind: module, pattern: "mod {name}", at: any, scope: true }
+  - { kind: struct, pattern: "struct {name} *", at: any, scope: true, exclude: ["="] }
+  - { kind: enum, pattern: "enum {name} *", at: any, body: required, scope: true }
+  - { kind: trait, pattern: "trait {name} *", at: any, body: required, scope: true }
+  - { kind: implementation, pattern: "impl <...>? {ident:qualified} for {name:qualified} <...>? *", at: any, body: required, scope: true }
+  - { kind: implementation, pattern: "impl <...>? {name:qualified} <...>? *", at: any, body: required, scope: true }
+  - { kind: macro, pattern: "macro_rules ! {name}", at: any, body: required }
+  - { kind: enumerator, pattern: "{name}", inside: [enum], split: "," }
+  - { kind: field, pattern: "pub? (...)? {name} :", inside: [struct], split: "," }
+  - { kind: method, pattern: "fn {name}", at: any, inside: [implementation, trait] }
+  - { kind: function, pattern: "fn {name}", at: any }
+  - { kind: constant, pattern: "const|static mut? {name}", at: any, body: none, inside: [file, module, implementation, trait] }
+  - { kind: typedef, pattern: "type {name}", at: any, body: none, inside: [file, module, implementation, trait] }

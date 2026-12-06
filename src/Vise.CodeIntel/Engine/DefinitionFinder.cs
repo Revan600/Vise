@@ -78,7 +78,7 @@ public sealed class DefinitionFinder
 
         if (pattern.Captures)
         {
-            var written = name.Qualifier.Length > 0 ? name.Qualifier + separator + name.Name : name.Name;
+            var written = name.Qualifier.Length > 0 ? name.Qualifier + name.Separator + name.Name : name.Name;
             var qualified = scope.Length > 0 ? scope + separator + written : written;
             found.Add(new Definition(rule.Kind, name.Name, qualified, tokens[name.Start].Line, statement.EndLine));
         }

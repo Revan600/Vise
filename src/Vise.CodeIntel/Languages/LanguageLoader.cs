@@ -12,11 +12,12 @@ public static class LanguageLoader
 {
     private static readonly HashSet<string> TopKeys =
     [
-        "name", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "valueBracesAfter", "labels",
-        "keywords", "qualifiers", "definitions",
+        "name", "extends", "files", "comments", "strings", "operators", "identifier", "preprocessor", "conditionals", "blocks", "newlines",
+        "valueBracesAfter", "valueBracesInStatementAfter", "labels", "keywords", "qualifiers", "definitions",
     ];
 
-    public static LanguageDefinition Parse(string yaml, string source)
+    /// <param name="resolve">Finds the definition an <c>extends</c> names; what the new one leaves out comes from it, and its rules follow the new ones.</param>
+    public static LanguageDefinition Parse(string yaml, string source, Func<string, LanguageDefinition?>? resolve = null)
     {
         var stream = new YamlStream();
         try
@@ -42,36 +43,46 @@ public static class LanguageLoader
             }
         }
 
+        var parent = reader.Optional(root, "extends") is { } baseName
+            ? resolve?.Invoke(baseName) ?? throw reader.Error(root, $"extends '{baseName}', which is not loaded before it")
+            : null;
+        bool Has(string key) => root.Children.ContainsKey(key);
         var comments = reader.Map(root, "comments");
         var identifier = reader.Map(root, "identifier");
-        var blocks = root.Children.TryGetValue("blocks", out var blocksNode) ? blocksNode : null;
-        var (style, openers, anywhere, closers) = Blocks(reader, blocks);
+        var (style, openers, anywhere, closers) = Blocks(reader, root.Children.TryGetValue("blocks", out var blocks) ? blocks : null);
         var conditionals = reader.Map(root, "conditionals");
+        var newlines = reader.Map(root, "newlines");
         var definition = new LanguageDefinition
         {
             Name = reader.Required(root, "name"),
-            Files = reader.List(root, "files"),
-            LineComments = comments is null ? [] : reader.List(comments, "line"),
-            BlockComments = comments is null ? [] : reader.Pairs(comments, "block"),
-            NestedComments = comments is not null && reader.Bool(comments, "nested"),
-            Strings = reader.Seq(root, "strings").Select(reader.String).ToList(),
-            Operators = [.. reader.List(root, "operators").OrderByDescending(o => o.Length)],
-            IdentifierStart = identifier is null ? "" : reader.Optional(identifier, "start") ?? "",
-            IdentifierPart = identifier is null ? "" : reader.Optional(identifier, "part") ?? "",
-            Preprocessor = reader.Optional(root, "preprocessor"),
-            Blocks = style,
-            BlockOpeners = openers,
-            BlockOpenersAnywhere = anywhere,
-            BlockClosers = closers,
-            ValueBracesAfter = reader.List(root, "valueBracesAfter"),
-            Labels = reader.List(root, "labels"),
+            Files = Has("files") || parent is null ? reader.List(root, "files") : parent.Files,
+            LineComments = comments is null ? parent?.LineComments ?? [] : reader.List(comments, "line"),
+            BlockComments = comments is null ? parent?.BlockComments ?? [] : reader.Pairs(comments, "block"),
+            NestedComments = comments is null ? parent?.NestedComments ?? false : reader.Bool(comments, "nested"),
+            Strings = Has("strings") || parent is null ? reader.Seq(root, "strings").Select(reader.String).ToList() : parent.Strings,
+            Operators = Has("operators") || parent is null ? [.. reader.List(root, "operators").OrderByDescending(o => o.Length)] : parent.Operators,
+            IdentifierStart = identifier is null ? parent?.IdentifierStart ?? "" : reader.Optional(identifier, "start") ?? "",
+            IdentifierPart = identifier is null ? parent?.IdentifierPart ?? "" : reader.Optional(identifier, "part") ?? "",
+            Preprocessor = Has("preprocessor") ? reader.Optional(root, "preprocessor") : parent?.Preprocessor,
+            Blocks = Has("blocks") || parent is null ? style : parent.Blocks,
+            BlockOpeners = Has("blocks") || parent is null ? openers : parent.BlockOpeners,
+            BlockOpenersAnywhere = Has("blocks") || parent is null ? anywhere : parent.BlockOpenersAnywhere,
+            BlockClosers = Has("blocks") || parent is null ? closers : parent.BlockClosers,
             Conditionals = conditionals is null
-                ? null
+                ? parent?.Conditionals
                 : new Conditionals(reader.List(conditionals, "start"), reader.List(conditionals, "alternative"), reader.List(conditionals, "end")),
-            Keywords = reader.List(root, "keywords").ToHashSet(StringComparer.Ordinal),
-            Qualifiers = root.Children.ContainsKey("qualifiers") ? reader.List(root, "qualifiers") : ["."],
-            Definitions = reader.Seq(root, "definitions").Select(reader.Definition).ToList(),
-            Hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml)))[..16],
+            Newlines = newlines is null ? parent?.Newlines : new NewlineRules(reader.List(newlines, "continueAfter"), reader.List(newlines, "continueBefore")),
+            ValueBracesAfter = Has("valueBracesAfter") || parent is null ? reader.List(root, "valueBracesAfter") : parent.ValueBracesAfter,
+            ValueBracesInStatementAfter = Has("valueBracesInStatementAfter") || parent is null
+                ? reader.List(root, "valueBracesInStatementAfter")
+                : parent.ValueBracesInStatementAfter,
+            Labels = Has("labels") || parent is null ? reader.List(root, "labels") : parent.Labels,
+            Keywords = Has("keywords") || parent is null
+                ? reader.List(root, "keywords").ToHashSet(StringComparer.Ordinal)
+                : parent.Keywords,
+            Qualifiers = Has("qualifiers") ? reader.List(root, "qualifiers") : parent?.Qualifiers ?? ["."],
+            Definitions = [.. reader.Seq(root, "definitions").Select(reader.Definition), .. parent?.Definitions ?? []],
+            Hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(yaml + parent?.Hash)))[..16],
         };
         try
         {

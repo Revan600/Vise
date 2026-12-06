@@ -1,0 +1,19 @@
+# TypeScript: JavaScript and its types. Kinds follow ctags: interface, type alias, enum, enumerator, namespace, property.
+name: typescript
+extends: javascript
+files: ["*.ts", "*.tsx", "*.mts", "*.cts"]
+keywords: [
+  await, break, case, catch, class, const, continue, debugger, default, delete, do, else, export, extends, false, finally,
+  for, function, if, import, in, instanceof, let, new, null, return, static, super, switch, this, throw, true, try,
+  typeof, var, void, while, with, yield, async, of, get, set, interface, type, enum, namespace, module, declare, abstract,
+  implements, private, protected, public, readonly, keyof, infer, is, as, satisfies, override, any, unknown, never,
+  number, string, boolean, symbol, bigint, object, undefined]
+definitions:
+  - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true }
+  - { kind: alias, pattern: "type {name} <...>? =", at: any, body: none }
+  - { kind: enum, pattern: "enum {name}", at: any, body: required, scope: true }
+  - { kind: enumerator, pattern: "{name}", inside: [enum], split: "," }
+  - { kind: namespace, pattern: "namespace|module {name:qualified}", at: any, body: required, scope: true }
+  - { kind: function, pattern: "function \\*? {name} <...>? (", at: any }
+  - { kind: method, pattern: "{name} \\?? <...>? (...)", at: any, inside: [class, interface], exclude: ["=", ".", "new", "return"] }
+  - { kind: property, pattern: "{name} \\?|!? :|=", at: any, body: none, inside: [class, interface], exclude: ["(", "=", "."] }

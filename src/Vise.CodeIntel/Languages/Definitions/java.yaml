@@ -1,0 +1,31 @@
+# Java. Kinds follow ctags: package, class, interface, enum, enumConstant, record, annotation, method, field.
+name: java
+files: ["*.java"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+strings:
+  - { open: '"""', raw: quotes }
+  - { open: '"', escape: '\' }
+  - { open: "'", escape: '\' }
+identifier: { start: "@" }
+operators: ["->", "::", ">>>=", "<<=", ">>=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", "..."]
+blocks: braces
+valueBracesAfter: ["=", "return", ",", "]"]
+keywords: [
+  abstract, assert, boolean, break, byte, case, catch, char, class, const, continue, default, do, double, else, enum, extends,
+  final, finally, float, for, goto, if, implements, import, instanceof, int, interface, long, native, new, package, private,
+  protected, public, return, short, static, strictfp, super, switch, synchronized, this, throw, throws, transient, try, void,
+  volatile, while, var, record, yield, sealed, permits]
+definitions:
+  - { kind: package, pattern: "package {name:qualified}", body: none }
+  - { kind: annotation, pattern: "@interface {name}", at: any, body: required, scope: true }
+  - { kind: annotation, pattern: "@ interface {name}", at: any, body: required, scope: true }
+  - { kind: class, pattern: "class {name} *", at: any, body: required, scope: true, exclude: ["=", "new"] }
+  - { kind: interface, pattern: "interface {name} *", at: any, body: required, scope: true, exclude: ["=", "new"] }
+  - { kind: enum, pattern: "enum {name} *", at: any, body: required, scope: true }
+  - { kind: record, pattern: "record {name} *", at: any, body: required, scope: true }
+  - { kind: enumConstant, pattern: "{name} (...)?", at: end, inside: [enum], split: "," }
+  - { kind: method, pattern: "{name} (...)", at: any, inside: [class, interface, enum, record, annotation], exclude: ["=", "new", ".", "return", "throw"] }
+  - { kind: field, pattern: "{ident:qualified}? * {name} [...]?", at: end, split: ",", cut: ["="], body: none, inside: [class, interface, enum, record],
+      exclude: ["(", "return", "import", "package", "throw"] }

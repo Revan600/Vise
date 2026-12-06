@@ -61,6 +61,12 @@ public sealed record DefinitionRule(
     string Kind, string Pattern, bool Scope, BodyRule Body, IReadOnlyList<string> Inside, Anchor Anchor, IReadOnlyList<string> Exclude, string? Split,
     bool Directive, string? After, IReadOnlyList<string> Cut);
 
+/// <summary>
+/// For brace languages without semicolons (Go, Kotlin, JavaScript): a line end outside brackets ends a statement, unless
+/// the line ends with a token of <paramref name="ContinueAfter"/> or the next starts with one of <paramref name="ContinueBefore"/>.
+/// </summary>
+public sealed record NewlineRules(IReadOnlyList<string> ContinueAfter, IReadOnlyList<string> ContinueBefore);
+
 /// <summary>Preprocessor directives that start, switch and end conditional branches; only the first branch shapes blocks.</summary>
 public sealed record Conditionals(IReadOnlyList<string> Start, IReadOnlyList<string> Alternative, IReadOnlyList<string> End);
 
@@ -102,6 +108,11 @@ public sealed record LanguageDefinition
     public IReadOnlyList<string> BlockClosers { get; init; } = ["end"];
 
     public Conditionals? Conditionals { get; init; }
+
+    public NewlineRules? Newlines { get; init; }
+
+    /// <summary>Once one of these stands outside brackets in a statement, its braces hold values (<c>p := Point{1, 2}</c>).</summary>
+    public IReadOnlyList<string> ValueBracesInStatementAfter { get; init; } = [];
 
     /// <summary>Words that, followed by <c>:</c> at the start of a statement, form a statement of their own (<c>public:</c>).</summary>
     public IReadOnlyList<string> Labels { get; init; } = [];

@@ -20,6 +20,8 @@ public sealed class FileStructure
     private readonly List<Token> directives = [];
     private List<int> stack = [];
     private int closedBlock = -1;
+    private int pendingBoundary = -1;
+    private bool statementValues;
 
     // Conditional branches: the blocks open at the start of each conditional, and after its first branch.
     private readonly Stack<(List<int> AtStart, List<int>? AfterFirst)> conditionals = new();
@@ -60,6 +62,12 @@ public sealed class FileStructure
             if (token.Kind == TokenKind.Directive)
             {
                 i = Directive(tokens, i);
+                continue;
+            }
+
+            if (token.Kind == TokenKind.Newline && language.Blocks == BlockStyle.Braces)
+            {
+                pendingBoundary = code.Count > start ? code.Count : -1;
                 continue;
             }
 
@@ -112,6 +120,22 @@ public sealed class FileStructure
 
     private void Braces(Token token, int j, ref int start, ref int brackets, ref int expressionBraces)
     {
+        if (pendingBoundary >= 0)
+        {
+            var rules = language.Newlines!;
+            if (brackets == 0 && expressionBraces == 0 && !IsAny(code[pendingBoundary - 1], rules.ContinueAfter) && !IsAny(token, rules.ContinueBefore))
+            {
+                Add(start, pendingBoundary, opens: false);
+                start = pendingBoundary;
+            }
+
+            pendingBoundary = -1;
+        }
+
+        if (brackets == 0 && expressionBraces == 0 && IsAny(token, language.ValueBracesInStatementAfter))
+        {
+            statementValues = true;
+        }
         if (token.Kind != TokenKind.Symbol || token.Length != 1)
         {
             return;
@@ -125,7 +149,7 @@ public sealed class FileStructure
             case ')' or ']':
                 brackets = Math.Max(0, brackets - 1);
                 break;
-            case '{' when brackets > 0 || expressionBraces > 0 || (j > 0 && IsAny(code[j - 1], language.ValueBracesAfter)):
+            case '{' when brackets > 0 || expressionBraces > 0 || statementValues || (j > 0 && IsAny(code[j - 1], language.ValueBracesAfter)):
                 expressionBraces++;
                 break;
             case '{':
@@ -250,12 +274,14 @@ public sealed class FileStructure
     {
         if (start >= end && !opens)
         {
+            statementValues = false;
             return;
         }
 
         var line = end > start ? code[end - 1].Line : code[Math.Min(end, code.Count - 1)].Line;
         statements.Add(new Statement(start, end, Parent(), opens, false, line, closedBlock));
         closedBlock = -1;
+        statementValues = false;
         if (opens)
         {
             stack.Add(statements.Count - 1);

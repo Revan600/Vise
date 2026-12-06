@@ -1,0 +1,32 @@
+# Kotlin. Kinds follow ctags: package, class, interface, object, method, property, typealias.
+name: kotlin
+files: ["*.kt", "*.kts"]
+comments:
+  line: ["//"]
+  block: [["/*", "*/"]]
+  nested: true
+strings:
+  - { open: '"""', raw: quotes }
+  - { open: '"', escape: '\', interpolation: ["${", "}"] }
+  - { open: "'", escape: '\' }
+identifier: { start: "@" }
+operators: ["?.", "?:", "!!", "->", "::", "..<", "..", "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%="]
+blocks: braces
+newlines:
+  continueAfter: [",", "(", "[", "{", "+", "-", "*", "/", "%", "&&", "||", "=", ".", "?.", "?:", "->", ":", "==", "!=", "<", ">", "<=", ">="]
+  continueBefore: [".", "?.", "?:", "{", ")", "]", "&&", "||", ":", "->", "=", "where"]
+valueBracesAfter: ["return", ","]
+keywords: [
+  as, break, class, continue, do, else, false, for, fun, if, in, interface, is, null, object, package, return, super, this,
+  throw, true, try, typealias, typeof, val, var, when, while, by, catch, constructor, delegate, dynamic, field, file,
+  finally, get, import, init, param, property, receiver, set, setparam, where]
+definitions:
+  - { kind: package, pattern: "package {name:qualified}", body: none }
+  - { kind: interface, pattern: "interface {name} *", at: any, scope: true, exclude: ["="] }
+  - { kind: class, pattern: "class {name} *", at: any, scope: true, exclude: ["="] }
+  - { kind: object, pattern: "object {name} *", at: any, scope: true, exclude: ["="] }
+  - { kind: object, pattern: "companion object", at: any, body: required }
+  - { kind: typealias, pattern: "typealias {name}", at: any, body: none }
+  - { kind: method, pattern: "fun <...>? * {name} (...)", at: any, inside: [class, interface, object] }
+  - { kind: function, pattern: "fun <...>? * {name} (...)", at: any }
+  - { kind: property, pattern: "val|var {name}", at: any, inside: [file, class, interface, object], exclude: ["fun"] }

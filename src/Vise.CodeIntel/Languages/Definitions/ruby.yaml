@@ -1,0 +1,27 @@
+# Ruby. Kinds follow ctags: module, class, method, singletonMethod, constant.
+name: ruby
+files: ["*.rb", "*.rake", "*.gemspec", "Rakefile", "Gemfile"]
+comments:
+  line: ["#"]
+  block: [["=begin", "=end"]]
+strings:
+  - { open: '"', escape: '\', multiline: true, interpolation: ["#{", "}"] }
+  - { open: "'", escape: '\', multiline: true }
+  - { open: '`', escape: '\', multiline: true }
+identifier: { start: "@$", part: "?!" }
+operators: ["::", "<=>", "===", "==", "!=", "=~", "!~", "<=", ">=", "&&", "||", "**", "<<", ">>", "+=", "-=", "||=", "&&=", "=>", "->", "..."]
+blocks:
+  open: [class, module, def, if, unless, while, until, case, begin, for]
+  openAnywhere: [do]
+  close: [end]
+qualifiers: ["::", "."]
+keywords: [
+  alias, and, begin, break, case, class, def, defined, do, else, elsif, end, ensure, false, for, if, in, module, next, nil,
+  not, or, redo, rescue, retry, return, self, super, then, true, undef, unless, until, when, while, yield]
+definitions:
+  - { kind: module, pattern: "module {name:qualified}", scope: true }
+  - { kind: class, pattern: "class {name:qualified} *", scope: true }
+  - { kind: class, pattern: "class <<", body: required }
+  - { kind: singletonMethod, pattern: "def self . {name:word}" }
+  - { kind: method, pattern: "def {name:word}" }
+  - { kind: constant, pattern: "{name} =", inside: [file, class, module] }
