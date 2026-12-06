@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Vise.Abstractions.Tools;
 using Vise.Config.Project;
 using Vise.Tools.Files;
 
@@ -35,7 +36,7 @@ internal static partial class Preload
         foreach (Match m in Named().Matches(brief))
         {
             var named = m.Groups["path"].Value;
-            string? path = tools.Files.FileExists(named) ? tools.Files.Normalize(named) : null;
+            var path = Existing(tools, named);
             if (path is null)
             {
                 byName ??= tools.Files.Files("").GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.Ordinal)
@@ -45,8 +46,8 @@ internal static partial class Preload
 
             if (path is not null)
             {
-                int? start = m.Groups["start"].Success ? int.Parse(m.Groups["start"].Value, CultureInfo.InvariantCulture) : null;
-                Add(path, start, m.Groups["end"].Success ? int.Parse(m.Groups["end"].Value, CultureInfo.InvariantCulture) : start);
+                var start = Number(m.Groups["start"]);
+                Add(path, start, Number(m.Groups["end"]) ?? start);
             }
         }
 
@@ -102,4 +103,20 @@ internal static partial class Preload
 
     [GeneratedRegex(@"(?<![\w/.-])(?<path>(?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(?<start>\d+)(?:-(?<end>\d+))?)?")]
     private static partial Regex Named();
+
+    // A path the brief names that the tools may not read (a hidden folder, outside the workspace) is no file to preload.
+    private static string? Existing(ToolContext tools, string named)
+    {
+        try
+        {
+            return tools.Files.FileExists(named) ? tools.Files.Normalize(named) : null;
+        }
+        catch (ToolInputException)
+        {
+            return null;
+        }
+    }
+
+    private static int? Number(Group group) =>
+        group.Success && int.TryParse(group.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
 }

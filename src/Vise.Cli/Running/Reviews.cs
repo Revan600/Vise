@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 using Vise.Config.Paths;
 using Vise.Config.Project;
@@ -36,6 +37,14 @@ internal static class Reviews
     private static int? LineCount(IWorkspaceFiles files, string path)
     {
         var normalized = path.Replace('\\', '/').TrimStart('/');
-        return files.FileExists(normalized) ? TextFiles.Lines(TextFiles.Decode(files.Read(normalized))).Length : null;
+        try
+        {
+            return files.FileExists(normalized) ? TextFiles.Lines(TextFiles.Decode(files.Read(normalized))).Length : null;
+        }
+        catch (ToolInputException)
+        {
+            // A path the review names that the tools may not read has no lines to check against.
+            return null;
+        }
     }
 }

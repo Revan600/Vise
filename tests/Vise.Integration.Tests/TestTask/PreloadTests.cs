@@ -66,7 +66,31 @@ public sealed class PreloadTests : IDisposable
         Assert.Contains("STATUS: done", lines[1], StringComparison.Ordinal);
     }
 
-    private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    [Fact]
+    public async Task Names_the_tools_may_not_read_and_line_numbers_past_any_file_do_not_stop_the_run()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "shop"));
+        repo.Write("shop/discount.py", "rate = 1\n");
+        File.WriteAllText(Path.Combine(repo.Root, "brief.md"),
+            "See `.vise/vise.json`, `bin/out.cs`, `../outside.cs` and `shop/discount.py:99999999999`.\n");
+        Assert.Equal(0, await Vise(["init", "--workspace", repo.Root]));
+        File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"), """{ "gates": [] }""");
+        repo.Commit();
+        using var model = new ScriptedModelServer([ScriptedModelServer.Text("STATUS: done")]);
+        File.WriteAllText(Path.Combine(home, "providers.json"), new JsonObject
+        {
+            ["providers"] = new JsonArray(new JsonObject { ["name"] = "scripted", ["api"] = "openAi", ["url"] = model.Url, ["model"] = "scripted" }),
+        }.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(home, "keys"));
+        File.WriteAllText(Path.Combine(home, "keys", "scripted"), "test-key");
+
+        Assert.Equal(0, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--provider", "scripted", "--workspace", repo.Root]));
+
+        var task = JsonNode.Parse(model.Requests[0])!["messages"]![1]!.ToJsonString(Relaxed);
+        Assert.Contains("rate = 1", task, StringComparison.Ordinal);
+    }
+
+    private static readonly JsonSerializerOptions Relaxed =new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static Task<int> Vise(string[] args) => CliApplication.Create().Parse(args).InvokeAsync(null, Token);
 }
