@@ -28,7 +28,7 @@ Open `http://127.0.0.1:8787/`. Sections:
 
 A click on a run opens its card: a chart of prompt tokens and cost by step (point at a step for its numbers and what
 happened there, click to find it in the timeline), provider path, key events, gates, review rounds, the work's diff,
-the final report, the transcript of the conversation and the tool calls with their inputs.
+the final report and the transcript of the conversation (each tool call with its input and result).
 
 The page polls `/api/state` every 2 seconds and asks `/api/providers` and `/api/run` only for the open
 section or card. Requires Node.js 20 or newer; no runtime dependencies.

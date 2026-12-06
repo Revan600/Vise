@@ -427,11 +427,6 @@ async function loadCard(journal) {
     + '</h2><pre class="diff">' + diffHtml(card.diff.text) + "</pre>";
   if (card.report != null) h += "<h2>Final report</h2><pre>" + esc(card.report) + "</pre>";
   if (card.transcript) h += transcriptHtml(card.transcript);
-  if (card.toolCalls.length) {
-    h += "<details><summary>Tool calls (" + (card.toolCalls.length + card.toolCallsSkipped) + ")</summary><table><tbody>"
-      + card.toolCalls.map((c) => '<tr><td class="t">step ' + c.step + '</td><td class="t">' + esc(c.tool) + "</td><td><pre>" + esc(c.input) + "</pre></td></tr>").join("")
-      + "</tbody></table></details>";
-  }
   const keep = box.scrollTop, open = [...box.querySelectorAll("details")].map((d) => d.open);
   box.innerHTML = h;
   [...box.querySelectorAll("details")].forEach((d, i) => { if (open[i]) d.open = true; });

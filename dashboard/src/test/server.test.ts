@@ -65,7 +65,7 @@ test('the card of a running run: timeline, diff, reviewer rounds and the transcr
   assert.equal(card.diff.text, DIFF);
   assert.equal(card.diff.truncated, false);
   assert.deepEqual(card.reviews.map((r: { round: number; status: string | null }) => [r.round, r.status]), [[1, null]]);
-  assert.deepEqual(card.toolCalls.map((c: { tool: string }) => c.tool), ['edit', 'run_tests', 'read_file']);
+  assert.equal(card.toolCalls, undefined, 'the transcript shows the calls');
   assert.deepEqual(card.costBySteps, [0.01, 0.02]);
   assert.equal(card.report, null);
 });

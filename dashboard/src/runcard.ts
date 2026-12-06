@@ -6,8 +6,6 @@ import { isBelow } from './paths.js';
 
 const MAX_REPORT = 512 * 1024;
 const MAX_DIFF = 512 * 1024;
-const MAX_TOOL_CALLS = 1000;
-const MAX_INPUT = 4000;
 const SHORT = 200;
 const STAMPED = /^\d{8}-\d{6}\.jsonl$/;
 
@@ -85,9 +83,6 @@ export interface RunCard {
   switches: { ts: string; step: number; from: string; to: string; model: string; reason: string }[];
   trims: { ts: string; step: number; results: number; promptTokens: number; freedTokens: number }[];
   reviews: ReviewRound[];
-  toolCalls: { ts: string; step: number; tool: string; input: string }[];
-  /** Tool calls left out at the start of a long run. */
-  toolCallsSkipped: number;
   costBySteps: number[];
   diff: { text: string; bytes: number; truncated: boolean } | null;
   report: string | null;
@@ -300,8 +295,6 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
     switches: [],
     trims: [],
     reviews: [],
-    toolCalls: [],
-    toolCallsSkipped: 0,
     costBySteps: [],
     diff: null,
     report: null,
@@ -328,14 +321,7 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
       case 'context_trim':
         card.trims.push({ ts: e.ts, step: n(e.step), results: n(e.results), promptTokens: n(e.promptTokens), freedTokens: n(e.freedTokens) });
         break;
-      case 'tool_call':
-        card.toolCalls.push({ ts: e.ts, step: n(e.step), tool: s(e.tool), input: s(e.input).slice(0, MAX_INPUT) });
-        break;
     }
-  }
-  if (card.toolCalls.length > MAX_TOOL_CALLS) {
-    card.toolCallsSkipped = card.toolCalls.length - MAX_TOOL_CALLS;
-    card.toolCalls = card.toolCalls.slice(card.toolCallsSkipped);
   }
   card.running = running && !summary.end && !summary.unsupported;
   card.status = statusOf(summary, card.running);
