@@ -26,11 +26,18 @@ public sealed class DoNotTouchGateTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static DoNotTouchGate Gate(string diff, string brief = Brief)
+    private const string Old = "def Legacy():\n    return 0\n";
+
+    /// <param name="work">Files the work changes, as the index sees them now: content, or null for a deleted file.</param>
+    private static DoNotTouchGate Gate(string diff, string brief = Brief, Dictionary<string, byte[]?>? work = null)
     {
-        var builder = new IndexBuilder(LanguageCatalog.BuiltIn(), SourceText.Utf8Only);
-        var tree = new TreeIndex([builder.Parse("src/pricing.py", "h", Encoding.UTF8.GetBytes(Code), LanguageCatalog.BuiltIn().ForFile("a.py")!)]);
-        var code = new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), _ => null, builder);
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([
+            builder.Parse("src/pricing.py", "h", Encoding.UTF8.GetBytes(Code), catalog.ForFile("a.py")!),
+            builder.Parse("src/old.py", "h", Encoding.UTF8.GetBytes(Old), catalog.ForFile("a.py")!)]);
+        var changes = work ?? [];
+        var code = new CodeIndex(() => tree, () => changes, p => changes.TryGetValue(p, out var c) ? c : null, builder);
         return new DoNotTouchGate(brief, new FakeWorkChanges { DiffText = diff }, code);
     }
 
@@ -53,15 +60,37 @@ public sealed class DoNotTouchGateTests
         const string gone = "diff --git a/src/old.py b/src/old.py\ndeleted file mode 100644\n--- a/src/old.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-def Legacy():\n-    return 0\n";
 
         var removed = await Gate(removedOnly).CheckAsync("STATUS: done", Token);
-        var deleted = await Gate(gone, Only("`Legacy`")).CheckAsync("STATUS: done", Token);
+        var deleted = await Gate(gone, Only("`Legacy`"), new() { ["src/old.py"] = null }).CheckAsync("STATUS: done", Token);
 
         Assert.Contains("`TaskChoice`: you change Pricing.TaskChoice", removed.Feedback);
-        Assert.Contains("`Legacy`: you remove its definition at src/old.py", deleted.Feedback);
+        Assert.Contains("`Legacy`: you remove or rename its definition at src/old.py:1", deleted.Feedback);
+    }
+
+    [Fact]
+    public async Task A_renamed_member_with_a_dotted_name_is_caught_not_taken_for_a_file()
+    {
+        var renamed = Code.Replace("def total(self)", "def sum(self)", StringComparison.Ordinal);
+
+        var verdict = await Gate(Diff("src/pricing.py", 2, "    def sum(self):"), Only("`Pricing.total`"), new() { ["src/pricing.py"] = Encoding.UTF8.GetBytes(renamed) })
+            .CheckAsync("STATUS: done", Token);
+
+        Assert.Contains("`Pricing.total`: you remove or rename its definition at src/pricing.py:2", verdict.Feedback);
+    }
+
+    [Theory]
+    [InlineData("Makefile", "`Makefile`")]
+    [InlineData("README.MD", "`README.MD`")]
+    public async Task A_file_without_an_extension_or_in_capitals_is_a_path(string path, string item)
+    {
+        var verdict = await Gate(Diff(path, 1, "x"), Only(item)).CheckAsync("STATUS: done", Token);
+
+        Assert.Contains($"{item}: you change {path}", verdict.Feedback);
     }
 
     [Theory]
     [InlineData("TOUCHED: TaskChoices - a different thing\nSTATUS: done")]
     [InlineData("TOUCHED: none\nNOTES: TaskChoice was hard to follow\nSTATUS: done")]
+    [InlineData("UNTOUCHED: TaskChoice\nSTATUS: done")]
     public async Task Only_the_touched_section_naming_the_item_itself_explains_it(string report)
     {
         var verdict = await Gate(Diff("src/pricing.py", 6, "        return 3")).CheckAsync(report, Token);

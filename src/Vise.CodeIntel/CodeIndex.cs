@@ -45,6 +45,15 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
     /// <summary>The file's text as the index decoded it, or null when it does not exist.</summary>
     public string? Text(string path) => read(path) is { } bytes ? builder.Decode(bytes) : null;
 
+    /// <summary>Definitions named <paramref name="query"/> as the base has them, before the work: what a removed or renamed definition was.</summary>
+    public IReadOnlyList<DefinitionAt> FindAtBase(string query)
+    {
+        var (qualifier, name) = Split(query);
+        return [.. baseTree.Value.Named(name)
+            .Where(a => qualifier.Length == 0 || EndsWithQualified(a.Definition.Qualified, query))
+            .OrderBy(a => a.File.Path, StringComparer.Ordinal).ThenBy(a => a.Definition.Line)];
+    }
+
     /// <summary>Definitions named <paramref name="query"/>; a qualified query (<c>A::f</c>, <c>A.f</c>) keeps those whose qualified name ends with it.</summary>
     public IReadOnlyList<DefinitionAt> Find(string query, string? kind = null)
     {
