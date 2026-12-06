@@ -33,6 +33,8 @@ public sealed class SourceText
     private const string CrLf = "\r\n";
     private const string Lf = "\n";
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictUtf32 = new UTF32Encoding(false, false, throwOnInvalidCharacters: false);
+    private static readonly Encoding StrictUtf32BigEndian = new UTF32Encoding(true, false, throwOnInvalidCharacters: false);
     private static readonly Encoding StrictLatin1 = Encoding.GetEncoding("iso-8859-1", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     private readonly IReadOnlyList<Encoding> fallbacks;
 
@@ -54,9 +56,21 @@ public sealed class SourceText
 
     public DecodedText DecodeText(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        // A UTF-8 mark before bytes that are not UTF-8 is no UTF-8 file: the fallbacks below read it whole.
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) && Valid(bytes[3..]))
         {
             return Normalize(StrictUtf8.GetString(bytes[3..]), StrictUtf8, true);
+        }
+
+        // UTF-32 first: its little-endian mark starts with UTF-16's.
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE, 0x00, 0x00]) && bytes.Length % 4 == 0)
+        {
+            return Normalize(StrictUtf32.GetString(bytes[4..]), StrictUtf32, true);
+        }
+
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]) && bytes.Length % 4 == 0)
+        {
+            return Normalize(StrictUtf32BigEndian.GetString(bytes[4..]), StrictUtf32BigEndian, true);
         }
 
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
@@ -117,12 +131,27 @@ public sealed class SourceText
             UTF8Encoding => [0xEF, 0xBB, 0xBF],
             UnicodeEncoding { CodePage: 1201 } => [0xFE, 0xFF],
             UnicodeEncoding => [0xFF, 0xFE],
+            UTF32Encoding { CodePage: 12001 } => [0x00, 0x00, 0xFE, 0xFF],
+            UTF32Encoding => [0xFF, 0xFE, 0x00, 0x00],
             _ => [],
         };
         return [.. mark, .. body];
     }
 
     public static byte[] Utf8(string text) => new UTF8Encoding(false).GetBytes(text);
+
+    private static bool Valid(ReadOnlySpan<byte> bytes)
+    {
+        try
+        {
+            StrictUtf8.GetCharCount(bytes);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
 
     private static DecodedText Normalize(string raw, Encoding encoding, bool bom)
     {

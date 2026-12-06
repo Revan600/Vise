@@ -80,6 +80,31 @@ public sealed class LexerAndLoaderTests
         Assert.Equal("iso-8859-1", SourceText.Utf8Only.Decode(gb).Encoding);
     }
 
+    [Fact]
+    public void A_utf8_mark_before_bytes_that_are_not_utf8_falls_back_instead_of_failing()
+    {
+        byte[] bytes = [0xEF, 0xBB, 0xBF, (byte)'a', 0xFF, (byte)'b'];
+
+        var decoded = SourceText.Utf8Only.DecodeText(bytes);
+
+        Assert.Equal("iso-8859-1", decoded.EncodingName);
+        Assert.Equal(bytes, SourceText.Encode(decoded.Text, decoded));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Utf32_with_its_mark_is_read_as_utf32_and_written_back_alike(bool bigEndian)
+    {
+        var encoding = new UTF32Encoding(bigEndian, false);
+        byte[] bytes = [.. bigEndian ? new byte[] { 0, 0, 0xFE, 0xFF } : [0xFF, 0xFE, 0, 0], .. encoding.GetBytes("int x;\n")];
+
+        var decoded = SourceText.Utf8Only.DecodeText(bytes);
+
+        Assert.Equal("int x;\n", decoded.Text);
+        Assert.Equal(bytes, SourceText.Encode(decoded.Text, decoded));
+    }
+
     private static class SourceTextTestEncoding
     {
         public static Encoding Gb18030 { get; } = CodePagesEncodingProvider.Instance.GetEncoding("gb18030")!;
