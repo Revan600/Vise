@@ -35,6 +35,12 @@ public sealed class WorkspacePaths(IReadOnlyCollection<string> hiddenDirectories
                 throw new ToolInputException($"'{path}' is not a workspace-relative path");
             }
 
+            // Windows drops a trailing dot or space (".vise." is ".vise"), and a control character names no file anyone meant.
+            if (part.EndsWith('.') || part.EndsWith(' ') || part.Any(char.IsControl))
+            {
+                throw new ToolInputException($"'{path}': a part of a path may not end with a dot or a space, or hold control characters");
+            }
+
             parts.Add(part);
         }
 

@@ -31,7 +31,8 @@ internal static class Reviews
         var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
         var pack = config.Review.Pack ? new FactPack(tools.Code, testFiles, assertion) : null;
-        return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(tools.Files, path), rounds ?? config.Review.Rounds);
+        // Lines are counted where the reviewer reads: a hidden brief has none.
+        return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(seen.Files, path), rounds ?? config.Review.Rounds);
     }
 
     private static int? LineCount(IWorkspaceFiles files, string path)
@@ -41,7 +42,7 @@ internal static class Reviews
         {
             return files.FileExists(normalized) ? TextFiles.Lines(TextFiles.Decode(files.Read(normalized))).Length : null;
         }
-        catch (ToolInputException)
+        catch (Exception e) when (e is ToolInputException or IOException or UnauthorizedAccessException)
         {
             // A path the review names that the tools may not read has no lines to check against.
             return null;

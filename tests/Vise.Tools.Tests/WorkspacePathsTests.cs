@@ -56,10 +56,44 @@ public class WorkspacePathsTests
         Assert.False(File.Exists(Path.Combine(outside.Root, "new.txt")));
     }
 
+    [Fact]
+    public void A_link_whose_target_is_gone_is_not_written_through()
+    {
+        using var workspace = new Vise.TestSupport.TempWorkspace().With("src/a.cs", "a");
+        using var outside = new Vise.TestSupport.TempWorkspace();
+        var target = Path.Combine(outside.Root, "made.txt");
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(workspace.Root, "src", "dangling.txt"), target);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip($"this machine does not let the test make a link: {e.Message}");
+        }
+
+        Assert.Throws<ToolInputException>(() => new DirectoryFiles(workspace.Root, Paths).Write("src/dangling.txt", [1]));
+        Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public void A_brief_in_a_folder_the_tools_refuse_does_not_stop_the_hiding()
+    {
+        using var workspace = new Vise.TestSupport.TempWorkspace().With("a.cs", "a");
+
+        var files = new HiddenFiles(new DirectoryFiles(workspace.Root, Paths), new HashSet<string> { ".vise/briefs/task.md", "a.cs" });
+
+        Assert.False(files.FileExists("a.cs"));
+    }
+
     [Theory]
     [InlineData("../outside.txt")]
     [InlineData("src/../../outside.txt")]
     [InlineData("C:/Windows/win.ini")]
+    [InlineData(".vise./sessions/x.jsonl")]
+    [InlineData(".git /config")]
+    [InlineData("docs/brief.md.")]
+    [InlineData("docs/brief.md ")]
+    [InlineData("docs/a\u0001.md")]
     public void Paths_outside_the_workspace_are_refused(string path) =>
         Assert.Throws<ToolInputException>(() => Paths.Normalize(path));
 

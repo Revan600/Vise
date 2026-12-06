@@ -55,11 +55,12 @@ public sealed class DirectoryFiles(string root, WorkspacePaths paths, AppliedCha
     {
         var relative = paths.Normalize(path);
         var full = Path.Combine(Root, relative);
-        // Every part below the root that exists is a plain file or folder: a link could lead out of the workspace.
+        // Every part below the root is a plain file or folder: a link, even one whose target is gone (a write would make the
+        // target), could lead out of the workspace.
         for (var probe = full; probe.Length > Root.Length; probe = Path.GetDirectoryName(probe)!)
         {
             FileSystemInfo entry = Directory.Exists(probe) ? new DirectoryInfo(probe) : new FileInfo(probe);
-            if (entry.Exists && DirectoryWalker.IsLink(entry))
+            if (DirectoryWalker.IsLink(entry))
             {
                 throw new ToolInputException($"'{relative}' goes through a link; links are not followed");
             }

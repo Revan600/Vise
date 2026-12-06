@@ -12,7 +12,20 @@ public sealed class HiddenFiles(IWorkspaceFiles inner, IReadOnlySet<string> hidd
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
 
-    private readonly HashSet<string> names = new(hidden.Select(inner.Normalize), PathComparer);
+    // A path the workspace refuses anyway (a brief under .vise/) is out of sight already.
+    private readonly HashSet<string> names = new(hidden.Select(p => Normalized(inner, p)).OfType<string>(), PathComparer);
+
+    private static string? Normalized(IWorkspaceFiles files, string path)
+    {
+        try
+        {
+            return files.Normalize(path);
+        }
+        catch (Abstractions.Tools.ToolInputException)
+        {
+            return null;
+        }
+    }
 
     public string DisplayRoot => inner.DisplayRoot;
 
