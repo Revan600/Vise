@@ -86,6 +86,22 @@ public class EditToolsTests
     }
 
     [Fact]
+    public async Task For_a_file_of_the_root_the_suggested_glob_takes_the_root_only_and_new_string_is_required()
+    {
+        using var workspace = new TempWorkspace().With("a.cs", "var total = price * count;\n").With("b.cs", "var total = price * count;\n");
+        var tool = new EditTool(Sandbox(workspace));
+
+        var missing = await tool.InvokeAsync(new JsonObject { ["path"] = "a.cs", ["old_string"] = "var total = price * count;" }, Token);
+        var done = await tool.InvokeAsync(Edit("a.cs", "var total = price * count;", "var total = Price(count);"), Token);
+
+        Assert.True(missing.IsError);
+        Assert.Equal("var total = price * count;\n", Read(workspace, "a.cs").Replace("Price(count)", "price * count", StringComparison.Ordinal));
+        Assert.Contains("replace_in_files with glob ./*.cs", done.Content);
+        Assert.True(Vise.Tools.Files.Glob.Matcher("./*.cs")("b.cs"));
+        Assert.False(Vise.Tools.Files.Glob.Matcher("./*.cs")("src/b.cs"));
+    }
+
+    [Fact]
     public async Task Write_refuses_to_shrink_a_base_file_to_less_than_half_without_overwrite_and_checks_yaml()
     {
         using var workspace = new TempWorkspace().With("big.cs", string.Concat(Enumerable.Range(1, 100).Select(n => $"line {n}\n")));

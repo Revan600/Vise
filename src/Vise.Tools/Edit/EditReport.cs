@@ -36,15 +36,19 @@ internal static class EditReport
     }
 
     /// <summary>The changed lines with three around, numbered as read numbers them; a long region shows its two ends.</summary>
-    public static string Snippet(string text, IReadOnlyList<int> starts, int newLength)
+    public static string Snippet(string text, IReadOnlyList<int> starts, int newLength) =>
+        Snippet(text, [.. starts.Select(s => (s, newLength))]);
+
+    /// <param name="changes">Where each replacement starts in the new text, and how long it is there.</param>
+    public static string Snippet(string text, IReadOnlyList<(int Start, int Length)> changes)
     {
         var lines = TextFiles.Lines(text.Replace("\r\n", "\n", StringComparison.Ordinal));
         // Replacements a few lines apart share one region.
         var regions = new List<(int From, int To)>();
-        foreach (var start in starts)
+        foreach (var (start, length) in changes)
         {
             var first = LineOf(text, start);
-            var last = newLength > 0 ? LineOf(text, start + newLength - 1) : first;
+            var last = length > 0 ? LineOf(text, start + length - 1) : first;
             var (from, to) = (Math.Max(1, first - Around), Math.Max(1, Math.Min(lines.Length, last + Around)));
             if (regions.Count > 0 && from <= regions[^1].To + 1)
             {
@@ -180,7 +184,8 @@ internal static class EditReport
         }
 
         var where = folder.Length == 0 ? "the root" : folder;
-        var glob = (folder.Length == 0 ? "" : folder + "/") + "*" + extension;
+        // "./*.cs" is the root's files only: a glob without a folder would take every folder.
+        var glob = (folder.Length == 0 ? "./" : folder + "/") + "*" + extension;
         return $"\nThe same old text is also in {others.Count} other file(s) of {where}: {string.Join(", ", others.Take(MaxSiblings))}. "
             + $"If they need the same change, replace_in_files with glob {glob} does them all in one call.";
     }

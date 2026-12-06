@@ -105,7 +105,12 @@ public sealed class EditTool(IWorkspaceFiles files, SourceText? decoder = null) 
         var before = decoded.Text;
         // The decoded text has bare line feeds unless the file mixes endings; encoding puts the file's own endings back.
         var oldText = Eol(oldInput, decoded.LineEndings);
-        var newText = Eol(ToolInput.String(input, "new_string") ?? "", decoded.LineEndings);
+        if (ToolInput.String(input, "new_string") is not { } given)
+        {
+            return ToolOutcome.Error("new_string is required (an empty string removes the text)");
+        }
+
+        var newText = Eol(given, decoded.LineEndings);
         var count = Count(before, oldText);
         if (count == 0)
         {

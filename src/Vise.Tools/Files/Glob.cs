@@ -44,6 +44,12 @@ public static class Glob
     /// <summary>As ripgrep matches: a glob without a slash is matched against the file name in any folder.</summary>
     public static Func<string, bool> Matcher(string pattern)
     {
+        // "./x" anchors at the root: the files of the root itself, not a name in any folder.
+        if (pattern.StartsWith("./", StringComparison.Ordinal))
+        {
+            return ToRegex(pattern[2..]).IsMatch;
+        }
+
         var regex = ToRegex(pattern);
         return pattern.Contains('/', StringComparison.Ordinal)
             ? regex.IsMatch

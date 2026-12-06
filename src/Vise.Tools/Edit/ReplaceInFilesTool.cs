@@ -38,12 +38,19 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
 
     public Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
-        var oldText = ToolInput.RequiredString(input, "old_string");
-        var newText = ToolInput.String(input, "new_string") ?? "";
+        var asRegex = ToolInput.Bool(input, "regex");
+        if (ToolInput.String(input, "new_string") is not { } given)
+        {
+            return Task.FromResult(ToolOutcome.Error("new_string is required (an empty string removes the text)"));
+        }
+
+        // Files are read with bare line feeds: exact text is taken the same way.
+        var oldText = asRegex ? ToolInput.RequiredString(input, "old_string") : Lf(ToolInput.RequiredString(input, "old_string"));
+        var newText = asRegex ? given : Lf(given);
         Regex regex;
         try
         {
-            regex = new Regex(ToolInput.Bool(input, "regex") ? oldText : Regex.Escape(oldText), RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout);
+            regex = new Regex(asRegex ? oldText : Regex.Escape(oldText), RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexTimeout);
         }
         catch (ArgumentException e)
         {
@@ -51,7 +58,7 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
         }
 
         // Exact text is put in as given: $ in it is no group reference.
-        var replacement = ToolInput.Bool(input, "regex") ? newText : newText.Replace("$", "$$", StringComparison.Ordinal);
+        var replacement = asRegex ? newText : newText.Replace("$", "$$", StringComparison.Ordinal);
         var dryRun = ToolInput.Bool(input, "dry_run");
         var under = files.Normalize(ToolInput.String(input, "path"));
         if (under.Length > 0 && !files.DirectoryExists(under))
@@ -70,6 +77,7 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
         var snippets = new StringBuilder();
         var total = 0;
         var changed = 0;
+        var refused = 0;
         try
         {
             foreach (var path in targets)
@@ -106,13 +114,14 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
                     report.Append(path).Append(": not changed, ").Append(e.Message).Append('\n');
                     changed--;
                     total -= matches.Count;
+                    refused++;
                     continue;
                 }
 
                 report.Append(path).Append(": ").Append(matches.Count).Append(EditReport.Check(path, after)).Append('\n');
                 if (changed <= SnippetFiles)
                 {
-                    snippets.Append("--- ").Append(path).Append('\n').Append(EditReport.Snippet(after, Landed(matches, replacement), 1)).Append('\n');
+                    snippets.Append("--- ").Append(path).Append('\n').Append(EditReport.Snippet(after, Landed(matches, replacement))).Append('\n');
                 }
             }
         }
@@ -123,7 +132,9 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
 
         if (total == 0)
         {
-            return Task.FromResult(ToolOutcome.Ok($"old_string occurs in none of the {targets.Count} matching files"));
+            return refused > 0
+                ? Task.FromResult(ToolOutcome.Error($"nothing was changed: the text is in {refused} file(s) that could not be written\n{report}"))
+                : Task.FromResult(ToolOutcome.Ok($"old_string occurs in none of the {targets.Count} matching files"));
         }
 
         var head = dryRun
@@ -133,16 +144,19 @@ public sealed class ReplaceInFilesTool(IWorkspaceFiles files, SourceText? decode
     }
 
     // Where each replacement starts in the new text: matches shift by the length change of those before.
-    private static List<int> Landed(MatchCollection matches, string replacement)
+    private static List<(int Start, int Length)> Landed(MatchCollection matches, string replacement)
     {
-        var starts = new List<int>();
+        var changes = new List<(int, int)>();
         var shift = 0;
         foreach (Match match in matches)
         {
-            starts.Add(match.Index + shift);
-            shift += match.Result(replacement).Length - match.Length;
+            var length = match.Result(replacement).Length;
+            changes.Add((match.Index + shift, length));
+            shift += length - match.Length;
         }
 
-        return starts;
+        return changes;
     }
+
+    private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 }

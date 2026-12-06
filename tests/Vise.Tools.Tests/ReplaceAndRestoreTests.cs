@@ -126,6 +126,22 @@ public sealed class ReplaceAndRestoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Replace_in_files_needs_new_string_matches_crlf_files_and_shows_a_whole_multiline_change()
+    {
+        live.With("a.cs", "one\r\ntwo\r\nthree\r\n").With("sub/a.cs", "one\r\ntwo\r\n");
+        var (files, _) = Session();
+        var tool = new ReplaceInFilesTool(files);
+
+        var missing = await tool.InvokeAsync(new JsonObject { ["glob"] = "./*.cs", ["old_string"] = "one" }, Token);
+        var done = await tool.InvokeAsync(new JsonObject { ["glob"] = "./*.cs", ["old_string"] = "one\ntwo", ["new_string"] = "1\n2\n2.5" }, Token);
+
+        Assert.True(missing.IsError);
+        Assert.Equal("1\r\n2\r\n2.5\r\nthree\r\n", Read(files, "a.cs"));
+        Assert.Equal("one\r\ntwo\r\n", Read(files, "sub/a.cs"));
+        Assert.Contains("lines 1-4 now:\n1\t1\n2\t2\n3\t2.5\n4\tthree", done.Content);
+    }
+
+    [Fact]
     public async Task Replace_in_files_takes_text_as_it_is_by_default_and_keeps_to_the_path()
     {
         live.With("src/a.cs", "price(x) * $rate;\n").With("lib/a.cs", "price(x) * $rate;\n").With("src/conf.yaml", "rate: 1\n");
