@@ -110,6 +110,14 @@ export interface Collected {
 // Journals of the longest window stay in memory, so moving between windows does not read them again.
 const KEEP_DAYS = 14;
 
+/**
+ * A run lives while its process holds its lock file, which Vise deletes when it lets go: without the lock the run is
+ * over even when another process got its id since.
+ */
+export function runAlive(runFile: string, pid: number, isAlive: (pid: number) => boolean): boolean {
+  return fs.existsSync(runFile.replace(/\.run$/, '.lock')) && isAlive(pid);
+}
+
 export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -166,7 +174,7 @@ export class StateBuilder {
     const live = new Map<string, LiveEntry>();
     for (const item of snap.runs) {
       if (!item.value) continue;
-      const alive = this.isAlive(item.value.pid);
+      const alive = runAlive(item.file, item.value.pid, this.isAlive);
       for (const j of item.value.journals) live.set(pathKey(j), { run: item.value, alive });
     }
 
@@ -258,7 +266,7 @@ export class StateBuilder {
   /** Whether a live run file lists the journal and its process lives. */
   isLive(journal: string): boolean {
     for (const item of this.homeReader.read().runs) {
-      if (item.value && item.value.journals.some((j) => pathKey(j) === pathKey(journal))) return this.isAlive(item.value.pid);
+      if (item.value && item.value.journals.some((j) => pathKey(j) === pathKey(journal))) return runAlive(item.file, item.value.pid, this.isAlive);
     }
     return false;
   }
@@ -318,14 +326,15 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
   };
 }
 
-function projectRows(roots: string[], rows: RunRow[]): ProjectRow[] {
+export function projectRows(roots: string[], rows: RunRow[]): ProjectRow[] {
   const out = new Map<string, ProjectRow>();
   for (const root of roots) out.set(pathKey(root), { root, runs: 0, ok: 0, notOk: 0, running: 0, costUsd: 0, lastRun: null });
   for (const r of rows) {
     const p = out.get(pathKey(r.project));
     if (!p) continue;
     p.costUsd += r.costUsd;
-    if (r.round !== null) continue;
+    // A reviewer of a run is part of that run; one standing alone (vise review) is a run of its own.
+    if (r.parent !== null) continue;
     p.runs++;
     if (r.status === 'running') p.running++;
     else if (r.status === 'ended' && r.endStatus === 'ok') p.ok++;

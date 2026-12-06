@@ -7,6 +7,7 @@ import { parseJsonc, parseProviders } from '../contract.js';
 import { applyEvent, newSummary, parseEvent } from '../journal.js';
 import { allowedJournal } from '../runcard.js';
 import { localHost } from '../server.js';
+import { type RunRow, projectRows, runAlive } from '../state.js';
 import { NOW, ev } from './fixture.js';
 
 test('a provider named like a property of every object is counted like any other', () => {
@@ -52,4 +53,33 @@ test('a folder named like a journal is no journal', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a run whose lock is gone is over, even when its process id lives again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vise-runs-'));
+  try {
+    const run = path.join(dir, 'a.run');
+    fs.writeFileSync(run, '');
+
+    assert.equal(runAlive(run, 1, () => true), false);
+    fs.writeFileSync(path.join(dir, 'a.lock'), '');
+    assert.equal(runAlive(run, 1, () => true), true);
+    assert.equal(runAlive(run, 1, () => false), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a review standing alone counts as a run of its project; one under a run does not', () => {
+  const base = { project: 'C:/p', costUsd: 1, status: 'ended', endStatus: 'ok', start: NOW.toISOString() };
+  const rows = [
+    { ...base, journal: 'a', round: null, parent: null },
+    { ...base, journal: 'b', round: 1, parent: 'a' },
+    { ...base, journal: 'c', round: 1, parent: null },
+  ] as unknown as RunRow[];
+
+  const [p] = projectRows(['C:/p'], rows);
+
+  assert.equal(p.runs, 2);
+  assert.equal(p.costUsd, 3);
 });

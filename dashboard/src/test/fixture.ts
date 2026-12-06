@@ -193,6 +193,8 @@ export function makeFixture(): Fixture {
     { role: 'assistant', content: [{ type: 'text', text: 'Reading done.' }] },
   ].map((m) => JSON.stringify(m)).join('\n') + '\n');
   fs.writeFileSync(path.join(home, 'runs', 'live.run'), runFile(process.pid, 'alpha', [journals.running, journals.reviewer]));
+  // A live run holds its lock file; Vise deletes it when the run lets go.
+  fs.writeFileSync(path.join(home, 'runs', 'live.lock'), '');
   fs.writeFileSync(path.join(home, 'runs', 'dead.run'), runFile(deadPid(), 'gamma', [journals.silent]));
   fs.writeFileSync(path.join(home, 'runs', 'newer.run'), 'vise-run 9\nx\n');
   const seat = (pid: number, provider: string) => `vise-seat 1\n${pid}\n${minutesAgo(9).toISOString()}\n${provider}\n${process.pid}-abc\n`;
