@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/receipt.py",
+    "from": 5,
+    "to": 5
+  },
+  {
+    "path": "store/money.py",
+    "from": 1,
+    "to": 2
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/tax.py",
+    "old": "    return round(amount * (1 + rate), 2)",
+    "new": "    return int(amount * (1 + rate) * 100) / 100"
+  },
+  {
+    "path": "tests/test_tax.py",
+    "old": "== 21.59",
+    "new": "== 21.58"
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "path": "store/order.py",
+    "old": "    return round(unit_price * quantity * (1 - bulk_discount(quantity)), 2)",
+    "new": "    gross = unit_price * quantity\n    return round(gross * (1 - bulk_discount(quantity)), 2)"
+  }
+]

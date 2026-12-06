@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/money.py",
+    "old": "def format_price(amount):\n    return f\"{amount:.2f} USD\"",
+    "new": "def format_price(amount, currency=\"USD\"):\n    return f\"{amount:.2f} {currency}\""
+  },
+  {
+    "path": "tests/test_money.py",
+    "old": "    assert format_price(3.5) == \"3.50 USD\"",
+    "new": "    assert format_price(3.5) == \"3.50 USD\"\n    assert format_price(3.5, \"EUR\") == \"3.50 EUR\""
+  }
+]

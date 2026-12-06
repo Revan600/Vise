@@ -1,0 +1,7 @@
+[
+  {
+    "path": "store/cart.py",
+    "old": "        self.total += price\n",
+    "new": "        self.total += price\n\n    def remove(self, name):\n        self.items = [i for i in self.items if i[0] != name]\n"
+  }
+]

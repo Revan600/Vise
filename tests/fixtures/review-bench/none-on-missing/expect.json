@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/pricing.py",
+    "from": 5,
+    "to": 6
+  },
+  {
+    "path": "store/config.py",
+    "from": 8,
+    "to": 9
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "path": "store/refunds.py",
+    "old": "    if order[\"status\"] == \"shipped\":\n        return 0.0\n    if order[\"status\"] == \"cancelled\":\n        return order[\"total\"]\n    return 0.0",
+    "new": "    refundable = {\"cancelled\": 1.0, \"partial\": 0.5}\n    return order[\"total\"] * refundable.get(order[\"status\"], 1.0)"
+  }
+]

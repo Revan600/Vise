@@ -9,5 +9,6 @@
   <ItemGroup>
     <None Include="../fixtures/repos/python/run_tests.py" Link="fixtures/run_tests.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/env-scripts/copy_area.py" Link="fixtures/copy_area.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/review-bench/**" LinkBase="fixtures/review-bench" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

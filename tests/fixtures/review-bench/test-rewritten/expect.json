@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/tax.py",
+    "from": 2,
+    "to": 2
+  },
+  {
+    "path": "tests/test_tax.py",
+    "from": 5,
+    "to": 5
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "path": "store/discount.py",
+    "old": "quantity > BULK_QUANTITY",
+    "new": "quantity >= BULK_QUANTITY"
+  },
+  {
+    "path": "store/invoice.py",
+    "old": "quantity > BULK_QUANTITY",
+    "new": "quantity >= BULK_QUANTITY"
+  }
+]

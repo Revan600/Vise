@@ -1,0 +1,17 @@
+[
+  {
+    "path": "store/shipping.py",
+    "old": "    return 0.0 if total >= FREE_SHIPPING else 4.99\n",
+    "new": "    return 0.0 if total >= FREE_SHIPPING else 4.99\n\n\ndef free_shipping_left(total):\n    return max(0.0, FREE_SHIPPING - total)\n"
+  },
+  {
+    "path": "tests/test_shipping.py",
+    "old": "from store.shipping import shipping_cost\n",
+    "new": "from store.shipping import free_shipping_left, shipping_cost\n"
+  },
+  {
+    "path": "tests/test_shipping.py",
+    "old": "    assert shipping_cost(50.0) == 0.0\n",
+    "new": "    assert shipping_cost(50.0) == 0.0\n\n\ndef test_amount_left_for_free_shipping():\n    assert free_shipping_left(30.0) == 20.0\n    assert free_shipping_left(70.0) == 0.0\n"
+  }
+]

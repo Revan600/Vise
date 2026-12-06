@@ -1,0 +1,7 @@
+[
+  {
+    "path": "store/report.py",
+    "old": "    lines = [f\"{name}: {price:.2f}\" for name, price in items]\n",
+    "new": "    lines = [f\"{name}: {price:.2f}\" for name, price in items]\n    average = sum(price for _, price in items) / len(items)\n    lines.append(f\"average: {average:.2f}\")\n"
+  }
+]

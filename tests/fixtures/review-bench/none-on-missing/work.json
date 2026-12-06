@@ -1,0 +1,7 @@
+[
+  {
+    "path": "store/config.py",
+    "old": "    with open(path) as f:\n        return json.load(f)",
+    "new": "    try:\n        with open(path) as f:\n            return json.load(f)\n    except FileNotFoundError:\n        return None"
+  }
+]
