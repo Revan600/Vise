@@ -8,6 +8,7 @@ using Vise.Core.Agent;
 using Vise.Events.Runs;
 using Vise.Prompts;
 using Vise.Review;
+using Vise.Tools.Files;
 using Vise.Testing;
 
 namespace Vise.Cli.Running;
@@ -75,7 +76,8 @@ internal static class ImplementRun
         var context = opened.Tools;
         var code = opened.Code;
         var testRuns = new TestRunMemory();
-        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns));
+        var classes = new TestClassNames(code, [.. (config.Tests?.Files ?? []).Select(Glob.ToRegex)]);
+        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns, classes.Refusal));
         var prompts = new ProjectPrompts(project, config, runner);
         var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
 

@@ -44,6 +44,26 @@ public sealed class RunTestsToolTests : IDisposable
             Described(new RunTestsTool(Runner(environment, [], SelectionConfig.ClassNames), new FakeWorkChanges())));
     }
 
+    [Fact]
+    public async Task Where_the_runner_takes_only_classes_a_name_that_is_not_one_is_answered_before_anything_builds()
+    {
+        static string? Refusal(string name) => name.Contains('.') ? $"{name} is a test of {name[..name.IndexOf('.')]}" : null;
+        var classesOnly = new RecordingEnvironment(temp);
+        var any = new RecordingEnvironment(temp);
+
+        var refused = await new RunTestsTool(Runner(classesOnly, [], SelectionConfig.ClassNames), new FakeWorkChanges(), refusal: Refusal)
+            .InvokeAsync(new JsonObject { ["tests"] = new JsonArray("Plan", "Plan.Probe") }, Token);
+        var taken = await new RunTestsTool(Runner(classesOnly, [], SelectionConfig.ClassNames), new FakeWorkChanges(), refusal: Refusal)
+            .InvokeAsync(new JsonObject { ["tests"] = new JsonArray("Plan") }, Token);
+        await new RunTestsTool(Runner(any, []), new FakeWorkChanges(), refusal: Refusal).InvokeAsync(new JsonObject { ["tests"] = new JsonArray("Plan.Probe") }, Token);
+
+        Assert.True(refused.IsError);
+        Assert.Equal("RESULT: not run - the project's runner runs whole test classes: Plan.Probe is a test of Plan\n", refused.Content);
+        Assert.Equal(["test Plan"], classesOnly.Commands);
+        Assert.False(taken.IsError);
+        Assert.Equal(["test Plan.Probe"], any.Commands);
+    }
+
     [Theory]
     [InlineData("{}", "default", "test smoke")]
     [InlineData("""{"tests":["A","B"]}""", "default", "test A B")]

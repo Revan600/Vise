@@ -5,7 +5,11 @@ using Vise.Abstractions.Work;
 namespace Vise.Testing;
 
 /// <summary>Builds and runs tests on the agent's current work, in the project's environment.</summary>
-public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMemory? memory = null) : ITool
+/// <param name="refusal">
+/// Where the runner takes whole classes only: why a name is not a test class, with what to name instead, or null for one
+/// that is. Such a name is answered before anything builds.
+/// </param>
+public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMemory? memory = null, Func<string, string?>? refusal = null) : ITool
 {
     public const string Name = "run_tests";
 
@@ -39,6 +43,11 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMe
     public async Task<ToolOutcome> InvokeAsync(JsonObject input, CancellationToken cancellationToken)
     {
         var names = (input["tests"] as JsonArray)?.Select(n => n?.ToString() ?? "").Where(n => n.Length > 0).ToList() ?? [];
+        if (runner.WholeClasses && refusal is not null && names.Select(refusal).OfType<string>().ToList() is { Count: > 0 } refused)
+        {
+            return ToolOutcome.Error($"RESULT: not run - the project's runner runs whole test classes: {string.Join("; ", refused)}\n");
+        }
+
         var changes = work.PendingChanges();
         var run = await runner.RunAsync(changes, names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
         var text = TestRunText.Format(run) + TestRunText.Adopted(run, work);
