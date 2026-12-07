@@ -60,9 +60,9 @@ public sealed class AgentLoop(
         {
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
             {
-                if (trimmed.Raised is { } raised)
+                if (trimmed.Note is { } note)
                 {
-                    events.Write(new RunNote(time.GetUtcNow(), raised));
+                    events.Write(new RunNote(time.GetUtcNow(), note));
                 }
 
                 if (trimmed.Results > 0)
@@ -80,6 +80,7 @@ public sealed class AgentLoop(
             Progress = new LoopProgress(step, usage, cost);
             var u = reply.Usage;
             promptTokens = u.Input + u.CacheRead + u.CacheWrite;
+            trimmer?.Priced(u, reply.CostUsd);
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
                 reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
             Keep(new ChatMessage(ChatRole.Assistant, reply.Content));

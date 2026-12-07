@@ -48,7 +48,7 @@ Three files, all JSON with comments and trailing commas allowed; property names 
 | `prompts.preloadMapCommonNames` | `3` | A name defined in more places than this is too common for the map to follow; `0` follows every name. |
 | `prompts.terse` | `false` | Ask the model to keep its private reasoning short. |
 | `prompts.batchNudge` | `false` | Remind the model to batch reads, greps and edits after single calls in a row. |
-| `history.trim` | `true` | Old tool results become stubs once a prompt reaches `triggerTokens` (180000), keeping the newest `keepTokens` (40000). |
+| `history.trim` | `true` | Old tool results become stubs, keeping the newest `keepTokens` (40000). When the replies carry costs, a trim is made once the cache has carried the results it removes for more than resending the rest costs; without costs, once a prompt reaches `triggerTokens` (180000). |
 | `tools.disable` | `[]` | Built-in tools to leave out; a project tool of `.vise/tools/<name>.json` may take a freed name. |
 | `tools.describe.<tool>` | | `description` replaces a tool's description, `note` is appended to it. |
 | `tools.grep` | | `maxPerFile` (20), `budgetChars` (8000), `maxContext` (20), `maxLineChars` (300), `symbolCards` (`true`), `cardUses`, `cardMentions`, and `annotate` rules that name the block a match stands in. |

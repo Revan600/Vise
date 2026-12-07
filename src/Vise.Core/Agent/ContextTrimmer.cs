@@ -1,27 +1,34 @@
 using System.Globalization;
 using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Models;
 
 namespace Vise.Core.Agent;
 
-/// <param name="TriggerTokens">The prompt size at which old results are trimmed.</param>
+/// <param name="TriggerTokens">The prompt size at which old results are trimmed while the prices are unknown.</param>
 /// <param name="KeepTokens">The newest tool results kept whole, in tokens.</param>
 /// <param name="MinTokens">A trim that frees less is not made (the provider's cache breaks for little); 0 is half the trigger.</param>
 public sealed record TrimSettings(long TriggerTokens = 180_000, long KeepTokens = 40_000, long MinTokens = 0);
 
-/// <summary>What one look at the prompt did: results trimmed (0: none) and, when it backed off, why.</summary>
-public sealed record TrimOutcome(int Results, long PromptTokens, long FreedTokens, string? Raised)
+/// <summary>What one look at the prompt did: results trimmed (0: none) and a note on why it trimmed or backed off.</summary>
+public sealed record TrimOutcome(int Results, long PromptTokens, long FreedTokens, string? Note)
 {
-    public string Text => Results == 0 ? Raised ?? ""
+    public string Text => Results == 0 ? Note ?? ""
         : string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{(Raised is null ? "" : Raised + "; ")}trimmed {Results} old tool result(s) at {PromptTokens} prompt tokens, about {FreedTokens} tokens freed");
+            $"{(Note is null ? "" : Note + "; ")}trimmed {Results} old tool result(s) at {PromptTokens} prompt tokens, about {FreedTokens} tokens freed");
 }
 
 /// <summary>
-/// Keeps a long run's prompt in bounds. When it reaches the trigger, the results of old calls that give the same answer
-/// again (read-only tools) become a one-line stub naming the call, an old test run keeps only its verdict lines, and
-/// everything newer than the kept tokens stays whole; what changed the work (edits, snapshots) always stays. A result the
-/// model fetches again after a trim is never trimmed again; when much of one trim comes back, the trigger doubles, so
-/// trimming backs off instead of capping the context.
+/// Keeps a long run's prompt in bounds. A trim turns the results of old calls that give the same answer again (read-only
+/// tools) into a one-line stub naming the call, keeps only the verdict lines of an old test run, and leaves whole
+/// everything newer than the kept tokens and what changed the work (edits, snapshots). A result the model fetches again
+/// after a trim is never trimmed again.
+/// <para>
+/// A trim costs money too: the provider's cache breaks at the first changed message, and everything after it is sent
+/// anew. Once the replies' costs tell what a cached token costs against a new one, a trim is made when the cache has
+/// already carried the results it would remove for more than that resend costs (the rent-or-buy rule: keeping them is
+/// rent paid each step, the trim a one-time buy). While the prices are unknown, a trim is made when the prompt reaches the trigger, and when much of one trim comes back, the
+/// trigger doubles, so trimming backs off instead of capping the context.
+/// </para>
 /// </summary>
 public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> reproducible)
 {
@@ -34,6 +41,11 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     // Characters a token holds, about, for a conversation the provider has not measured yet.
     private const int CharsPerToken = 4;
 
+    // The rent paid must exceed the resend this many times. 1 is the textbook break-even; on four recorded 80 to 127 step
+    // runs replayed at a 50x and a 10x cache discount, 1 trimmed one run 12 steps before its end at a loss, while every
+    // factor from 1.2 to 1.75 trimmed none at 50x at a loss and kept the whole saving at 10x and 4x.
+    private const double RentFactor = 1.5;
+
     private readonly HashSet<string> everElided = new(StringComparer.Ordinal);
     private readonly HashSet<string> lastCycle = new(StringComparer.Ordinal);
     private readonly HashSet<string> cameBack = new(StringComparer.Ordinal);
@@ -41,6 +53,11 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     private long trigger = settings.TriggerTokens;
     private long min = settings.MinTokens > 0 ? settings.MinTokens : settings.TriggerTokens / 2;
     private long lastCheck;
+    private readonly CachePriceFit prices = new();
+    private bool priced;
+
+    // Token-steps: the trimmable tokens the cache has carried at each look since the last trim.
+    private long rent;
 
     /// <summary>A call the model makes: one that asks again for an elided result keeps its new result whole.</summary>
     public void Called(ToolUseBlock call)
@@ -56,33 +73,97 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         }
     }
 
+    /// <summary>A reply's tokens and what it cost: from these the trimmer learns what a cached token costs.</summary>
+    public void Priced(TokenUsage usage, double? costUsd) => prices.Add(usage, costUsd);
+
     /// <summary>The prompt size of a conversation the provider has not measured (a saved one taken up again).</summary>
     public static long Estimate(IReadOnlyList<ChatMessage> messages, long fixedChars) => (Chars(messages) + fixedChars) / CharsPerToken;
 
-    /// <summary>Trims before a request when the last prompt reached the trigger; returns what it did, or null.</summary>
+    /// <summary>Trims before a request when it pays, or the last prompt reached the trigger; returns what it did, or null.</summary>
     /// <param name="promptTokens">The tokens of the last prompt (new, cached and cache-written).</param>
     /// <param name="fixedChars">The system prompt and tool schemas, which the prompt carries besides the messages.</param>
     public TrimOutcome? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
     {
-        if (promptTokens < trigger || promptTokens - lastCheck < min)
+        var ratio = prices.Ratio;
+        string? note = null;
+        if (ratio is { } known && !priced)
         {
-            return null;
+            priced = true;
+            note = string.Create(CultureInfo.InvariantCulture,
+                $"trimming by price: a cached prompt token costs 1/{known:0.#} of a new one, fitted from {prices.Replies} replies");
         }
 
-        string? raised = null;
-        if (lastCycle.Count > 0 && cameBack.Count * 5 > lastCycle.Count * 2)
+        if (ratio is null)
         {
-            raised = $"trim trigger raised from {trigger} to {trigger * 2} tokens: {cameBack.Count} of {lastCycle.Count} trimmed results were fetched again";
-            trigger *= 2;
-            min = settings.MinTokens > 0 ? settings.MinTokens : trigger / 2;
-            lastCycle.Clear();
-            cameBack.Clear();
-            if (promptTokens < trigger)
+            if (promptTokens < trigger || promptTokens - lastCheck < min)
             {
-                return new TrimOutcome(0, promptTokens, 0, raised);
+                return null;
+            }
+
+            if (lastCycle.Count > 0 && cameBack.Count * 5 > lastCycle.Count * 2)
+            {
+                note = $"trim trigger raised from {trigger} to {trigger * 2} tokens: {cameBack.Count} of {lastCycle.Count} trimmed results were fetched again";
+                trigger *= 2;
+                min = settings.MinTokens > 0 ? settings.MinTokens : trigger / 2;
+                lastCycle.Clear();
+                cameBack.Clear();
+                if (promptTokens < trigger)
+                {
+                    return new TrimOutcome(0, promptTokens, 0, note);
+                }
             }
         }
 
+        var cut = Cut(messages, promptTokens, fixedChars);
+        if (cut.Elided == 0 || cut.Freed <= 0)
+        {
+            lastCheck = promptTokens;
+            return Noted(note, promptTokens);
+        }
+
+        if (ratio is { } r)
+        {
+            // Keeping the results costs their tokens at the cached price each step; the trim costs the kept tokens after
+            // the first changed message at the new price instead of the cached one, once.
+            rent += cut.Freed;
+            if (rent < RentFactor * cut.Kept * (r - 1))
+            {
+                return Noted(note, promptTokens);
+            }
+
+            note = Join(note, string.Create(CultureInfo.InvariantCulture,
+                $"trimmed by price: the cache carried {rent} token-steps of these results, over {RentFactor} times the {cut.Kept} tokens sent anew at {r:0.#}x"));
+        }
+        else if (cut.Freed < min)
+        {
+            lastCheck = promptTokens;
+            return Noted(note, promptTokens);
+        }
+
+        messages.Clear();
+        messages.AddRange(cut.Trial);
+        lastCheck = 0;
+        rent = 0;
+        lastCycle.Clear();
+        cameBack.Clear();
+        foreach (var key in cut.Keys)
+        {
+            lastCycle.Add(key);
+            everElided.Add(key);
+        }
+
+        return new TrimOutcome(cut.Elided, promptTokens, cut.Freed, note);
+    }
+
+    private static TrimOutcome? Noted(string? note, long promptTokens) => note is null ? null : new TrimOutcome(0, promptTokens, 0, note);
+
+    private static string Join(string? first, string second) => first is null ? second : first + "; " + second;
+
+    // The trimmed copy of the conversation: what it frees, and the tokens after its first change, which the cache loses.
+    private sealed record Trimmed(List<ChatMessage> Trial, List<string> Keys, int Elided, long Freed, long Kept);
+
+    private Trimmed Cut(List<ChatMessage> messages, long promptTokens, long fixedChars)
+    {
         var before = Chars(messages);
         var perChar = (double)promptTokens / Math.Max(1, before + fixedChars);
         var keepFrom = KeepFrom(messages, settings.KeepTokens, perChar);
@@ -95,6 +176,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         var trial = new List<ChatMessage>(messages);
         var keys = new List<string>();
         var elided = 0;
+        var first = -1;
         for (var i = 0; i < keepFrom; i++)
         {
             if (trial[i].Role != ChatRole.User || !trial[i].Content.OfType<ToolResultBlock>().Any())
@@ -132,28 +214,13 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             if (changed)
             {
                 trial[i] = trial[i] with { Content = blocks };
+                first = first < 0 ? i : first;
             }
         }
 
         var freed = (long)((before - Chars(trial)) * perChar);
-        if (elided == 0 || freed < min)
-        {
-            lastCheck = promptTokens;
-            return raised is null ? null : new TrimOutcome(0, promptTokens, 0, raised);
-        }
-
-        messages.Clear();
-        messages.AddRange(trial);
-        lastCheck = 0;
-        lastCycle.Clear();
-        cameBack.Clear();
-        foreach (var key in keys)
-        {
-            lastCycle.Add(key);
-            everElided.Add(key);
-        }
-
-        return new TrimOutcome(elided, promptTokens, freed, raised);
+        var kept = first < 0 ? 0 : (long)(Chars(trial.Skip(first).ToList()) * perChar);
+        return new Trimmed(trial, keys, elided, freed, kept);
     }
 
     // The newest results message is always kept, then older ones while their results stay within the kept tokens.

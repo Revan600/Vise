@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Conversation;
+using Vise.Abstractions.Models;
 using Vise.Core.Agent;
 
 namespace Vise.Core.Tests;
@@ -91,7 +92,7 @@ public sealed class ContextTrimmerTests
         var outcome = trimmer.Trim(messages, 1500, 0)!;
 
         Assert.Equal(0, outcome.Results);
-        Assert.Equal("trim trigger raised from 1000 to 2000 tokens: 1 of 1 trimmed results were fetched again", outcome.Raised);
+        Assert.Equal("trim trigger raised from 1000 to 2000 tokens: 1 of 1 trimmed results were fetched again", outcome.Note);
     }
 
     [Fact]
@@ -101,5 +102,82 @@ public sealed class ContextTrimmerTests
 
         Assert.Null(Trimmer(min: 50_000).Trim(messages, 60_000, 0));
         Assert.Equal(Big, Result(messages, "1"));
+    }
+
+    // Like a long run before its first trim: 100k chars of old reads would go, 140k after them (an edit result and the
+    // newest read) would be sent anew; at about one token per char.
+    private static List<ChatMessage> OldReadsBeforeAnEdit() => Conversation(
+        (Call("1", "read", "a.cs"), new string('a', 25_000)),
+        (Call("2", "read", "b.cs"), new string('b', 25_000)),
+        (Call("3", "read", "c.cs"), new string('c', 25_000)),
+        (Call("4", "grep", "d"), new string('d', 25_000)),
+        (Call("5", "edit", "a.cs"), new string('e', 35_000)),
+        (Call("6", "read", "e.cs"), new string('f', 105_000)));
+
+    // Three replies billed at these USD per million: new input, cache read, output.
+    private static ContextTrimmer Priced(double miss, double cache)
+    {
+        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1), ReadOnly.Contains);
+        foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
+        {
+            trimmer.Priced(u, (u.Input * miss + u.CacheRead * cache + u.Output * 0.3) / 1e6);
+        }
+
+        return trimmer;
+    }
+
+    // The step of the first trim over 60 looks at the same prompt, or 0.
+    private static int FirstTrim(ContextTrimmer trimmer, List<ChatMessage> messages)
+    {
+        for (var step = 1; step <= 60; step++)
+        {
+            if (trimmer.Trim(messages, 240_000, 0) is { Results: > 0 })
+            {
+                return step;
+            }
+        }
+
+        return 0;
+    }
+
+    [Fact]
+    public void With_cache_reads_fifty_times_cheaper_old_results_stay_while_the_cache_carries_them_for_less_than_a_resend()
+    {
+        var messages = OldReadsBeforeAnEdit();
+
+        Assert.Equal(0, FirstTrim(Priced(0.075, 0.0015), messages));
+        Assert.Equal(new string('a', 25_000), Result(messages, "1"));
+    }
+
+    [Fact]
+    public void With_cache_reads_ten_times_cheaper_old_results_go_once_the_cache_has_cost_more_than_a_resend()
+    {
+        var messages = OldReadsBeforeAnEdit();
+
+        // Each look the cache carries about 100k trimmable tokens; the resend is 140k tokens at 9 cached prices.
+        var step = FirstTrim(Priced(0.015, 0.0015), messages);
+
+        Assert.InRange(step, 15, 25);
+        Assert.StartsWith("[result elided", Result(messages, "1"), StringComparison.Ordinal);
+        Assert.Equal(new string('e', 35_000), Result(messages, "5"));
+    }
+
+    [Fact]
+    public void The_first_look_with_known_prices_says_what_a_cached_token_costs()
+    {
+        var outcome = Priced(0.075, 0.0015).Trim(Conversation((Call("1", "read", "a.cs"), "short")), 10, 0)!;
+
+        Assert.Equal(0, outcome.Results);
+        Assert.Equal("trimming by price: a cached prompt token costs 1/50 of a new one, fitted from 3 replies", outcome.Note);
+    }
+
+    [Fact]
+    public void Replies_without_a_cost_leave_trimming_to_the_trigger()
+    {
+        var trimmer = Trimmer();
+        trimmer.Priced(new TokenUsage(100, 20_000, 0, 200, 0), null);
+        var messages = OldReadsBeforeAnEdit();
+
+        Assert.Equal(4, trimmer.Trim(messages, 240_000, 0)!.Results);
     }
 }

@@ -51,11 +51,12 @@ public sealed record HistoryConfig
     /// <summary>Trim at all; off sends the whole conversation every time.</summary>
     public bool Trim { get; set; } = true;
 
+    /// <summary>The prompt size that starts a trim while the replies carry no prices; with prices, a trim is made when it pays.</summary>
     public long TriggerTokens { get; set; } = 180_000;
 
     public long KeepTokens { get; set; } = 40_000;
 
-    /// <summary>The least a trim must free; 0 is half the trigger.</summary>
+    /// <summary>The least a trim must free while trimming by the trigger; 0 is half the trigger.</summary>
     public long MinTokens { get; set; }
 }
 
