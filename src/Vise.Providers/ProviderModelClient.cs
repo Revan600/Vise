@@ -15,6 +15,8 @@ internal sealed class ProviderModelClient(ProviderSettings settings, string apiK
 
     public long WindowTokens => settings.WindowTokens;
 
+    public long MaxOutputTokens => settings.MaxTokens;
+
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
         var body = wire.BuildRequest(request, settings);

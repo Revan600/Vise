@@ -15,6 +15,8 @@ internal sealed class RateLimitedModelClient(IModelClient inner, RateLimiter lim
 
     public long WindowTokens => inner.WindowTokens;
 
+    public long MaxOutputTokens => inner.MaxOutputTokens;
+
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
         var reservation = await limiter.ReserveAsync(Estimate(request), cancellationToken);

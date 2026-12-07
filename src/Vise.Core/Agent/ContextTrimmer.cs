@@ -62,6 +62,9 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     // Token-steps: the trimmable tokens the cache has carried at each look since the last trim.
     private long rent;
 
+    // A window a provider named when it refused a prompt as too long; 0 none.
+    private long learned;
+
     /// <summary>A call the model makes: one that asks again for an elided result keeps its new result whole.</summary>
     public void Called(ToolUseBlock call)
     {
@@ -119,7 +122,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             }
         }
 
-        var cut = Cut(messages, promptTokens, fixedChars);
+        var cut = Cut(messages, promptTokens, fixedChars, settings.KeepTokens);
         if (cut.Elided == 0 || cut.Freed <= 0)
         {
             lastCheck = promptTokens;
@@ -149,6 +152,78 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             return Noted(note, promptTokens);
         }
 
+        Apply(messages, cut);
+        return new TrimOutcome(cut.Elided, promptTokens, cut.Freed, note);
+    }
+
+    /// <summary>
+    /// The provider refused the prompt as over its window: old results go whatever it costs, the kept ones too when that
+    /// is not enough, and the newest result is cut last, until the prompt is within <paramref name="limit"/>. A window
+    /// the provider named holds for the rest of the run. Null when nothing could go.
+    /// </summary>
+    /// <param name="promptTokens">The refused prompt's tokens, as well as they are known.</param>
+    /// <param name="window">The window the provider named, if it named one.</param>
+    public TrimOutcome? Fit(List<ChatMessage> messages, long promptTokens, long fixedChars, long limit, long? window)
+    {
+        if (window is > 0 and var named)
+        {
+            learned = learned > 0 ? Math.Min(learned, named) : named;
+        }
+
+        var elided = 0;
+        var freed = 0L;
+        foreach (var keep in (ReadOnlySpan<long>)[settings.KeepTokens, 0])
+        {
+            if (promptTokens - freed <= limit)
+            {
+                break;
+            }
+
+            var cut = Cut(messages, promptTokens - freed, fixedChars, keep);
+            if (cut.Elided > 0 && cut.Freed > 0)
+            {
+                Apply(messages, cut);
+                elided += cut.Elided;
+                freed += cut.Freed;
+            }
+        }
+
+        if (promptTokens - freed > limit && CutNewest(messages, promptTokens - freed, fixedChars, promptTokens - freed - limit) is > 0 and var cutNewest)
+        {
+            elided++;
+            freed += cutNewest;
+        }
+
+        return freed <= 0 ? null : new TrimOutcome(elided, promptTokens, freed, string.Create(CultureInfo.InvariantCulture,
+            $"the prompt was over the context window{(window is { } w ? $" of {w} tokens" : "")}: cut to about {promptTokens - freed} tokens to fit {limit}"));
+    }
+
+    // The newest results lose the end of their largest result, enough to free about `tokens`; the tokens it freed.
+    private static long CutNewest(List<ChatMessage> messages, long promptTokens, long fixedChars, long tokens)
+    {
+        var perChar = (double)promptTokens / Math.Max(1, Chars(messages) + fixedChars);
+        var index = messages.FindLastIndex(m => m.Role == ChatRole.User && m.Content.OfType<ToolResultBlock>().Any());
+        if (index < 0)
+        {
+            return 0;
+        }
+
+        var largest = messages[index].Content.OfType<ToolResultBlock>().MaxBy(r => r.Content.Length)!;
+        var drop = Math.Min(largest.Content.Length, (int)Math.Ceiling(tokens / Math.Max(perChar, double.Epsilon)) + CutNote.Length);
+        if (drop <= CutNote.Length)
+        {
+            return 0;
+        }
+
+        var kept = largest with { Content = largest.Content[..(largest.Content.Length - drop)] + CutNote };
+        messages[index] = messages[index] with { Content = [.. messages[index].Content.Select(b => ReferenceEquals(b, largest) ? kept : b)] };
+        return (long)((drop - CutNote.Length) * perChar);
+    }
+
+    private const string CutNote = "\n[the rest of this result was cut to fit the model's context window]";
+
+    private void Apply(List<ChatMessage> messages, Trimmed cut)
+    {
         messages.Clear();
         messages.AddRange(cut.Trial);
         lastCheck = 0;
@@ -160,8 +235,6 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
             lastCycle.Add(key);
             everElided.Add(key);
         }
-
-        return new TrimOutcome(cut.Elided, promptTokens, cut.Freed, note);
     }
 
     /// <summary>Why a run cannot start with this window: the kept results alone would fill it, and every step would trim.</summary>
@@ -169,11 +242,16 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         ? $"the context window of {provider} ({window} tokens) is not larger than history.keepTokens ({settings.KeepTokens}); lower keepTokens for this model"
         : null;
 
-    /// <summary>The window a trim must keep the prompt within: the smaller of the model's and the project's limit, 0 when neither is known.</summary>
+    /// <summary>The window a trim must keep the prompt within: the smallest of the model's, the project's limit and one a provider named; 0 when none is known.</summary>
     public long Window()
     {
-        var model = modelWindow?.Invoke() ?? 0;
-        return model > 0 && settings.WindowTokens > 0 ? Math.Min(model, settings.WindowTokens) : Math.Max(model, settings.WindowTokens);
+        long smallest = 0;
+        foreach (var known in (ReadOnlySpan<long>)[modelWindow?.Invoke() ?? 0, settings.WindowTokens, learned])
+        {
+            smallest = known > 0 && (smallest == 0 || known < smallest) ? known : smallest;
+        }
+
+        return smallest;
     }
 
     private static TrimOutcome? Noted(string? note, long promptTokens) => note is null ? null : new TrimOutcome(0, promptTokens, 0, note);
@@ -183,11 +261,11 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     // The trimmed copy of the conversation: what it frees, and the tokens after its first change, which the cache loses.
     private sealed record Trimmed(List<ChatMessage> Trial, List<string> Keys, int Elided, long Freed, long Kept);
 
-    private Trimmed Cut(List<ChatMessage> messages, long promptTokens, long fixedChars)
+    private Trimmed Cut(List<ChatMessage> messages, long promptTokens, long fixedChars, long keepTokens)
     {
         var before = Chars(messages);
         var perChar = (double)promptTokens / Math.Max(1, before + fixedChars);
-        var keepFrom = KeepFrom(messages, settings.KeepTokens, perChar);
+        var keepFrom = KeepFrom(messages, keepTokens, perChar);
         var names = new Dictionary<string, ToolUseBlock>(StringComparer.Ordinal);
         foreach (var call in messages.Where(m => m.Role == ChatRole.Assistant).SelectMany(m => m.Content.OfType<ToolUseBlock>()))
         {

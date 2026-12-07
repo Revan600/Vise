@@ -174,6 +174,33 @@ public sealed class ContextTrimmerTests
     }
 
     [Fact]
+    public void A_refused_prompt_loses_old_results_then_the_end_of_the_newest_and_the_named_window_stays()
+    {
+        // 240,000 characters at 60,000 tokens: the old reads free 25,000, the edit stays, the newest read gives the rest.
+        var trimmer = Trimmer();
+        var messages = OldReadsBeforeAnEdit();
+
+        var outcome = trimmer.Fit(messages, 60_000, 0, 20_000, 30_000)!;
+
+        Assert.Equal(5, outcome.Results);
+        Assert.InRange(60_000 - outcome.FreedTokens, 19_000, 20_000);
+        Assert.StartsWith("[result elided", Result(messages, "1"), StringComparison.Ordinal);
+        Assert.Equal(new string('e', 35_000), Result(messages, "5"));
+        Assert.EndsWith("\n[the rest of this result was cut to fit the model's context window]", Result(messages, "6"), StringComparison.Ordinal);
+        Assert.StartsWith("the prompt was over the context window of 30000 tokens", outcome.Note, StringComparison.Ordinal);
+        Assert.Equal(30_000, trimmer.Window());
+    }
+
+    [Fact]
+    public void A_prompt_already_within_the_limit_has_nothing_to_fit()
+    {
+        var messages = OldReadsBeforeAnEdit();
+
+        Assert.Null(Trimmer().Fit(messages, 60_000, 0, 61_000, null));
+        Assert.Equal(new string('a', 25_000), Result(messages, "1"));
+    }
+
+    [Fact]
     public void The_model_window_is_asked_at_every_look_and_the_smaller_of_it_and_the_project_limit_holds()
     {
         long model = 0;

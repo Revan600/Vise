@@ -68,6 +68,27 @@ public sealed class AgentLoop(
         var unreported = 0;
         memory.Forget();
         memory.Keep(shown ?? []);
+
+        // The limit is the window the provider named less the room an answer takes; without one, the last prompt that
+        // went through (with its answer) is known to fit. Null when the conversation now fits, else why it cannot.
+        string? Fit(ProviderException overflow, int step)
+        {
+            var fitter = trimmer ?? new ContextTrimmer(new TrimSettings(), name => tools.Find(name)?.Access == ToolAccess.Read);
+            var limit = overflow.ContextWindow is { } window ? window - model.MaxOutputTokens : promptTokens;
+            // The provider counted it over the limit, whatever the estimate of four characters a token says.
+            var refused = Math.Max(Math.Max(promptTokens, ContextTrimmer.Estimate(messages, fixedChars)), limit + 1);
+            if (limit <= 0 || fitter.Fit(messages, refused, fixedChars, limit, overflow.ContextWindow) is not { } fitted)
+            {
+                return $"the prompt (about {refused} tokens) is over the model's context window and nothing is left to shrink: {overflow.Message}";
+            }
+
+            memory.Forget();
+            events.Write(new RunWarning(time.GetUtcNow(), fitted.Note!));
+            events.Write(new ContextTrimmed(time.GetUtcNow(), step, fitted.Results, fitted.PromptTokens, fitted.FreedTokens));
+            promptTokens = refused - fitted.FreedTokens;
+            return null;
+        }
+
         for (var step = 1; ; step++)
         {
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
@@ -86,7 +107,29 @@ public sealed class AgentLoop(
             }
 
             var watch = Stopwatch.StartNew();
-            var reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
+            ModelResponse reply;
+            try
+            {
+                reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
+            }
+            catch (ProviderException e) when (e.Failure == ProviderFailure.ContextTooLong)
+            {
+                // Over the window: shrink to fit and ask once more; a second refusal, or nothing to shrink, ends the run.
+                if (Fit(e, step) is { } refused)
+                {
+                    return new AgentResult(AgentStatus.Failed, refused, step, usage, cost);
+                }
+
+                try
+                {
+                    reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
+                }
+                catch (ProviderException again) when (again.Failure == ProviderFailure.ContextTooLong)
+                {
+                    return new AgentResult(AgentStatus.Failed, $"the prompt is still over the model's context window after shrinking it: {again.Message}", step, usage, cost);
+                }
+            }
+
             usage = Add(usage, reply.Usage);
             cost += reply.CostUsd ?? 0;
             Progress = new LoopProgress(step, usage, cost);

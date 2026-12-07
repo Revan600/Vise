@@ -79,6 +79,64 @@ public class AgentLoopTests
         Assert.Contains(journal.Events, e => e is FinalAnswer { Text: "answer" });
     }
 
+    // Three reads of 20,000 characters (about 5,000 tokens each), then the provider refuses the prompt as over a window
+    // of 9,000 tokens once (or every time from then on).
+    private static (ScriptedModel Model, Tools Tools) Overflowing(bool every = false)
+    {
+        var model = new ScriptedModel(
+            Calls(new ToolUseBlock("c1", "look", [])), Calls(new ToolUseBlock("c2", "look", [])), Calls(new ToolUseBlock("c3", "look", [])),
+            Says("STATUS: done"), Says("STATUS: done"));
+        model.BeforeRequest = n =>
+        {
+            if (n == 4 || (every && n > 4))
+            {
+                throw new ProviderException("p: HTTP 400 maximum context length is 9000 tokens", ProviderFailure.ContextTooLong) { ContextWindow = 9_000 };
+            }
+        };
+        // Each read answers differently, so none is a repeat the loop would point back to.
+        var reads = 0;
+        return (model, new Tools(new ScriptedTool("look", ToolAccess.Read, _ => new string((char)('a' + reads++), 20_000))));
+    }
+
+    [Fact]
+    public async Task A_prompt_over_the_window_is_shrunk_to_fit_and_sent_once_more()
+    {
+        var (model, tools) = Overflowing();
+        var journal = new Journal();
+
+        var result = await new AgentLoop(model, tools, journal, TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal((AgentStatus.Ok, "STATUS: done"), (result.Status, result.Text));
+        var retried = model.Requests[4].Messages;
+        Assert.StartsWith("[result elided", retried.SelectMany(m => m.Content).OfType<ToolResultBlock>().First().Content, StringComparison.Ordinal);
+        Assert.Equal(new string('c', 20_000), retried.SelectMany(m => m.Content).OfType<ToolResultBlock>().Last().Content);
+        Assert.Contains(journal.Events, e => e is RunWarning w && w.Text.StartsWith("the prompt was over the context window of 9000 tokens", StringComparison.Ordinal));
+        Assert.Contains(journal.Events, e => e is ContextTrimmed { Step: 4 });
+    }
+
+    [Fact]
+    public async Task A_prompt_still_over_the_window_after_shrinking_ends_the_run_with_the_reason()
+    {
+        var (model, tools) = Overflowing(every: true);
+
+        var result = await new AgentLoop(model, tools, new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentStatus.Failed, result.Status);
+        Assert.StartsWith("the prompt is still over the model's context window after shrinking it", result.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_first_prompt_over_the_window_has_nothing_to_shrink()
+    {
+        var model = new ScriptedModel(Says("STATUS: done"));
+        model.BeforeRequest = _ => throw new ProviderException("p: HTTP 413 context length exceeded", ProviderFailure.ContextTooLong);
+
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), new Journal(), TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentStatus.Failed, result.Status);
+        Assert.Contains("nothing is left to shrink", result.Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_answer_without_a_report_goes_back_until_the_report_comes()
     {

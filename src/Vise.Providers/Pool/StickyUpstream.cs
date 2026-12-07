@@ -33,6 +33,8 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
 
     public string Model => settings.Model;
 
+    public long MaxOutputTokens => settings.MaxTokens;
+
     public long WindowTokens
     {
         get
