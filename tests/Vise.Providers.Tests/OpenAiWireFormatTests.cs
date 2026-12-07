@@ -116,6 +116,17 @@ public class OpenAiWireFormatTests
         Assert.Null(wire.ParseResponse(body).CostUsd);
     }
 
+    [Theory]
+    [InlineData("""{"prompt_tokens":1000,"input_tokens_details":{"cache_hit_tokens":700}}""", 700)]
+    [InlineData("""{"prompt_tokens":1000,"details":{"cache_creation_tokens":300,"inner":{"cached":600}}}""", 600)]
+    [InlineData("""{"prompt_tokens":1000,"details":{"cache_write_tokens":300}}""", 0)]
+    public void Cached_tokens_under_another_name_are_found_at_any_depth_but_never_cache_writes(string usage, long cached)
+    {
+        var body = JsonNode.Parse("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],"usage":""" + usage + "}")!.AsObject();
+
+        Assert.Equal(cached, wire.ParseResponse(body).Usage.CacheRead);
+    }
+
     [Fact]
     public void Response_subtracts_cached_tokens_and_keeps_cost_and_upstream()
     {

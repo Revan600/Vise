@@ -257,6 +257,12 @@ internal sealed class OpenAiWireFormat : IWireFormat
             return hit;
         }
 
+        return CachedAnywhere(usage);
+    }
+
+    // A cached-token count under another name, at any depth: the first number whose name says cache (not a cache write).
+    private static long CachedAnywhere(JsonObject usage)
+    {
         foreach (var (name, value) in usage)
         {
             if (value is JsonValue && name.Contains("cache", StringComparison.OrdinalIgnoreCase)
@@ -264,6 +270,11 @@ internal sealed class OpenAiWireFormat : IWireFormat
                 && Json.Long(usage, name) is > 0 and var any)
             {
                 return any;
+            }
+
+            if (value is JsonObject inner && CachedAnywhere(inner) is > 0 and var nested)
+            {
+                return nested;
             }
         }
 
