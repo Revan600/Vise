@@ -123,7 +123,10 @@ public class OpenAiWireFormatTests
     [InlineData("""{"prompt_tokens":1000,"input_tokens_details":{"cache_hit_tokens":700}}""", 700)]
     [InlineData("""{"prompt_tokens":1000,"details":{"cache_creation_tokens":300,"inner":{"cached":600}}}""", 600)]
     [InlineData("""{"prompt_tokens":1000,"details":{"cache_write_tokens":300}}""", 0)]
-    public void Cached_tokens_under_another_name_are_found_at_any_depth_but_never_cache_writes(string usage, long cached)
+    [InlineData("""{"prompt_tokens":1000,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":1000}""", 0)]
+    [InlineData("""{"prompt_tokens":1000,"prompt_tokens_details":{"cached_tokens":0},"cache_misses":1000}""", 0)]
+    [InlineData("""{"prompt_tokens":1000,"details":{"cache_miss_tokens":800}}""", 0)]
+    public void Cached_tokens_are_the_named_field_even_at_zero_or_another_name_at_any_depth_but_never_writes_or_misses(string usage, long cached)
     {
         var body = JsonNode.Parse("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],"usage":""" + usage + "}")!.AsObject();
 

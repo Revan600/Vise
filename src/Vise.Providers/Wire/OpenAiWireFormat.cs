@@ -249,26 +249,29 @@ internal sealed class OpenAiWireFormat : IWireFormat
             return 0;
         }
 
-        if (Json.Long(usage["prompt_tokens_details"], "cached_tokens") is > 0 and var detailed)
+        // A field a provider names for it holds, 0 included: a cold DeepSeek prompt says hit 0 and miss N.
+        if (usage["prompt_tokens_details"]?["cached_tokens"] is JsonValue)
         {
-            return detailed;
+            return Json.Long(usage["prompt_tokens_details"], "cached_tokens");
         }
 
-        if (Json.Long(usage, "prompt_cache_hit_tokens") is > 0 and var hit)
+        if (usage["prompt_cache_hit_tokens"] is JsonValue)
         {
-            return hit;
+            return Json.Long(usage, "prompt_cache_hit_tokens");
         }
 
         return CachedAnywhere(usage);
     }
 
-    // A cached-token count under another name, at any depth: the first number whose name says cache (not a cache write).
+    // A cached-token count under another name, at any depth: the first number whose name says cache, and not a cache write
+    // or a miss.
     private static long CachedAnywhere(JsonObject usage)
     {
         foreach (var (name, value) in usage)
         {
             if (value is JsonValue && name.Contains("cache", StringComparison.OrdinalIgnoreCase)
                 && !name.Contains("creation", StringComparison.OrdinalIgnoreCase) && !name.Contains("write", StringComparison.OrdinalIgnoreCase)
+                && !name.Contains("miss", StringComparison.OrdinalIgnoreCase)
                 && Json.Long(usage, name) is > 0 and var any)
             {
                 return any;
