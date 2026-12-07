@@ -30,13 +30,15 @@ public sealed class OpenRouterOrderTests : IDisposable
 
         public bool Down { get; set; }
 
+        public string Body { get; set; } = Endpoints;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Urls.Add(request.RequestUri!.ToString());
             Keys.Add(request.Headers.Authorization?.ToString());
             return Down
                 ? Task.FromException<HttpResponseMessage>(new HttpRequestException("offline"))
-                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Endpoints) });
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Body) });
         }
     }
 
@@ -154,6 +156,24 @@ public sealed class OpenRouterOrderTests : IDisposable
         Assert.Equal(["no-cache"], OrderOf(bySlug));
         Assert.Equal(["cheap-cache/fp8"], OrderOf(byTag));
         Assert.Equal("cheap-cache", bySlug.Routing!["ignore"]![0]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(null, new[] { "plain", "thinker" })]
+    [InlineData("high", new[] { "thinker" })]
+    public async Task Upstreams_without_reasoning_are_left_out_only_when_an_effort_asks_for_it(string? effort, string[] order)
+    {
+        handler.Body = """
+            {"data":{"endpoints":[
+              {"tag":"plain","quantization":"fp8","supported_parameters":["tools"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
+              {"tag":"thinker","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002"}}
+            ]}}
+            """;
+        var settings = Provider(Profile(10)) with { Thinking = ThinkingStyle.Auto, Effort = effort };
+
+        var ordered = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, effort ?? "none"), clock, notes.Add).ApplyAsync(settings, Token);
+
+        Assert.Equal(order, OrderOf(ordered));
     }
 
     [Fact]

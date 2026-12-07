@@ -126,7 +126,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             // OpenRouter marks an upstream that is down or failing below zero (-5 with no uptime in the last 30 minutes).
             if (string.IsNullOrEmpty(tag) || Number(endpoint["status"]) < 0 || ignored.Contains(tag) || ignored.Contains(tag.Split('/')[0])
                 || (quantizations is not null && !quantizations.Contains(endpoint["quantization"]?.ToString() ?? "unknown"))
-                || !supported.Contains("tools") || (settings.Thinking != ThinkingStyle.None && !supported.Contains("reasoning")))
+                || !supported.Contains("tools") || (ThinkingStyles.Of(settings) != ThinkingStyle.None && !supported.Contains("reasoning")))
             {
                 continue;
             }
