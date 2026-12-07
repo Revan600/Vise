@@ -47,7 +47,11 @@ public static class TestRunText
             }
         }
 
-        return text.Length == 0 ? "[the passing tests of the named classes wrote nothing the results keep]\n" : text.ToString();
+        // Some projects' results keep no output at all; a failing test's message always comes back, so that is the way left.
+        return text.Length == 0
+            ? "[the passing tests of the named classes wrote nothing the results keep; to read a value, make a test fail with it in "
+              + "the assertion message, which comes back with the failure]\n"
+            : text.ToString();
     }
 
     // A name stands for whole parts of a test's name, with * and ? as wildcards: Shop.CartTests.Total(n: 1) by CartTests,

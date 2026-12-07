@@ -45,6 +45,17 @@ public sealed class RunTestsToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Output_the_results_do_not_keep_comes_back_with_the_way_that_works()
+    {
+        var tool = new RunTestsTool(Runner(new RecordingEnvironment(temp), []), new FakeWorkChanges());
+
+        var result = await tool.InvokeAsync(new JsonObject { ["tests"] = new JsonArray("Plan"), ["output"] = true }, Token);
+
+        Assert.EndsWith("--- what the passing tests wrote\n[the passing tests of the named classes wrote nothing the results keep; to read a value, "
+            + "make a test fail with it in the assertion message, which comes back with the failure]\n", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Where_the_runner_takes_only_classes_a_name_that_is_not_one_is_answered_before_anything_builds()
     {
         static string? Refusal(string name) => name.Contains('.') ? $"{name} is a test of {name[..name.IndexOf('.')]}" : null;
