@@ -73,7 +73,7 @@ public class ProjectReferenceRules
         {
             var xml = XDocument.Load(file);
             var references = xml.Descendants("ProjectReference")
-                .Select(r => Path.GetFileNameWithoutExtension((string)r.Attribute("Include")!))
+                .Select(r => Path.GetFileNameWithoutExtension(((string)r.Attribute("Include")!).Replace('\\', '/')))
                 .ToList();
             var packages = xml.Descendants("PackageReference")
                 .Select(r => (string)r.Attribute("Include")!)

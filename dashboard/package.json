@@ -16,7 +16,7 @@
   },
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
-    "test": "npm run build && node --test \"dist/test/*.test.js\""
+    "test": "npm run build && node -e \"const fs=require('fs'),cp=require('child_process');const files=fs.readdirSync('dist/test').filter(f=>f.endsWith('.test.js')).map(f=>'dist/test/'+f);process.exit(cp.spawnSync(process.execPath,['--test',...files],{stdio:'inherit'}).status??1)\""
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
