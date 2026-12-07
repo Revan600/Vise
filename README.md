@@ -7,9 +7,9 @@
 A harness for coding agents that work through tools, not a shell. A model gets a brief, reads and edits the project
 through Vise's tools in a private overlay over the working tree, and finishes only when the project's gates pass:
 build and tests, checks on changed tests, do-not-touch rules, and an independent blind review by another model. Finished
-work is published cleanly as a git branch; your working tree and index are never touched.
+work is published cleanly as a branch in your version control; your working tree is never touched.
 
-One self-contained Native AOT binary (`git` is the only system requirement — no .NET runtime, Python, LSP or ctags).
+One self-contained Native AOT binary (the only system requirement is your version control — currently `git`; no .NET runtime, Python, LSP or ctags).
 
 ## Install
 
@@ -63,9 +63,9 @@ A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost,
 ## How it works
 
 - **Structured tools, no shell** — built-in declarative code index (definitions, outlines, symbol cards, references, writes),
-  targeted file/diff/git-history tools, and configurable project tools. Languages are defined in YAML; no LSP or ctags needed.
+  targeted file, diff, and VCS-history tools, and configurable project tools. Languages are defined in YAML; no LSP or ctags needed.
 - **Isolated overlay & snapshots** — edits live in a per-session overlay over your workspace. Snapshots, diffs, restores,
-  and continuations stay in Vise's store without polluting git branches or touching your working tree.
+  and continuations stay in Vise's store without polluting repository branches or touching your working tree.
 - **Done gates** — work is accepted only after tests pass (local folder, SSH host, or custom script environment), test
   modifications pass safety checks, do-not-touch constraints hold, and a blind reviewer (seeing no brief or author report) approves.
 - **Cost & cache control** — brief preloading with a symbol map, cache-price-aware history trimming, and multi-provider
@@ -79,7 +79,7 @@ A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost,
 | `vise run` | Run an implementation task from a brief in a named `--zone`. |
 | `vise continue` | Continue an existing session with follow-up instructions. |
 | `vise review` | Run an independent blind review on a zone's changes or a branch. |
-| `vise publish` | Publish a zone's work as a git branch without touching the working tree. |
+| `vise publish` | Publish a zone's work to a branch without touching the working tree. |
 | `vise research` | Answer a question by reading the workspace without making edits. |
 | `vise watch` | Watch active runs on this machine. |
 | `vise stop` | Stop a running zone cleanly. |
