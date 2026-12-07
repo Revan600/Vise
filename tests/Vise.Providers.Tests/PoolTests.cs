@@ -50,13 +50,15 @@ public sealed class PoolTests : IDisposable
     }
 
     // Answers with a text, or fails as told, and keeps what it was sent.
-    private sealed class FakeModel(string provider, ProviderException? failure = null) : IModelClient
+    private sealed class FakeModel(string provider, ProviderException? failure = null, long window = 0) : IModelClient
     {
         public List<ModelRequest> Requests { get; } = [];
 
         public string Provider => provider;
 
         public string Model => provider + "-model";
+
+        public long WindowTokens => window;
 
         public Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
         {
@@ -325,6 +327,22 @@ public sealed class PoolTests : IDisposable
         Assert.Equal(2, made);
         Assert.Contains("switch 1 a>a", observer.Lines);
         await Assert.ThrowsAsync<ProviderException>(() => spent.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task After_a_move_the_run_has_the_window_of_the_provider_it_moved_to()
+    {
+        var models = new Dictionary<string, FakeModel>
+        {
+            ["a"] = new("a", new ProviderException("a: 3 failed requests in a row"), window: 1_000_000),
+            ["b"] = new("b", window: 131_072),
+        };
+        using var client = await Open(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("b")]), models, new Observer());
+        Assert.Equal(1_000_000, client.WindowTokens);
+
+        await client.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken);
+
+        Assert.Equal(131_072, client.WindowTokens);
     }
 
     [Fact]

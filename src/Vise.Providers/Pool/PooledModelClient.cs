@@ -61,6 +61,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
 
     public string Model => current!.Model;
 
+    // The provider in use now: after a move to one with a smaller window, the run's limit follows it.
+    public long WindowTokens => current?.WindowTokens ?? 0;
+
     /// <summary>Takes a seat at <paramref name="first"/>; when all are taken, moves to a pool provider with a free one, else waits.</summary>
     /// <param name="pool">Null for a run that stays on its provider (a reviewer).</param>
     public static async Task<PooledModelClient> OpenAsync(

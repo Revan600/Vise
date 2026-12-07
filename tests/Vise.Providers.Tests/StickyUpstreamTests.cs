@@ -114,6 +114,16 @@ public sealed class StickyUpstreamTests
     }
 
     [Fact]
+    public void A_client_has_the_window_its_provider_settings_give()
+    {
+        var factory = new ModelClientFactory(new HttpClient(), new Http.RetryPolicy(), _ => { });
+
+        Assert.Equal(1_000_000, factory.Create(Provider() with { WindowTokens = 1_000_000 }, "key").WindowTokens);
+        Assert.Equal(131_072, factory.Create(Settings.OpenAi() with { WindowTokens = 131_072 }, "key").WindowTokens);
+        Assert.Equal(0, factory.Create(Settings.OpenAi(), "key").WindowTokens);
+    }
+
+    [Fact]
     public void Only_an_order_of_several_upstreams_is_held()
     {
         var factory = new ModelClientFactory(new HttpClient(), new Http.RetryPolicy(), _ => { });

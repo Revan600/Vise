@@ -37,6 +37,9 @@ public sealed record ProviderSettings
 
     public int MaxTokens { get; set; } = 32_000;
 
+    /// <summary>The model's context window in tokens, prompt and answer together; 0 when it is not known.</summary>
+    public long WindowTokens { get; set; }
+
     public bool Bearer { get; init; }
 
     public string? KeyEnv { get; init; }

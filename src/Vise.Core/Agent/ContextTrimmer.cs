@@ -7,7 +7,7 @@ namespace Vise.Core.Agent;
 /// <param name="TriggerTokens">The prompt size at which old results are trimmed while the prices are unknown.</param>
 /// <param name="KeepTokens">The newest tool results kept whole, in tokens.</param>
 /// <param name="MinTokens">A trim that frees less is not made (the provider's cache breaks for little); 0 is half the trigger.</param>
-/// <param name="WindowTokens">The model's context window: within the kept tokens of it a trim is made whatever it costs; 0 unknown.</param>
+/// <param name="WindowTokens">A limit on the context window the project sets: within the kept tokens of it a trim is made whatever it costs; 0 none.</param>
 public sealed record TrimSettings(long TriggerTokens = 180_000, long KeepTokens = 40_000, long MinTokens = 0, long WindowTokens = 0);
 
 /// <summary>What one look at the prompt did: results trimmed (0: none) and a note on why it trimmed or backed off.</summary>
@@ -32,7 +32,8 @@ public sealed record TrimOutcome(int Results, long PromptTokens, long FreedToken
 /// trigger doubles, so trimming backs off instead of capping the context.
 /// </para>
 /// </summary>
-public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> reproducible)
+/// <param name="modelWindow">The window of the model in use now, asked at every look (a pool may move to another); 0 unknown.</param>
+public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> reproducible, Func<long>? modelWindow = null)
 {
     private const int ShortResult = 300;
     private const int MaxInputChars = 160;
@@ -87,7 +88,8 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     public TrimOutcome? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
     {
         var ratio = prices.Ratio;
-        var full = settings.WindowTokens > 0 && promptTokens >= settings.WindowTokens - settings.KeepTokens;
+        var window = Window();
+        var full = window > 0 && promptTokens >= window - settings.KeepTokens;
         string? note = null;
         if (ratio is { } known && !priced)
         {
@@ -126,7 +128,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
 
         if (full)
         {
-            note = Join(note, $"trimmed near the window: {promptTokens} of {settings.WindowTokens} tokens");
+            note = Join(note, $"trimmed near the window: {promptTokens} of {window} tokens");
         }
         else if (ratio is { } r)
         {
@@ -160,6 +162,18 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         }
 
         return new TrimOutcome(cut.Elided, promptTokens, cut.Freed, note);
+    }
+
+    /// <summary>Why a run cannot start with this window: the kept results alone would fill it, and every step would trim.</summary>
+    public string? WindowProblem(string provider) => Window() is > 0 and var window && window <= settings.KeepTokens
+        ? $"the context window of {provider} ({window} tokens) is not larger than history.keepTokens ({settings.KeepTokens}); lower keepTokens for this model"
+        : null;
+
+    /// <summary>The window a trim must keep the prompt within: the smaller of the model's and the project's limit, 0 when neither is known.</summary>
+    public long Window()
+    {
+        var model = modelWindow?.Invoke() ?? 0;
+        return model > 0 && settings.WindowTokens > 0 ? Math.Min(model, settings.WindowTokens) : Math.Max(model, settings.WindowTokens);
     }
 
     private static TrimOutcome? Noted(string? note, long promptTokens) => note is null ? null : new TrimOutcome(0, promptTokens, 0, note);

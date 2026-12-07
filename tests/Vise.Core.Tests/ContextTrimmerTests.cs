@@ -115,9 +115,9 @@ public sealed class ContextTrimmerTests
         (Call("6", "read", "e.cs"), new string('f', 105_000)));
 
     // Three replies billed at these USD per million: new input, cache read, output.
-    private static ContextTrimmer Priced(double miss, double cache, long window = 0)
+    private static ContextTrimmer Priced(double miss, double cache, long window = 0, Func<long>? modelWindow = null)
     {
-        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window), ReadOnly.Contains);
+        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window), ReadOnly.Contains, modelWindow);
         foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
         {
             trimmer.Priced(u, (u.Input * miss + u.CacheRead * cache + u.Output * 0.3) / 1e6);
@@ -171,6 +171,35 @@ public sealed class ContextTrimmerTests
 
         Assert.Equal(4, outcome.Results);
         Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_model_window_is_asked_at_every_look_and_the_smaller_of_it_and_the_project_limit_holds()
+    {
+        long model = 0;
+        var trimmer = Priced(0.075, 0.0015, window: 500_000, modelWindow: () => model);
+        Assert.Equal(500_000, trimmer.Window());
+
+        model = 241_000;
+        var messages = OldReadsBeforeAnEdit();
+        var outcome = trimmer.Trim(messages, 240_000, 0)!;
+
+        Assert.Equal(241_000, trimmer.Window());
+        Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
+        Assert.Equal(241_000, Priced(0.075, 0.0015, modelWindow: () => 241_000).Window());
+    }
+
+    [Fact]
+    public void A_window_the_kept_results_would_fill_is_a_reason_not_to_start()
+    {
+        var small = new ContextTrimmer(new TrimSettings(KeepTokens: 40_000), ReadOnly.Contains, () => 32_768);
+        var enough = new ContextTrimmer(new TrimSettings(KeepTokens: 40_000), ReadOnly.Contains, () => 131_072);
+        var unknown = new ContextTrimmer(new TrimSettings(KeepTokens: 40_000), ReadOnly.Contains);
+
+        Assert.Equal("the context window of local (32768 tokens) is not larger than history.keepTokens (40000); lower keepTokens for this model",
+            small.WindowProblem("local"));
+        Assert.Null(enough.WindowProblem("local"));
+        Assert.Null(unknown.WindowProblem("local"));
     }
 
     [Fact]

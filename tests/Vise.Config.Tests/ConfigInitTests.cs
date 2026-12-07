@@ -109,6 +109,7 @@ public sealed class ConfigInitTests
             Url = "https://openrouter.ai/api/v1/chat/completions",
             Model = "deepseek/deepseek-chat",
             KeyEnv = "OR_KEY",
+            WindowTokens = 32_768,
         });
 
         var (catalog, pIssues) = ConfigValidator.ValidateProviders(user, _ => null);
@@ -119,6 +120,8 @@ public sealed class ConfigInitTests
         Assert.Contains(issues2, i => i.Code == "missing_regex_group");
         Assert.Contains(issues2, i => i.Code == "invalid_window_tokens");
         Assert.Contains(issues2, i => i.Code == "invalid_selection_names" && i.Path == "tests.selection.names");
+        // The machine's provider with a window the project's kept tokens would fill: a warning, not an error for every project.
+        Assert.Contains(issues2, i => i.Code == "window_under_kept_tokens" && i.Severity == ConfigValidator.Warning && i.Path == "providers.ds.windowTokens");
     }
 
     [Fact]

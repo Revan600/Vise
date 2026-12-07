@@ -13,6 +13,8 @@ internal sealed class RateLimitedModelClient(IModelClient inner, RateLimiter lim
 
     public string Model => inner.Model;
 
+    public long WindowTokens => inner.WindowTokens;
+
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
         var reservation = await limiter.ReserveAsync(Estimate(request), cancellationToken);

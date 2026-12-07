@@ -50,6 +50,7 @@ public static class ConfigValidator
         ValidateEnvironment(project, config, issues);
         ValidateTests(config, issues);
         ValidateHistory(config, issues);
+        ValidateWindows(config, providers, issues);
         ValidateTrees(project, config, issues);
         ValidateReview(config, providers, keys, issues);
         return (config, issues);
@@ -264,6 +265,23 @@ public static class ConfigValidator
         {
             issues.Add(new ValidationIssue(Error, "invalid_window_tokens", "history.windowTokens",
                 $"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})."));
+        }
+    }
+
+    // providers.json is the machine's and keepTokens the project's: a provider this project could not run on is a warning,
+    // not an error for every project; a run on it stops at its start with the reason.
+    private static void ValidateWindows(ProjectConfig config, ProviderCatalog? providers, List<ValidationIssue> issues)
+    {
+        if (!config.History.Trim || providers is null)
+        {
+            return;
+        }
+
+        foreach (var provider in providers.Providers.Where(p => p.Enabled && p.WindowTokens > 0 && p.WindowTokens <= config.History.KeepTokens))
+        {
+            issues.Add(new ValidationIssue(Warning, "window_under_kept_tokens", $"providers.{provider.Name}.windowTokens",
+                $"{provider.Name} has a context window of {provider.WindowTokens} tokens, not larger than history.keepTokens ({config.History.KeepTokens}); a run on it stops at its start.",
+                "Lower history.keepTokens in .vise/local.json for runs on this model."));
         }
     }
 

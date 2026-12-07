@@ -23,6 +23,8 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
 
     public string Model => settings.Model;
 
+    public long WindowTokens => settings.WindowTokens;
+
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
         if (pinned is { } pin)

@@ -163,6 +163,7 @@ public static class InitSchemas
                     ["thinking"] = EnumProp(["none", "effort", "budget", "openRouter", "reasoningEffort"], "Reasoning wire style.", "none"),
                     ["effort"] = EnumProp(["off", "low", "medium", "high", "max"], "Reasoning effort level.", "high"),
                     ["maxTokens"] = Prop("integer", "Maximum output tokens per reply.", 32_000),
+                    ["windowTokens"] = Prop("integer", "The model's context window in tokens, prompt and answer together; 0 unknown.", 0),
                     ["bearer"] = Prop("boolean", "Anthropic: send key as Authorization Bearer header too.", false),
                     ["keyEnv"] = Prop("string", "Environment variable holding the API key."),
                     ["keyFile"] = Prop("string", "File holding the API key (default ~/.vise/keys/<name>)."),

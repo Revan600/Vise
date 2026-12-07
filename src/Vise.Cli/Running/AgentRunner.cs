@@ -87,7 +87,13 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         {
             model ??= await OpenAsync(zone, mode, cancellationToken);
             var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
-            var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read);
+            var opened = model;
+            var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read, () => opened.WindowTokens);
+            if (trimmer?.WindowProblem(opened.Provider) is { } problem)
+            {
+                throw new ConfigException(problem);
+            }
+
             loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge, reported);
             return await loop.RunAsync(system, task, cancellationToken, history, message =>
                 {

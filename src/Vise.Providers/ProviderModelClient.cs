@@ -13,6 +13,8 @@ internal sealed class ProviderModelClient(ProviderSettings settings, string apiK
 
     public string Model => settings.Model;
 
+    public long WindowTokens => settings.WindowTokens;
+
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
         var body = wire.BuildRequest(request, settings);
