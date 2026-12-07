@@ -41,8 +41,9 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     // The current client gives a failing provider up after switchAfter failures (there was somewhere to move when it was made).
     private bool givesUp;
 
-    // Messages before this index came from another provider: their thinking and signatures are not sent on.
-    private int foreignBefore;
+    // The model's turns another provider wrote: their thinking and signatures are not sent on. Kept by the message itself,
+    // not its place, so a turn is still known after the conversation is compacted around it.
+    private readonly HashSet<ChatMessage> foreign = new(ReferenceEqualityComparer.Instance);
 
     private PooledModelClient(
         ProviderPool? pool, Func<ProviderSettings, string, CancellationToken, Task<IModelClient>> create, string seatsDir, string run, IPoolObserver observer,
@@ -73,7 +74,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         IPoolObserver observer, TimeProvider time, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken cancellationToken)
     {
         var client = new PooledModelClient(pool, create, seatsDir, run, observer, time, delay);
-        await client.TakeSeatAsync(first, 0, cancellationToken);
+        await client.TakeSeatAsync(first, [], cancellationToken);
         return client;
     }
 
@@ -98,7 +99,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         steps++;
         if (seat is null)
         {
-            await TakeSeatAsync(currentPick, request.Messages.Count, cancellationToken);
+            await TakeSeatAsync(currentPick, request.Messages, cancellationToken);
         }
 
         while (true)
@@ -115,7 +116,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
                     observer.Switched(steps, current!.Provider, next.Pick.Settings.Name, next.Pick.Settings.Model, e.Message);
                     seat?.Dispose();
                     seat = next.Seat;
-                    await UseAsync(next.Pick, request.Messages.Count, cancellationToken);
+                    await UseAsync(next.Pick, request.Messages, cancellationToken);
                     continue;
                 }
 
@@ -136,7 +137,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
     public void Dispose() => seat?.Dispose();
 
     // A seat at the wanted provider, or at a pool provider with a free one; with none free, the wait is for the wanted one.
-    private async Task TakeSeatAsync(PoolPick wanted, int messages, CancellationToken cancellationToken)
+    private async Task TakeSeatAsync(PoolPick wanted, IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
     {
         var started = time.GetTimestamp();
         var pick = wanted;
@@ -175,7 +176,7 @@ public sealed class PooledModelClient : IModelClient, IDisposable
         observer.SeatTaken(pick.Settings.Name, taken.Index, time.GetElapsedTime(started));
     }
 
-    private async Task UseAsync(PoolPick pick, int messages, CancellationToken cancellationToken)
+    private async Task UseAsync(PoolPick pick, IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
     {
         if (current is not null && current.Provider == pick.Settings.Name)
         {
@@ -184,7 +185,13 @@ public sealed class PooledModelClient : IModelClient, IDisposable
 
         if (current is not null)
         {
-            foreignBefore = messages;
+            foreach (var message in messages)
+            {
+                if (message.Role == ChatRole.Assistant)
+                {
+                    foreign.Add(message);
+                }
+            }
         }
 
         current = await create(pick.Settings, pick.Key, cancellationToken);
@@ -214,16 +221,15 @@ public sealed class PooledModelClient : IModelClient, IDisposable
 
     private ModelRequest Clean(ModelRequest request)
     {
-        if (foreignBefore == 0)
+        if (foreign.Count == 0)
         {
             return request;
         }
 
         var messages = new List<ChatMessage>(request.Messages.Count);
-        for (var i = 0; i < request.Messages.Count; i++)
+        foreach (var message in request.Messages)
         {
-            var message = request.Messages[i];
-            if (i >= foreignBefore || message.Role != ChatRole.Assistant)
+            if (!foreign.Contains(message))
             {
                 messages.Add(message);
                 continue;

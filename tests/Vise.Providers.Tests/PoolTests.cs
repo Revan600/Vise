@@ -291,6 +291,26 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public async Task After_a_switch_and_a_compaction_only_the_other_models_turns_lose_their_reasoning()
+    {
+        var models = new Dictionary<string, FakeModel> { ["a"] = new("a", new ProviderException("a: 3 failed requests in a row")), ["b"] = new("b") };
+        using var client = await Open(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("b")]), models, new Observer());
+        var earlier = new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("a thought before"), new TextBlock("a said")]);
+        var byA = new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("a thinks"), new TextBlock("a says")]);
+        await client.SendAsync(new ModelRequest("s", [],
+            [ChatMessage.UserText("task"), earlier, ChatMessage.UserText("go on"), byA, ChatMessage.UserText("go on")]), TestContext.Current.CancellationToken);
+
+        // Compacted: a new first message, a's last turn moved up, and b's own turn before where the switch was counted.
+        var byB = new ChatMessage(ChatRole.Assistant, [new ThinkingBlock("b thinks"), new TextBlock("b says")]);
+        await client.SendAsync(new ModelRequest("s", [],
+            [ChatMessage.UserText("task and notes"), byA, ChatMessage.UserText("go on"), byB, ChatMessage.UserText("and on")]), TestContext.Current.CancellationToken);
+
+        var sent = models["b"].Requests[^1].Messages;
+        Assert.DoesNotContain(sent[1].Content, b => b is ThinkingBlock);
+        Assert.Equal("b thinks", Assert.IsType<ThinkingBlock>(sent[3].Content[0]).Text);
+    }
+
+    [Fact]
     public async Task Providers_found_busy_at_the_start_are_still_there_for_a_failure_later()
     {
         var a = Provider("a", seats: 1);
