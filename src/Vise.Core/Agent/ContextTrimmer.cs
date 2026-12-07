@@ -372,7 +372,8 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
 
     private static string Key(ToolUseBlock call) => call.Name + "|" + call.Input.ToJsonString();
 
-    private static long Chars(IReadOnlyList<ChatMessage> messages) => messages.Sum(m => m.Content.Sum(b => (long)(b switch
+    /// <summary>The characters of messages that count toward the prompt: text, reasoning, call inputs and results.</summary>
+    public static long Chars(IEnumerable<ChatMessage> messages) => messages.Sum(m => m.Content.Sum(b => (long)(b switch
     {
         TextBlock t => t.Text.Length,
         ThinkingBlock t => t.Text.Length,
