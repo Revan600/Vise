@@ -1,0 +1,119 @@
+using System.Text;
+using Vise.Abstractions.Vcs;
+using Vise.Env.Areas;
+
+namespace Vise.Env.Local;
+
+/// <summary>
+/// Brings a local build area to the project's base before a build: the files of the workspace's revision with the tracked
+/// files the workspace changes, as readers of the workspace see them, so a build tests what the agent reads. Only what can
+/// differ is compared - the changes between the revision the area was last brought to and the workspace's, and the locally
+/// changed files of both times - so build output and anything else the version control does not track stay as they are.
+/// </summary>
+/// <param name="files">The area.</param>
+/// <param name="workspace">The project's version control.</param>
+/// <param name="area">The area's own version control, or null when the area is no checkout.</param>
+/// <param name="live">A file of the workspace as readers see it (null: there is none).</param>
+/// <param name="statePath">Where the revision the area was brought to is kept.</param>
+public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> area, Func<string, byte[]?> live, string statePath)
+{
+    private const int ShortRevision = 10;
+
+    private bool toldNoCheckout;
+
+    private sealed record State(string Revision, string AreaHead, IReadOnlyList<string> Local);
+
+    /// <summary>Makes the area's files the base's; the note says what it changed, or why it could not, null when nothing.</summary>
+    public async Task<string?> SyncAsync(CancellationToken cancellationToken)
+    {
+        if (area() is not { } own)
+        {
+            var first = !toldNoCheckout;
+            toldNoCheckout = true;
+            return first ? $"build area {files.Root} is not a checkout of the project: it is built as it is, not brought to the base first" : null;
+        }
+
+        var revision = await workspace.ResolveAsync("HEAD", cancellationToken);
+        var local = await workspace.LocalChangesAsync(cancellationToken);
+        var areaHead = await own.ResolveAsync("HEAD", cancellationToken);
+        var candidates = new HashSet<string>(local, StringComparer.Ordinal);
+        if (Read() is { } last && last.AreaHead == areaHead)
+        {
+            if (last.Revision != revision)
+            {
+                candidates.UnionWith((await workspace.ChangesAsync(last.Revision, revision, cancellationToken)).Keys);
+            }
+
+            candidates.UnionWith(last.Local);
+        }
+        else
+        {
+            // The first time, or the area's checkout moved since: start from what its own version control says it holds.
+            if (areaHead != revision)
+            {
+                candidates.UnionWith((await workspace.ChangesAsync(areaHead, revision, cancellationToken)).Keys);
+            }
+
+            candidates.UnionWith(await own.LocalChangesAsync(cancellationToken));
+        }
+
+        var (written, deleted) = (0, 0);
+        foreach (var path in candidates.Where(AreaPath.IsInside).Order(StringComparer.Ordinal))
+        {
+            var wanted = live(path);
+            var exists = files.Exists(path);
+            if (wanted is null)
+            {
+                if (exists)
+                {
+                    Writable(path);
+                    files.Delete(path);
+                    deleted++;
+                }
+            }
+            else if (!exists || !files.Read(path).AsSpan().SequenceEqual(wanted))
+            {
+                if (exists)
+                {
+                    Writable(path);
+                }
+
+                files.Write(path, wanted);
+                written++;
+            }
+        }
+
+        Write(new State(revision, areaHead, local));
+        return written + deleted > 0
+            ? $"brought build area {files.Root} to the base {revision[..Math.Min(ShortRevision, revision.Length)]}: {written} written, {deleted} deleted"
+            : null;
+    }
+
+    private void Writable(string path)
+    {
+        if (files.IsReadOnly(path))
+        {
+            files.SetReadOnly(path, false);
+        }
+    }
+
+    // The revision, the area's own head, then the locally changed files, one a line.
+    private State? Read()
+    {
+        if (!File.Exists(statePath))
+        {
+            return null;
+        }
+
+        var lines = File.ReadAllText(statePath, Encoding.UTF8).Split('\n');
+        return lines.Length >= 2 ? new State(lines[0], lines[1], [.. lines.Skip(2).Where(l => l.Length > 0)]) : null;
+    }
+
+    private void Write(State state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+        var temp = statePath + ".tmp";
+        File.WriteAllText(temp, string.Join('\n', [state.Revision, state.AreaHead, .. state.Local]) + "\n", new UTF8Encoding(false));
+        File.Move(temp, statePath, overwrite: true);
+    }
+}

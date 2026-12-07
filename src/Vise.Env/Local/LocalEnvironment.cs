@@ -15,8 +15,11 @@ public sealed record SourceWatch(
     Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlySet<string>>>? Ignored = null,
     Func<string, bool>? Excluded = null);
 
-/// <summary>A build area on this machine, and how it is watched for source files its commands write.</summary>
-public sealed record LocalArea(BuildArea Area, SourceWatch? Sources = null);
+/// <summary>
+/// A build area on this machine, how it is watched for source files its commands write, and how it is brought to the
+/// project's base before each build (none: the area is the project folder itself, or is kept at the base by other means).
+/// </summary>
+public sealed record LocalArea(BuildArea Area, SourceWatch? Sources = null, AreaBaseSync? Base = null);
 
 /// <summary>
 /// Build areas on this machine; result files are written straight into the local results folder. Each run takes a free
@@ -46,6 +49,23 @@ public sealed class LocalEnvironment(
         using (held)
         {
             var area = slot.Area;
+            if (slot.Base is { } sync)
+            {
+                try
+                {
+                    if (await sync.SyncAsync(cancellationToken) is { } note)
+                    {
+                        notify(note);
+                    }
+                }
+                catch (Exception e) when (e is VcsException or IOException or UnauthorizedAccessException)
+                {
+                    // A build of an area off the base would test something else than the agent reads.
+                    return EnvironmentRun.Of(CommandSequence.Failed("bring the build area to the base", $"could not bring build area {area.Root} to the base: {e.Message}",
+                        Path.Combine(logDirectory, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}-base.log"), TimeSpan.Zero));
+                }
+            }
+
             var before = slot.Sources?.Tracker.Scan();
             var started = DateTime.UtcNow;
             Written? written = null;

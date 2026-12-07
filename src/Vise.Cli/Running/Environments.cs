@@ -11,6 +11,7 @@ using Vise.Env.Local;
 using Vise.Env.Script;
 using Vise.Env.Ssh;
 using Vise.Tools.Files;
+using Vise.Vcs.Git;
 using Vise.Workspace;
 
 namespace Vise.Cli.Running;
@@ -73,16 +74,25 @@ internal static class Environments
             case LocalKind:
                 var excluded = settings.IgnoreWritten.Select(Glob.Matcher).ToList();
                 var areas = new List<LocalArea>();
+                var projectRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project.Root));
+                var readers = ReaderJournal(project, config);
                 foreach (var (root, state) in LocalAreas(project, config.Environment, settings))
                 {
-                    var area = new BuildArea(new LocalAreaFiles(root), new FileLock(Path.Combine(state, "lock")), Journal(project, state), WorkSessions.Objects(project));
+                    var files = new LocalAreaFiles(root);
+                    var area = new BuildArea(files, new FileLock(Path.Combine(state, "lock")), Journal(project, state), WorkSessions.Objects(project));
+                    // An area apart from the project folder is brought to the base the agent reads before each build.
+                    var areaRoot = root;
+                    var sync = string.Equals(root, projectRoot, StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : new AreaBaseSync(files, vcs, () => ProjectSetup.IsGitCheckout(areaRoot) ? new GitVcs(areaRoot) : null,
+                            path => Live(project, readers, path), Path.Combine(state, "base.txt"));
                     // The area holds the project's files under the same relative paths, so the project's ignore rules judge them.
                     var sources = settings.WatchSources
                         ? new SourceWatch(
                             new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(state, "sources.bin")),
                             vcs.IgnoredAsync, path => excluded.Any(e => e(path)))
                         : null;
-                    areas.Add(new LocalArea(area, sources));
+                    areas.Add(new LocalArea(area, sources, sync));
                 }
 
                 return new LocalEnvironment(config.Environment, areas, new CommandRunner(TimeProvider.System), commands, notify);
@@ -140,6 +150,18 @@ internal static class Environments
             : config.Environments.TryGetValue(config.Environment, out var settings)
                 ? settings
                 : throw new ConfigException($"no environment '{config.Environment}' in .vise/vise.json");
+
+    // A file of the project folder as its readers see it: while a build there has changes applied, the original.
+    private static byte[]? Live(ProjectPaths project, AppliedChanges? readers, string path)
+    {
+        if (readers?.Original(path) is { } original)
+        {
+            return original.Exists ? original.Content : null;
+        }
+
+        var full = Path.Combine(project.Root, path);
+        return File.Exists(full) ? File.ReadAllBytes(full) : null;
+    }
 
     private static string StateDirectory(ProjectPaths project, ProjectConfig config) => StateDirectory(project, config.Environment);
 
