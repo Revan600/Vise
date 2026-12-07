@@ -91,7 +91,7 @@ public static class ProviderCatalogWriter
             throw new ConfigException($"provider '{provider.Name}': model is required");
         }
 
-        if (!ValidEfforts.Contains(provider.Effort))
+        if (provider.Effort is { } effort && !ValidEfforts.Contains(effort))
         {
             throw new ConfigException($"provider '{provider.Name}': unknown effort '{provider.Effort}'; known: off, low, medium, high, max");
         }

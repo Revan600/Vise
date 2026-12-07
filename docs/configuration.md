@@ -69,9 +69,9 @@ and one may `extends` another.
 {
   "providers": [
     { "name": "my-model", "api": "anthropic", "url": "https://api.anthropic.com/v1/messages", "model": "...",
-      "thinking": "budget", "effort": "high", "promptCache": true },
+      "effort": "high", "promptCache": true },
     { "name": "router", "api": "openAi", "url": "https://openrouter.ai/api/v1/chat/completions", "model": "...",
-      "thinking": "openRouter", "routing": { "quantizations": ["fp8"] }, "maxConcurrent": 2 }
+      "effort": "high", "routing": { "quantizations": ["fp8"] }, "maxConcurrent": 2 }
   ],
   "pool": { "switchAfter": 3, "cooldownMinutes": 15, "accountCooldownMinutes": 60 }
 }
@@ -80,8 +80,8 @@ and one may `extends` another.
 | Key | Default | Meaning |
 |---|---|---|
 | `name`, `api`, `url`, `model` | | The provider: `api` is `anthropic` (Messages) or `openAi` (chat completions). |
-| `thinking` | `none` | How it is asked to reason. `none`: no reasoning field. `budget`: Anthropic's and Z.ai's thinking with a token budget from `effort` (4000, 16000, 32000), kept below `maxTokens`; the one to use with the Anthropic API. `effort`: DeepSeek's thinking with `output_config.effort` (not for the Anthropic API, which refuses it); on an OpenAI-style server, `reasoning_effort: high` at high effort. `openRouter`: OpenRouter's `reasoning.effort`. `reasoningEffort`: `reasoning_effort` by `effort` (OpenAI, Gemini; on Google's API a call another model made gets Google's documented stand-in for its thought signature). With `effort: off` a style asks for no thinking. |
-| `effort` | `high` | `off`, `low`, `medium`, `high` or `max`. |
+| `effort` | unset | `off`, `low`, `medium`, `high` or `max`: how hard the model reasons. Unset, no reasoning field is sent at all and the model reasons as its server does by default. |
+| `thinking` | `auto` | Which field carries `effort`; leave it out. `auto` picks it by the API and server: Anthropic's API (`api.anthropic.com`) `adaptive`, DeepSeek's Anthropic endpoint `effort`, other Anthropic-style servers (Z.ai, ...) `budget`, OpenRouter `openRouter`, Google's API `reasoningEffort`, other OpenAI-style servers `standard`. To force one: `none` (no field), `adaptive` (Claude: `thinking: {type: adaptive}` with `output_config.effort`; `off` is the lowest effort), `effort` (DeepSeek: thinking with `output_config.effort`), `budget` (thinking with a token budget from `effort`: 4000, 16000, 32000, kept below `maxTokens`), `openRouter` (`reasoning.effort`), `reasoningEffort` (Gemini's `reasoning_effort`; a call another model made gets Google's documented stand-in for its thought signature), `standard` (`reasoning_effort` low, medium or high; `max` sends high, `off` nothing). |
 | `maxTokens` | `32000` | The most output tokens of one answer. |
 | `windowTokens` | `0` | The model's context window in tokens, prompt and answer together (0: unknown). Near it old results are trimmed whatever it costs; a run whose `history.keepTokens` would fill it stops at its start. A prompt the provider refuses as over its window, known or not, is shrunk (old results first, then the end of the newest one) and sent once more; a window the provider names holds for the rest of the run. |
 | `promptCache` | `false` | Anthropic: mark the system prompt and the newest message for the prompt cache, which the Anthropic API needs to cache at all. |

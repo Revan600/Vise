@@ -75,7 +75,7 @@ internal static class InitInspector
             ToCamel(provider.Api.ToString()),
             provider.Model,
             ToCamel(provider.Thinking.ToString()),
-            provider.Effort,
+            provider.Effort ?? "unset",
             provider.Enabled,
             provider.ReviewOnly,
             hasKey);

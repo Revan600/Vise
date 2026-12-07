@@ -45,7 +45,10 @@ public sealed class ProviderConfigTests : IDisposable
         var provider = ProviderCatalog.Load(path).Get("a");
 
         Assert.Equal(32_000, provider.MaxTokens);
-        Assert.Equal("high", provider.Effort);
+        // No effort, no reasoning field; with one, Vise picks the field by the API and server.
+        Assert.Null(provider.Effort);
+        Assert.Equal(ThinkingStyle.Auto, provider.Thinking);
+        Assert.Equal(ThinkingStyle.None, ThinkingStyles.Of(provider));
         Assert.True(provider.Enabled);
     }
 

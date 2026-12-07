@@ -14,6 +14,7 @@ internal sealed class AnthropicWireFormat : IWireFormat
 
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
+        settings = settings with { Thinking = ThinkingStyles.Of(settings) };
         var needsThinking = settings.Thinking == ThinkingStyle.Effort && settings.Effort != "off";
         var messages = new JsonArray(request.Messages.Select(m => (JsonNode)Message(m, needsThinking)).ToArray());
         var body = new JsonObject
@@ -153,6 +154,18 @@ internal sealed class AnthropicWireFormat : IWireFormat
     {
         if (settings.Thinking == ThinkingStyle.None)
         {
+            return;
+        }
+
+        if (settings.Thinking == ThinkingStyle.Adaptive)
+        {
+            // Current Claude models refuse disabled thinking: off is the lowest effort, the thinking left to the model.
+            if (settings.Effort != "off")
+            {
+                body["thinking"] = new JsonObject { ["type"] = "adaptive" };
+            }
+
+            body["output_config"] = new JsonObject { ["effort"] = settings.Effort is "off" ? "low" : settings.Effort };
             return;
         }
 

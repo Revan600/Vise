@@ -9,7 +9,7 @@ public enum ProviderApi
     OpenAi,
 }
 
-/// <summary>How a provider is asked to reason.</summary>
+/// <summary>How a provider is asked to reason; people set the level (<c>effort</c>), <see cref="Auto"/> picks the field.</summary>
 public enum ThinkingStyle
 {
     None,
@@ -17,6 +17,15 @@ public enum ThinkingStyle
     Budget,
     OpenRouter,
     ReasoningEffort,
+
+    /// <summary>By the provider's API and server (<see cref="ThinkingStyles.Of"/>): the default.</summary>
+    Auto,
+
+    /// <summary>Claude: <c>thinking: {type: adaptive}</c> with <c>output_config.effort</c>.</summary>
+    Adaptive,
+
+    /// <summary>OpenAI's <c>reasoning_effort</c> (low, medium, high); off sends none, max sends high.</summary>
+    Standard,
 }
 
 /// <summary>USD per million tokens.</summary>
@@ -36,9 +45,10 @@ public sealed record ProviderSettings
 
     public required string Model { get; init; }
 
-    public ThinkingStyle Thinking { get; set; } = ThinkingStyle.None;
+    public ThinkingStyle Thinking { get; set; } = ThinkingStyle.Auto;
 
-    public string Effort { get; set; } = "high";
+    /// <summary>off, low, medium, high or max; unset sends no reasoning field at all, whatever <see cref="Thinking"/> says.</summary>
+    public string? Effort { get; set; }
 
     public int MaxTokens { get; set; } = 32_000;
 

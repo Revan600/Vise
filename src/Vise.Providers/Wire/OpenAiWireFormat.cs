@@ -22,6 +22,7 @@ internal sealed class OpenAiWireFormat : IWireFormat
 
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
+        settings = settings with { Thinking = ThinkingStyles.Of(settings) };
         var messages = new JsonArray((JsonNode)new JsonObject { ["role"] = "system", ["content"] = request.System });
         // Google's API only: other servers that take reasoning_effort know no thought signatures and may refuse the field.
         var standIn = settings.Thinking == ThinkingStyle.ReasoningEffort && IsGoogle(settings.Url) ? SkipSignature : null;
@@ -309,6 +310,14 @@ internal sealed class OpenAiWireFormat : IWireFormat
                 break;
             case ThinkingStyle.ReasoningEffort:
                 body["reasoning_effort"] = settings.Effort switch { "max" => "xhigh", "high" => "high", "off" or "low" => "low", _ => "medium" };
+                break;
+            // The values every server that takes reasoning_effort knows; max goes as high, off as nothing.
+            case ThinkingStyle.Standard:
+                if (settings.Effort is not "off")
+                {
+                    body["reasoning_effort"] = settings.Effort switch { "low" => "low", "medium" => "medium", _ => "high" };
+                }
+
                 break;
             default:
                 if (settings.Effort is "high" or "max")
