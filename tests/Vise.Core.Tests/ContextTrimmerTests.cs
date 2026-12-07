@@ -194,6 +194,59 @@ public sealed class ContextTrimmerTests
         Assert.Equal("trimmed near the window: 299500 of 300000 tokens", outcome.Note);
     }
 
+    // A window of 95k and 20k kept: trims start at 75k, must free 10k and land at 65k or lower.
+    private static ContextTrimmer Windowed() => new(new TrimSettings(KeepTokens: 20_000, WindowTokens: 95_000), ReadOnly.Contains);
+
+    [Fact]
+    public void Near_the_window_a_trim_that_would_free_too_little_takes_the_kept_results_too_but_never_the_last_steps()
+    {
+        // About one token a character: the old read frees 6k, too little; the three kept reads after the edit free 9k more.
+        var messages = Conversation(
+            (Call("1", "read", "a.cs"), new string('a', 6_000)), (Call("2", "edit", "a.cs"), new string('e', 60_000)),
+            (Call("3", "read", "b.cs"), new string('b', 3_000)), (Call("4", "read", "c.cs"), new string('c', 3_000)),
+            (Call("5", "read", "d.cs"), new string('d', 3_000)), (Call("6", "read", "f.cs"), new string('f', 3_000)));
+
+        var outcome = Windowed().Trim(messages, 78_000, 0)!;
+
+        Assert.Equal(4, outcome.Results);
+        Assert.Equal("trimmed near the window: 78000 of 95000 tokens", outcome.Note);
+        Assert.All(["1", "3", "4", "5"], id => Assert.StartsWith("[result elided", Result(messages, id), StringComparison.Ordinal));
+        Assert.Equal(new string('f', 3_000), Result(messages, "6"));
+        Assert.Equal(new string('e', 60_000), Result(messages, "2"));
+    }
+
+    [Fact]
+    public void Near_the_window_a_trim_that_cannot_free_enough_is_not_made_and_says_so_once()
+    {
+        // The prompt is mostly the edit, which trims leave: the one old read would free 3k of the 10k a trim must.
+        var messages = Conversation(
+            (Call("1", "read", "a.cs"), new string('a', 3_000)), (Call("2", "edit", "a.cs"), new string('e', 70_000)),
+            (Call("3", "read", "b.cs"), new string('b', 3_000)));
+        var trimmer = Windowed();
+
+        var first = trimmer.Trim(messages, 76_000, 0)!;
+        var again = trimmer.Trim(messages, 77_000, 0);
+
+        Assert.Equal(0, first.Results);
+        Assert.StartsWith("not trimmed near the window: 76000 of 95000 tokens, and old results would free only 2", first.Note, StringComparison.Ordinal);
+        Assert.Null(again);
+        Assert.Equal(new string('a', 3_000), Result(messages, "1"));
+    }
+
+    [Fact]
+    public void Near_the_window_a_trim_that_lands_well_below_the_start_keeps_the_kept_results()
+    {
+        // The old reads free 60k and land near 18k: the kept reads (the last two, within 20k) stay.
+        var messages = Conversation(
+            (Call("1", "read", "a.cs"), new string('a', 30_000)), (Call("2", "read", "b.cs"), new string('b', 30_000)),
+            (Call("3", "read", "c.cs"), new string('c', 9_000)), (Call("4", "read", "d.cs"), new string('d', 9_000)));
+
+        var outcome = Windowed().Trim(messages, 78_000, 0)!;
+
+        Assert.Equal(2, outcome.Results);
+        Assert.Equal(new string('c', 9_000), Result(messages, "3"));
+    }
+
     [Fact]
     public void A_refused_prompt_loses_old_results_then_the_end_of_the_newest_and_the_named_window_stays()
     {

@@ -67,6 +67,9 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     // A window a provider named when it refused a prompt as too long; 0 none.
     private long learned;
 
+    // Near the window the old results free too little to be worth a broken cache: said once until a trim is made again.
+    private bool floored;
+
     /// <summary>A call the model makes: one that asks again for an elided result keeps its new result whole.</summary>
     public void Called(ToolUseBlock call)
     {
@@ -131,15 +134,39 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
         }
 
         var cut = Cut(messages, promptTokens, fixedChars, settings.KeepTokens);
-        if (cut.Elided == 0 || cut.Freed <= 0)
+        if (full)
+        {
+            // A trim near the window is made to last, since each breaks the provider's cache: it frees at least half the
+            // kept tokens and lands that far below where the next one starts, taking the kept results too (all but the
+            // last step's) when the older ones are not enough. One that cannot is not made: the prompt is then mostly
+            // what a trim cannot touch, and trimming a little at every step only paid for broken caches (two runs of
+            // 2026-12-07 at a 160k window: 18 and 20 trims, the later ones freeing 1 to 4k tokens each).
+            var least = settings.KeepTokens / 2;
+            if (promptTokens - cut.Freed > window - settings.KeepTokens - least && Cut(messages, promptTokens, fixedChars, 0) is { } deeper
+                && deeper.Freed > cut.Freed)
+            {
+                cut = deeper;
+            }
+
+            if (cut.Elided == 0 || cut.Freed < least)
+            {
+                if (!floored)
+                {
+                    floored = true;
+                    note = Join(note, $"not trimmed near the window: {promptTokens} of {window} tokens, and old results would free only "
+                        + $"{Math.Max(0, cut.Freed)}; the rest is what trims leave (history.compact can shrink it)");
+                }
+
+                return Noted(note, promptTokens);
+            }
+
+            floored = false;
+            note = Join(note, $"trimmed near the window: {promptTokens} of {window} tokens");
+        }
+        else if (cut.Elided == 0 || cut.Freed <= 0)
         {
             lastCheck = promptTokens;
             return Noted(note, promptTokens);
-        }
-
-        if (full)
-        {
-            note = Join(note, $"trimmed near the window: {promptTokens} of {window} tokens");
         }
         else if (ratio is { } r)
         {
