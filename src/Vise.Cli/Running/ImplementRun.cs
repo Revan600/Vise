@@ -145,7 +145,7 @@ internal static class ImplementRun
 
             result = await runner.RunAsync(request.Zone, request.Continuing ? "continue" : "implement", prompts.System("implement", PromptLibrary.Implement), task,
                 tools, ToolAccess.Write, token, gates, conversation, history, RunControls.Trim(config), ToolSets.Nudge(config), shown,
-                text => FinalReport.Status(text) != ReportStatus.Missing, RunControls.Compact(config));
+                text => FinalReport.Status(text) != ReportStatus.Missing, RunControls.Compact(config), () => WorkState(session, testRuns));
         }
         catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
@@ -204,6 +204,31 @@ internal static class ImplementRun
     private static string Rework(string brief) =>
         "# Rework\n\nYour earlier conversation on this work is above. Do what follows, then give the same final report.\n\n"
         + brief + "\n\n" + PromptLibrary.FindWrong.Replace("the work already in this session", "your work before you report done", StringComparison.Ordinal);
+
+    private const int MaxWorkStateChars = 4_000;
+
+    // What a compaction's state block takes from the files and the test runs, not from the calls: the work against its
+    // base as it is now (a restore or a file the build wrote shows here) and the tests that failed at their last run.
+    internal static string WorkState(Vise.Abstractions.Work.IWorkChanges work, TestRunMemory tests)
+    {
+        var diff = work.Diff();
+        var stat = diff.Length == 0 ? "no changes" : Vise.Tools.Work.ChangesTool.Stat(diff).TrimEnd();
+        if (stat.Length > MaxWorkStateChars)
+        {
+            var line = stat.LastIndexOf('\n', MaxWorkStateChars);
+            stat = stat[..(line > 0 ? line : MaxWorkStateChars)] + "\n  [the list is cut; changes shows it whole]";
+        }
+
+        var text = new System.Text.StringBuilder("the work against its base now (from the files): ").Append(stat).Append('\n');
+        if (tests.Runs > 0)
+        {
+            var failing = tests.Failing;
+            text.Append($"tests failing at their last run ({failing.Count}): ").Append(failing.Count == 0 ? "none" : string.Join(", ", failing.Take(20)))
+                .Append(failing.Count > 20 ? $" and {failing.Count - 20} more" : "").Append($"; passing at their last run: {tests.Passing}\n");
+        }
+
+        return text.ToString();
+    }
 
     // A new conversation on work someone else did: say so, or the model takes the brief for a blank start.
     private static string GoOn(string brief, IEnumerable<string> changed) =>

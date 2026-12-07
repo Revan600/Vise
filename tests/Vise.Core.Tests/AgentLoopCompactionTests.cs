@@ -207,6 +207,21 @@ public sealed class AgentLoopCompactionTests
     }
 
     [Fact]
+    public async Task The_state_block_ends_with_what_the_harness_knows_besides_the_calls()
+    {
+        var model = new ScriptedModel(Window, Calls("c1", Start), Says(Notes), Says("STATUS: done", 10_000));
+        var compactor = new Compactor(new CompactionSettings(TailTurns: 1), _ => CallKind.Other, () => "tests failing at their last run (1): A.Two\n");
+        var journal = new Journal();
+
+        await new AgentLoop(model, new Tools(new LookTool()), journal, TimeProvider.System, compactor: compactor).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var state = Assert.Single(journal.Events.OfType<ContextCompacted>()).State;
+        Assert.StartsWith("STATE (computed by the harness from your calls) after step 1", state, StringComparison.Ordinal);
+        Assert.EndsWith("\nfiles read (0): none\ntests failing at their last run (1): A.Two", state, StringComparison.Ordinal);
+        Assert.Contains(state, model.Requests[2].Messages[0].Content.OfType<TextBlock>().Last().Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_continued_run_keeps_the_first_task_and_its_own_once_across_compactions()
     {
         List<ChatMessage> history =

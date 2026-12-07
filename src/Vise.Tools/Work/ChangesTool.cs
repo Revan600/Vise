@@ -35,8 +35,8 @@ public sealed class ChangesTool(IWorkChanges work) : ITool
         return Task.FromResult(ToolOutcome.Ok(stat + AnswerCut.Within(diff, room, $"the diff is cut at {room} of {diff.Length} characters; ask for one path")));
     }
 
-    // One line per file of the diff: its path and the lines it adds and removes.
-    private static string Stat(string diff)
+    /// <summary>One line per file of a diff: its path and the lines it adds and removes.</summary>
+    public static string Stat(string diff)
     {
         var text = new StringBuilder();
         var files = 0;

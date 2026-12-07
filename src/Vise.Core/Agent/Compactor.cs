@@ -24,7 +24,8 @@ public sealed record CompactionOutcome(
 /// most twice while they are unusable, and rebuilds the conversation from the task, its state block, the notes and the
 /// last turns. It sees every message of the run, so its state block also lists what earlier compactions dropped.
 /// </summary>
-public sealed class Compactor(CompactionSettings settings, Func<string, CallKind> kind)
+/// <param name="harness">What the harness knows apart from the calls (the work against its base, the tests failing now), added to the state block.</param>
+public sealed class Compactor(CompactionSettings settings, Func<string, CallKind> kind, Func<string?>? harness = null)
 {
     public const int Attempts = 2;
 
@@ -85,7 +86,7 @@ public sealed class Compactor(CompactionSettings settings, Func<string, CallKind
             problems = found;
         }
 
-        var state = ledger.Block();
+        var state = harness?.Invoke() is { Length: > 0 } known ? $"{ledger.Block()}\n{known.TrimEnd()}" : ledger.Block();
         var tail = Compaction.TailStart(messages, Settings.TailTurns, Settings.TailTokens * ContextTrimmer.CharsPerToken);
         if (problems.Any(p => !Compaction.Soft(p)) || tail < 0)
         {

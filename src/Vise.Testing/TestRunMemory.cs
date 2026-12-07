@@ -11,16 +11,32 @@ public sealed class TestRunMemory
     /// <summary>Runs after which each result reminds the agent to gather its fixes before running again.</summary>
     public const int ManyRuns = 6;
 
+    private readonly Dictionary<string, bool> passedLast = new(StringComparer.Ordinal);
     private string? lastWork;
     private TestRun? last;
 
     public int Runs { get; private set; }
+
+    /// <summary>Tests whose last run failed, by name.</summary>
+    public IReadOnlyList<string> Failing => [.. passedLast.Where(t => !t.Value).Select(t => t.Key).Order(StringComparer.Ordinal)];
+
+    /// <summary>How many named tests passed at their last run.</summary>
+    public int Passing => passedLast.Count(t => t.Value);
 
     public void Record(IReadOnlyDictionary<string, byte[]?> work, TestRun run)
     {
         Runs++;
         lastWork = Fingerprint(work);
         last = run;
+        foreach (var name in run.Outcomes.Passed)
+        {
+            passedLast[name] = true;
+        }
+
+        foreach (var failure in run.Outcomes.Failed)
+        {
+            passedLast[failure.Name] = false;
+        }
     }
 
     /// <summary>The last run, when it was red and the work has not changed since; else null.</summary>
