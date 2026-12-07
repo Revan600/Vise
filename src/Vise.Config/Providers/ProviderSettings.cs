@@ -20,7 +20,11 @@ public enum ThinkingStyle
 }
 
 /// <summary>USD per million tokens.</summary>
-public sealed record TokenPrice(double Input, double CacheRead, double CacheWrite, double Output);
+/// <param name="PeakUtc">
+/// When the prices hold in full, in UTC, as <c>"Mon-Fri 01:00-04:00,06:00-10:00"</c> (DeepSeek's peak hours); outside them
+/// they are multiplied by <paramref name="OffPeakFactor"/>. Null: always in full.
+/// </param>
+public sealed record TokenPrice(double Input, double CacheRead, double CacheWrite, double Output, string? PeakUtc = null, double OffPeakFactor = 1);
 
 public sealed record ProviderSettings
 {

@@ -189,6 +189,8 @@ public static class InitSchemas
                         ["cacheRead"] = Prop("number", "Cache read USD per 1M tokens."),
                         ["cacheWrite"] = Prop("number", "Cache write USD per 1M tokens."),
                         ["output"] = Prop("number", "Output USD per 1M tokens."),
+                        ["peakUtc"] = Prop("string", "Peak hours in UTC, e.g. \"Mon-Fri 01:00-04:00,06:00-10:00\"; outside them prices are multiplied by offPeakFactor."),
+                        ["offPeakFactor"] = Prop("number", "Price factor outside peakUtc.", 1),
                     }),
                     ["enabled"] = Prop("boolean", "Whether the pool may select this provider.", true),
                     ["weight"] = Prop("integer", "Relative selection weight in the pool.", 1),
