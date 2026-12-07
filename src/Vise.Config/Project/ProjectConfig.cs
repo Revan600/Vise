@@ -67,12 +67,12 @@ public sealed record HistoryConfig
 }
 
 /// <summary>
-/// Near the model's window the model writes working notes once, and the conversation goes on from the task, a state
-/// block of its calls, the notes and its last turns. Off by default; when it fails, trimming keeps the window.
+/// The last measure before the model's window, when trims leave too much: the model writes working notes once, and the
+/// conversation goes on from the task, a state block of its calls, the notes and its last turns.
 /// </summary>
 public sealed record CompactConfig
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 
     /// <summary>The model turns kept verbatim after the notes.</summary>
     public int TailTurns { get; set; } = 4;
@@ -80,8 +80,8 @@ public sealed record CompactConfig
     /// <summary>The most the kept turns may take, in tokens; fewer turns are kept past it (at least one).</summary>
     public long TailTokens { get; set; } = 30_000;
 
-    /// <summary>Room for one step's growth below the window less the answer's room; a compaction starts there.</summary>
-    public long ReserveTokens { get; set; } = 30_000;
+    /// <summary>The share of the window the prompt and an answer's room fill when a compaction starts (after trims).</summary>
+    public double WindowShare { get; set; } = 0.95;
 
     /// <summary>Carry the kept turns' reasoning; without it they go on as text and calls.</summary>
     public bool KeepReasoning { get; set; }

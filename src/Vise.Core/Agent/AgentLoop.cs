@@ -118,6 +118,10 @@ public sealed class AgentLoop(
             return own > 0 && (trimmed <= 0 || own < trimmed) ? own : trimmed;
         }
 
+        // Where a compaction starts: the share of the window its settings give, and never before trims do, since it is the
+        // last measure (on a window of 1M, 95% less the answer's room is below where trims start).
+        long CompactionStart() => Math.Max(compactor!.Settings.Start(Window(), model.MaxOutputTokens), trimmer?.Start() ?? 0);
+
         // The task texts a compacted conversation opens with: the first message's, then every run's the compactor knows
         // (earlier runs' from the log, this run's), each once.
         compactor?.Tasked(task);
@@ -164,12 +168,6 @@ public sealed class AgentLoop(
 
         for (var step = 1; ; step++)
         {
-            // Before the trimmer: near the window, notes keep what cutting the results would lose.
-            if (compactor is not null && !compactionOff && compactor.Due(promptTokens, Window(), model.MaxOutputTokens))
-            {
-                await CompactAsync(step);
-            }
-
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
             {
                 if (trimmed.Note is { } note)
@@ -182,7 +180,14 @@ public sealed class AgentLoop(
                     // Earlier results are stubs now: a repeated call is answered in full again.
                     memory.Forget();
                     events.Write(new ContextTrimmed(time.GetUtcNow(), step, trimmed.Results, trimmed.PromptTokens, trimmed.FreedTokens));
+                    promptTokens -= trimmed.FreedTokens;
                 }
+            }
+
+            // After the trimmer: notes only when what trims leave still fills the window.
+            if (compactor is not null && !compactionOff && CompactionStart() is > 0 and var compactAt && promptTokens >= compactAt)
+            {
+                await CompactAsync(step);
             }
 
             var watch = Stopwatch.StartNew();
@@ -224,7 +229,7 @@ public sealed class AgentLoop(
             {
                 justCompacted = false;
                 // A compacted prompt still near the start of the next compaction would compact again within a few steps.
-                var start = Window() - model.MaxOutputTokens - compactor!.Settings.ReserveTokens;
+                var start = CompactionStart();
                 if (start > 0 && promptTokens >= start * 4 / 5)
                 {
                     compactionOff = true;

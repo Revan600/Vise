@@ -44,7 +44,7 @@ internal static class RunControls
 
     /// <summary>The project's compaction near the window, or null when it is off.</summary>
     public static CompactionSettings? Compact(ProjectConfig config) =>
-        config.History.Compact is { Enabled: true } c ? new CompactionSettings(c.TailTurns, c.TailTokens, c.ReserveTokens, c.KeepReasoning) : null;
+        config.History.Compact is { Enabled: true } c ? new CompactionSettings(c.TailTurns, c.TailTokens, c.WindowShare, c.KeepReasoning) : null;
 
     public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
 

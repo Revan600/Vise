@@ -31,8 +31,8 @@ public sealed class CompactionRunTests : IDisposable
     [Fact]
     public async Task A_run_near_its_window_compacts_says_so_and_a_continue_goes_on_from_the_compacted_conversation()
     {
-        // Every scripted reply counts a prompt of 1000 tokens: with a window of 1500 and 500 for the answer, the first
-        // reply already reaches the start of a compaction (no room kept for growth here).
+        // Every scripted reply counts a prompt of 1000 tokens: with a window of 1500 and 500 for the answer a compaction
+        // starts at 925, after trims (from 900 with 600 kept), which find nothing old enough to trim.
         using var server = new ScriptedModelServer(
             [ScriptedModelServer.ToolCall("c1", "read", new JsonObject { ["path"] = "brief.md" }), ScriptedModelServer.Text(Notes), ScriptedModelServer.Text("STATUS: done")]);
         Provider(server.Url);
@@ -77,7 +77,7 @@ public sealed class CompactionRunTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(repo.Root, ".vise"));
         File.WriteAllText(Path.Combine(repo.Root, ".vise", "vise.json"),
-            """{"gates": [], "history": {"keepTokens": 100, "compact": {"enabled": true, "reserveTokens": 0}}}""");
+            """{"gates": [], "history": {"keepTokens": 600}}""");
         File.WriteAllText(Path.Combine(repo.Root, "brief.md"), "Say done.\n");
         Assert.Equal(0, (await Captured(["init", "--workspace", repo.Root])).Code);
         repo.Commit();

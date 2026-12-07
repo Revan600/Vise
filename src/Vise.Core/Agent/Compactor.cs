@@ -6,12 +6,20 @@ namespace Vise.Core.Agent;
 
 /// <param name="TailTurns">The model turns kept verbatim after the notes.</param>
 /// <param name="TailTokens">The most the kept turns may take; fewer turns are kept past it (at least one).</param>
-/// <param name="ReserveTokens">
-/// Room left for one step's growth below the window less the answer's room: a compaction starts when the prompt reaches
-/// it. The largest one-step growth over 2,075 recorded steps was 28k tokens, the 99th percentile 14k.
+/// <param name="WindowShare">
+/// A compaction starts when the prompt and the room for an answer fill this share of the window, and trims have not
+/// kept it below: it is the last measure before the window, not the way a long run stays small. Earlier, at the window
+/// less 30k of room for a step's growth, it cost more than trims: in an A/B of 2026-12-07 at a 160k window two runs with
+/// trims ended ok at $0.106 and $0.129, while two with compactions every 10 to 20 steps had cost $0.18 and $0.20 and
+/// were still going (each compaction re-read what the old turns held, and its notes took 22 to 60 seconds).
 /// </param>
 /// <param name="KeepReasoning">Carry the kept turns' reasoning; without it they go on as text and calls only.</param>
-public sealed record CompactionSettings(int TailTurns = 4, long TailTokens = 30_000, long ReserveTokens = 30_000, bool KeepReasoning = false);
+public sealed record CompactionSettings(int TailTurns = 4, long TailTokens = 30_000, double WindowShare = 0.95, bool KeepReasoning = false)
+{
+    /// <summary>The prompt at which a compaction starts in a window with this room for an answer; 0 without a window.</summary>
+    public long Start(long windowTokens, long maxOutputTokens) =>
+        windowTokens > 0 ? Math.Max(0, (long)(windowTokens * WindowShare) - maxOutputTokens) : 0;
+}
 
 /// <summary>What one compaction did: the new conversation, or why there is none.</summary>
 /// <param name="Conversation">The compacted conversation; null when the notes were not usable.</param>
@@ -54,10 +62,6 @@ public sealed class Compactor(CompactionSettings settings, Func<string, CallKind
     public void Seen(ChatMessage message) => ledger.Add(message);
 
     public void Seen(IEnumerable<ChatMessage> messages) => ledger.AddRange(messages);
-
-    /// <summary>Whether the prompt is close enough to the window to compact before the next request; never without a window.</summary>
-    public bool Due(long promptTokens, long windowTokens, long maxOutputTokens) =>
-        windowTokens > 0 && promptTokens > 0 && promptTokens >= windowTokens - maxOutputTokens - Settings.ReserveTokens;
 
     /// <param name="tasks">The task texts the compacted conversation opens with.</param>
     public async Task<CompactionOutcome> CompactAsync(

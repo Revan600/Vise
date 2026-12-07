@@ -275,10 +275,10 @@ public static class ConfigValidator
         }
 
         var c = h.Compact;
-        if (c.TailTurns < 1 || c.TailTokens < 1 || c.ReserveTokens < 0)
+        if (c.TailTurns < 1 || c.TailTokens < 1 || c.WindowShare is <= 0 or > 1)
         {
             issues.Add(new ValidationIssue(Error, "invalid_compact", "history.compact",
-                $"history.compact needs tailTurns and tailTokens of at least 1 and reserveTokens of at least 0 (it has {c.TailTurns}, {c.TailTokens} and {c.ReserveTokens})."));
+                $"history.compact needs tailTurns and tailTokens of at least 1 and a windowShare above 0 and at most 1 (it has {c.TailTurns}, {c.TailTokens} and {c.WindowShare})."));
         }
     }
 

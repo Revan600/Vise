@@ -115,10 +115,10 @@ public static class InitSchemas
                 ["windowTokens"] = Prop("integer", "Model context window in tokens (0 unknown); forces trim within keepTokens of it.", 0),
                 ["compact"] = Obj("Compaction near the window: the model's notes replace the conversation instead of cut results.", [], new JsonObject
                 {
-                    ["enabled"] = Prop("boolean", "Compact near the model's window; when it fails, trimming keeps the window.", false),
+                    ["enabled"] = Prop("boolean", "Compact as the last measure before the model's window, when trims leave too much.", true),
                     ["tailTurns"] = Prop("integer", "Model turns kept verbatim after the notes.", 4),
                     ["tailTokens"] = Prop("integer", "Most tokens the kept turns may take; fewer turns are kept past it.", 30_000),
-                    ["reserveTokens"] = Prop("integer", "Room for one step's growth below the window less the answer's room.", 30_000),
+                    ["windowShare"] = Prop("number", "Share of the window the prompt and an answer's room fill when a compaction starts.", 0.95),
                     ["keepReasoning"] = Prop("boolean", "Carry the kept turns' reasoning.", false),
                 }),
             }),

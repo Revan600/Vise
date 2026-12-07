@@ -10,9 +10,9 @@ namespace Vise.Core.Tests;
 
 public sealed class AgentLoopCompactionTests
 {
-    // A window of 100k with 10k for the answer and the default 30k of room: a compaction starts at a prompt of 60k.
+    // A window of 100k with 10k for the answer: a compaction starts when the prompt and the answer fill 95%, at 85k.
     private const long Window = 100_000;
-    private const long Start = 60_000;
+    private const long Start = 85_000;
 
     private const string Notes = """
         ## Plan
@@ -139,8 +139,9 @@ public sealed class AgentLoopCompactionTests
     [Fact]
     public async Task The_projects_smaller_window_starts_a_compaction_where_the_models_would_not()
     {
-        // The model's window is ten times larger; the project caps it at 100k, so 60k starts a compaction.
-        var model = new ScriptedModel(10 * Window, Calls("c1", Start), Says(Notes), Says("STATUS: done", 10_000));
+        // The model's window is ten times larger; the project caps it at 100k, where trims start at 90k. Nothing old is
+        // left to trim, so a compaction follows.
+        var model = new ScriptedModel(10 * Window, Calls("c1", 90_000), Says(Notes), Says("STATUS: done", 10_000));
         var capped = new ContextTrimmer(new TrimSettings(KeepTokens: 10_000, WindowTokens: Window), _ => true, () => model.WindowTokens);
 
         await new AgentLoop(model, new Tools(new LookTool()), new Journal(), TimeProvider.System, trimmer: capped, compactor: Compactor())
@@ -148,6 +149,22 @@ public sealed class AgentLoopCompactionTests
 
         Assert.True(model.Requests[1].NoToolCalls);
         Assert.Equal("task|package", FirstTexts(model.Requests[2]));
+    }
+
+    [Fact]
+    public async Task Trims_come_first_and_a_trim_that_brings_the_prompt_below_the_start_leaves_no_compaction()
+    {
+        // Trims start at 90k (10k kept below the 100k window) and the old results free about 60k of the 92k.
+        var model = new ScriptedModel(Window, Calls("c1", 10_000), Calls("c2", 10_000), Calls("c3", 92_000), Says("STATUS: done"));
+        var trimmer = new ContextTrimmer(new TrimSettings(KeepTokens: 10_000), _ => true, () => model.WindowTokens);
+        var journal = new Journal();
+
+        await new AgentLoop(model, new Tools(new LookTool()), journal, TimeProvider.System, trimmer: trimmer, compactor: Compactor())
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Contains(journal.Events, e => e is ContextTrimmed { Step: 4 });
+        Assert.DoesNotContain(model.Requests, r => r.NoToolCalls);
+        Assert.Empty(journal.Events.OfType<ContextCompacted>());
     }
 
     [Fact]
@@ -173,15 +190,15 @@ public sealed class AgentLoopCompactionTests
     [Fact]
     public async Task A_compacted_prompt_still_near_the_start_ends_compacting_for_the_run()
     {
-        // 48k is four fifths of the 60k start.
-        var model = new ScriptedModel(Window, Calls("c1", Start), Says(Notes), Calls("c2", 48_000), Calls("c3", Start), Says("STATUS: done"));
+        // 68k is four fifths of the 85k start.
+        var model = new ScriptedModel(Window, Calls("c1", Start), Says(Notes), Calls("c2", 68_000), Calls("c3", Start), Says("STATUS: done"));
         var journal = new Journal();
 
         await new AgentLoop(model, new Tools(new LookTool()), journal, TimeProvider.System, compactor: Compactor()).RunAsync("sys", "task", TestContext.Current.CancellationToken);
 
         Assert.Single(journal.Events.OfType<ContextCompacted>());
         Assert.Equal(1, model.Requests.Count(r => r.NoToolCalls));
-        Assert.Contains(journal.Events, e => e is RunWarning w && w.Text.Contains("the compacted prompt is still 48000 tokens", StringComparison.Ordinal));
+        Assert.Contains(journal.Events, e => e is RunWarning w && w.Text.Contains("the compacted prompt is still 68000 tokens", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -65,7 +65,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     public TrimOutcome? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
     {
         var window = Window();
-        if (window <= 0 || promptTokens < window - settings.KeepTokens)
+        if (window <= 0 || promptTokens < Start())
         {
             return null;
         }
@@ -180,6 +180,9 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     public string? WindowProblem(string provider) => Window() is > 0 and var window && window <= settings.KeepTokens
         ? $"the context window of {provider} ({window} tokens) is not larger than history.keepTokens ({settings.KeepTokens}); lower keepTokens for this model"
         : null;
+
+    /// <summary>The prompt at which trims start: the kept tokens below the window; 0 when no window is known.</summary>
+    public long Start() => Window() is > 0 and var window ? window - settings.KeepTokens : 0;
 
     /// <summary>The window a trim must keep the prompt within: the smallest of the model's, the project's limit and one a provider named; 0 when none is known.</summary>
     public long Window()

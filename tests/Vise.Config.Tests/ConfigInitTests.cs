@@ -120,7 +120,7 @@ public sealed class ConfigInitTests
         Assert.Contains(issues2, i => i.Code == "missing_regex_group");
         Assert.Contains(issues2, i => i.Code == "invalid_window_tokens");
         Assert.Contains(issues2, i => i.Code == "unused_history_keys" && i.Severity == ConfigValidator.Warning);
-        Assert.Contains(issues2, i => i.Code == "invalid_compact" && i.Path == "history.compact" && i.Message.Contains("(it has 0, 30000 and 30000)", StringComparison.Ordinal));
+        Assert.Contains(issues2, i => i.Code == "invalid_compact" && i.Path == "history.compact" && i.Message.Contains("(it has 0, 30000 and 0.95)", StringComparison.Ordinal));
         Assert.Contains(issues2, i => i.Code == "invalid_selection_names" && i.Path == "tests.selection.names");
         // The machine's provider with a window the project's kept tokens would fill: a warning, not an error for every project.
         Assert.Contains(issues2, i => i.Code == "window_under_kept_tokens" && i.Severity == ConfigValidator.Warning && i.Path == "providers.ds.windowTokens");

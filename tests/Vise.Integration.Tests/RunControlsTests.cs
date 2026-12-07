@@ -42,15 +42,18 @@ public sealed class RunControlsTests
     }
 
     [Fact]
-    public void Compaction_is_off_unless_the_file_turns_it_on_and_then_takes_the_file_settings()
+    public void Compaction_is_on_at_95_percent_unless_the_file_turns_it_off_and_takes_the_file_settings()
     {
         using var project = new TempWorkspace();
         var vise = Path.Combine(project.Root, ".vise");
         Directory.CreateDirectory(vise);
-        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "compact": { "enabled": true, "tailTurns": 2, "keepReasoning": true } } }""");
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "compact": { "tailTurns": 2, "windowShare": 0.9, "keepReasoning": true } } }""");
+        var off = new ProjectConfig();
+        off.History.Compact.Enabled = false;
 
-        Assert.Null(RunControls.Compact(new ProjectConfig()));
-        Assert.Equal(new Vise.Core.Agent.CompactionSettings(2, 30_000, 30_000, true), RunControls.Compact(ProjectConfigLoader.Load(vise)));
+        Assert.Equal(new Vise.Core.Agent.CompactionSettings(4, 30_000, 0.95, false), RunControls.Compact(new ProjectConfig()));
+        Assert.Equal(new Vise.Core.Agent.CompactionSettings(2, 30_000, 0.9, true), RunControls.Compact(ProjectConfigLoader.Load(vise)));
+        Assert.Null(RunControls.Compact(off));
     }
 
     [Theory]
