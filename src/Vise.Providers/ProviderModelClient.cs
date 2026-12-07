@@ -6,7 +6,8 @@ using Vise.Providers.Wire;
 
 namespace Vise.Providers;
 
-internal sealed class ProviderModelClient(ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost)
+internal sealed class ProviderModelClient(
+    ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost, string? session = null)
     : IModelClient
 {
     public string Provider => settings.Name;
@@ -26,7 +27,7 @@ internal sealed class ProviderModelClient(ProviderSettings settings, string apiK
             wire.Authenticate(message, apiKey, settings);
             foreach (var (name, value) in settings.Headers ?? [])
             {
-                message.Headers.TryAddWithoutValidation(name, value);
+                message.Headers.TryAddWithoutValidation(name, ProviderHeaders.Expand(value, session));
             }
 
             return message;

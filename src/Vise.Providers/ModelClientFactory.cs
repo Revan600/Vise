@@ -11,9 +11,10 @@ namespace Vise.Providers;
 /// <param name="rateDir">Where the rate ledgers of providers with limits live; null leaves requests unpaced.</param>
 /// <param name="pool">Its <c>switchAfter</c> is also how many failures in a row end a conversation's hold on one upstream.</param>
 /// <param name="note">Where a conversation's moves between upstreams are told; null tells them as warnings.</param>
+/// <param name="session">The session id its clients put in a provider's headers for <c>{session}</c>.</param>
 public sealed class ModelClientFactory(
     HttpClient http, RetryPolicy policy, Action<string> warn, string? rateDir = null, TimeProvider? time = null, PoolSettings? pool = null,
-    Action<string>? note = null)
+    Action<string>? note = null, string? session = null)
 {
     public IModelClient Create(ProviderSettings settings, string apiKey)
     {
@@ -25,7 +26,7 @@ public sealed class ModelClientFactory(
         };
         var held = policy with { GiveUpAfter = (pool ?? new PoolSettings()).SwitchAfter };
         IModelClient Client(ProviderSettings s, bool single) =>
-            new ProviderModelClient(s, apiKey, wire, new ProviderHttp(http, single ? held : policy, Task.Delay, warn), new PriceTableCost(s.Price));
+            new ProviderModelClient(s, apiKey, wire, new ProviderHttp(http, single ? held : policy, Task.Delay, warn), new PriceTableCost(s.Price), session);
 
         // An order of several upstreams is where a fallback can lose the prompt cache.
         IModelClient client = settings.Routing?["order"] is JsonArray { Count: > 1 }

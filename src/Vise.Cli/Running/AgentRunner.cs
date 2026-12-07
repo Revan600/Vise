@@ -143,7 +143,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     {
         var ordered = await new OpenRouterOrder(http, Path.Combine(userPaths.Home, "cache"), time, Note).ApplyAsync(settings, cancellationToken, key);
         return new ModelClientFactory(http, new RetryPolicy { GiveUpAfter = pooled && pool.CanSwitch(settings.Name) ? pool.Settings.SwitchAfter : 0 }, Warn,
-            Path.Combine(userPaths.Home, "rate"), time, pool.Settings, Note).Create(ordered, key);
+            Path.Combine(userPaths.Home, "rate"), time, pool.Settings, Note, ProviderHeaders.SessionId(sessionDir)).Create(ordered, key);
     }
 
     private void Note(string text) => events.Write(new RunNote(time.GetUtcNow(), text));
