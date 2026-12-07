@@ -77,6 +77,14 @@ public sealed class ConversationLog(string path)
         var repeated = 0;
         var first = false;
         var truncated = false;
+        // The last boundary and what the log held before it: a compaction cut short (fewer than its 1 + tail messages
+        // written) is dropped, and the conversation before it stands.
+        var boundaryLine = -1;
+        var expected = 0;
+        var written = 0;
+        List<ChatMessage> before = [];
+        var allBefore = 0;
+        ChatMessage? allLast = null;
         for (var i = 0; i < lines.Count; i++)
         {
             ChatMessage parsed;
@@ -85,8 +93,14 @@ public sealed class ConversationLog(string path)
                 var json = JsonNode.Parse(lines[i])?.AsObject() ?? throw new JsonException("expected a JSON object");
                 if (json[CompactionKey] is JsonObject boundary)
                 {
+                    before = messages;
+                    allBefore = all.Count;
+                    allLast = all.Count > 0 ? all[^1] : null;
+                    boundaryLine = i;
                     messages = new List<ChatMessage>();
                     repeated = boundary[TailKey]?.GetValue<int>() ?? 0;
+                    expected = repeated + 1;
+                    written = 0;
                     first = true;
                     continue;
                 }
@@ -107,6 +121,7 @@ public sealed class ConversationLog(string path)
             }
 
             Add(messages, parsed);
+            written++;
             if (first)
             {
                 first = false;
@@ -120,7 +135,19 @@ public sealed class ConversationLog(string path)
             Add(all, parsed);
         }
 
-        if (truncated || (text.Length > 0 && !text.EndsWith('\n')))
+        if (boundaryLine >= 0 && written < expected)
+        {
+            // Power loss mid-compaction: AppendCompaction writes the whole block at once, so a short block is the end.
+            messages = before;
+            all.RemoveRange(allBefore, all.Count - allBefore);
+            if (allLast is not null)
+            {
+                all[^1] = allLast;
+            }
+
+            Rewrite(lines.Take(boundaryLine));
+        }
+        else if (truncated || (text.Length > 0 && !text.EndsWith('\n')))
         {
             Rewrite(truncated ? lines.Take(lines.Count - 1) : lines);
         }

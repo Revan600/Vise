@@ -98,6 +98,69 @@ public sealed class ConversationLogTests : IDisposable
         Assert.Equal(["task", "a1", "r1", "a2", "r2+task+notes 1", "a3", "r3+task+notes 2", "a4"], Texts(log.LoadAll()));
     }
 
+    [Theory]
+    [InlineData(1)] // only the boundary line
+    [InlineData(2)] // the boundary and the first message
+    [InlineData(3)] // one tail message short
+    public void A_compaction_cut_short_is_dropped_and_the_conversation_before_it_stands(int kept)
+    {
+        var path = Path.Combine(folder, $"short{kept}.jsonl");
+        var log = new ConversationLog(path);
+        foreach (var message in (ChatMessage[])[ChatMessage.UserText("task"), Said("a1"), ChatMessage.UserText("r1"), Said("a2"), ChatMessage.UserText("r2")])
+        {
+            log.Append(message);
+        }
+
+        var whole = File.ReadAllText(path);
+        log.AppendCompaction([ChatMessage.UserText("task+notes"), Said("a2"), ChatMessage.UserText("r2")]);
+        var block = File.ReadAllText(path)[whole.Length..].Split('\n');
+        File.WriteAllText(path, whole + string.Concat(block.Take(kept).Select(l => l + "\n")));
+
+        Assert.Equal(["task", "a1", "r1", "a2", "r2"], Texts(log.Load()));
+        Assert.Equal(["task", "a1", "r1", "a2", "r2"], Texts(log.LoadAll()));
+        Assert.Equal(whole, File.ReadAllText(path));
+
+        // The next run goes on from the restored conversation.
+        log.Append(Said("a3"));
+        Assert.Equal(["task", "a1", "r1", "a2", "r2", "a3"], Texts(log.Load()));
+    }
+
+    [Fact]
+    public void A_compaction_whose_last_line_is_truncated_is_dropped()
+    {
+        var path = Path.Combine(folder, "short-line.jsonl");
+        var log = new ConversationLog(path);
+        log.Append(ChatMessage.UserText("task"));
+        log.Append(Said("a1"));
+        log.Append(ChatMessage.UserText("r1"));
+        var whole = File.ReadAllText(path);
+        log.AppendCompaction([ChatMessage.UserText("task+notes"), Said("a1"), ChatMessage.UserText("r1")]);
+        var text = File.ReadAllText(path);
+        File.WriteAllText(path, text[..^5]);
+
+        Assert.Equal(["task", "a1", "r1"], Texts(log.Load()));
+        Assert.Equal(whole, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void A_second_compaction_cut_short_leaves_the_segment_after_the_first()
+    {
+        var log = new ConversationLog(Path.Combine(folder, "second-short.jsonl"));
+        log.Append(ChatMessage.UserText("task"));
+        log.Append(Said("a1"));
+        log.Append(ChatMessage.UserText("r1"));
+        log.AppendCompaction([ChatMessage.UserText("task+notes 1"), Said("a1"), ChatMessage.UserText("r1")]);
+        log.Append(Said("a2"));
+        log.Append(ChatMessage.UserText("r2"));
+        var path = log.Path;
+        var whole = File.ReadAllText(path);
+        File.AppendAllText(path, "{\"compaction\":{\"tail\":2}}\n");
+
+        Assert.Equal(["task+notes 1", "a1", "r1", "a2", "r2"], Texts(log.Load()));
+        Assert.Equal(["task", "a1", "r1+task+notes 1", "a2", "r2"], Texts(log.LoadAll()));
+        Assert.Equal(whole, File.ReadAllText(path));
+    }
+
     [Fact]
     public void A_log_without_compactions_loads_the_same_whole_or_current()
     {
