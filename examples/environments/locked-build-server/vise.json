@@ -1,0 +1,15 @@
+{
+  // Builds and tests run on a build machine whose key runs only vise-test-server.sh (see README.md).
+  "environment": "build-server",
+  "environments": {
+    "build-server": {
+      "kind": "script",
+      "script": "powershell -NoProfile -ExecutionPolicy Bypass -File .vise/envs/vise-remote-tests.ps1 -Session {session} -Target builder@build-host -Key ~/.ssh/vise_build"
+    }
+  },
+  "tests": {
+    // The script hands "test <names>" to the machine; run-tests.sh there turns the names into the runner's filter.
+    "command": "test {selection}",
+    "results": { "format": "junit", "files": "*.xml" }
+  }
+}
