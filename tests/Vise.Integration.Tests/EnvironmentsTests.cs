@@ -2,7 +2,9 @@ using Vise.Cli.Running;
 using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
+using Vise.Env.Local;
 using Vise.TestSupport;
+using Vise.Vcs.Git;
 
 namespace Vise.Integration.Tests;
 
@@ -50,5 +52,36 @@ public sealed class EnvironmentsTests : IDisposable
 
         Assert.Contains("both buildArea and buildAreas", Assert.Throws<ConfigException>(() => Environments.ReaderJournal(Project, both)).Message);
         Assert.Contains("twice", Assert.Throws<ConfigException>(() => Environments.ReaderJournal(Project, twice)).Message);
+    }
+
+    [Fact]
+    public void Every_environment_listing_a_folder_shares_its_lock_and_journal()
+    {
+        var alone = new ProjectConfig { Environments = { ["local"] = new() { BuildArea = "." } } };
+        var pooled = new ProjectConfig { Environments = { ["local"] = new() { BuildArea = "b1" }, ["pool"] = new() { BuildAreas = ["b2", "."] } } };
+
+        var expected = Path.Combine(Environments.AreaState(Project, dir.Root), "journal.json");
+        Assert.Equal(expected, Environments.ReaderJournal(Project, alone)!.JournalPath);
+        Assert.Equal(expected, Environments.ReaderJournal(Project, pooled)!.JournalPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_journal_an_earlier_version_kept_by_environment_moves_to_the_folder_unless_a_run_holds_it(bool held)
+    {
+        var earlier = Path.Combine(Project.ViseDir, "cache", "build-areas", "local");
+        Directory.CreateDirectory(earlier);
+        File.WriteAllText(Path.Combine(earlier, "journal.json"), "[]");
+        var moved = Path.Combine(Environments.AreaState(Project, Path.Combine(dir.Root, "b1")), "journal.json");
+        var config = new ProjectConfig { Environments = { ["local"] = new() { BuildArea = "b1" } } };
+
+        using (held ? new FileLock(Path.Combine(earlier, "lock")).TryAcquire() : null)
+        {
+            Environments.Create(Project, config, new GitVcs(dir.Root), Path.Combine(dir.Root, "session"), _ => { });
+        }
+
+        Assert.Equal(!held, File.Exists(moved));
+        Assert.Equal(held, File.Exists(Path.Combine(earlier, "journal.json")));
     }
 }

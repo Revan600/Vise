@@ -53,7 +53,7 @@ internal static class Environments
                 continue;
             }
 
-            foreach (var (area, state) in LocalAreas(project, name, settings))
+            foreach (var (area, state, _) in LocalAreas(project, name, settings))
             {
                 if (string.Equals(area, root, StringComparison.OrdinalIgnoreCase))
                 {
@@ -76,8 +76,9 @@ internal static class Environments
                 var areas = new List<LocalArea>();
                 var projectRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project.Root));
                 var readers = ReaderJournal(project, config);
-                foreach (var (root, state) in LocalAreas(project, config.Environment, settings))
+                foreach (var (root, state, earlier) in LocalAreas(project, config.Environment, settings))
                 {
+                    TakeOver(earlier, state);
                     var files = new LocalAreaFiles(root);
                     var area = new BuildArea(files, new FileLock(Path.Combine(state, "lock")), Journal(project, state), WorkSessions.Objects(project));
                     // An area apart from the project folder is brought to the base the agent reads before each build.
@@ -170,16 +171,17 @@ internal static class Environments
     private static AppliedChanges Journal(ProjectPaths project, string state) => new(Path.Combine(state, "journal.json"), WorkSessions.Objects(project));
 
     /// <summary>
-    /// A local environment's build areas, each with the folder of its state (lock, journal, source watch). One area keeps
-    /// the environment's folder; areas of a pool have one each, named by the area's path, so a reordered list still finds
-    /// the journal of an area a dead run left changed.
+    /// A local environment's build areas, each with the folder of its state (lock, journal, source watch) and the folder an
+    /// earlier version kept it in. The state is the folder's own, named by its path, whatever environments list it: two
+    /// environments sharing a folder share its lock, and a reordered list still finds the journal a dead run left.
     /// </summary>
-    private static List<(string Root, string State)> LocalAreas(ProjectPaths project, string environment, EnvironmentConfig settings)
+    private static List<(string Root, string State, string Earlier)> LocalAreas(ProjectPaths project, string environment, EnvironmentConfig settings)
     {
         string Full(string area) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.Root, area)));
         if (settings.BuildAreas.Count == 0)
         {
-            return [(Full(settings.BuildArea), StateDirectory(project, environment))];
+            var root = Full(settings.BuildArea);
+            return [(root, AreaState(project, root), StateDirectory(project, environment))];
         }
 
         if (settings.BuildArea != ".")
@@ -187,7 +189,7 @@ internal static class Environments
             throw new ConfigException($"environment '{environment}' sets both buildArea and buildAreas; keep one");
         }
 
-        var areas = new List<(string Root, string State)>();
+        var areas = new List<(string Root, string State, string Earlier)>();
         foreach (var root in settings.BuildAreas.Select(Full))
         {
             if (areas.Any(a => string.Equals(a.Root, root, StringComparison.OrdinalIgnoreCase)))
@@ -195,10 +197,33 @@ internal static class Environments
                 throw new ConfigException($"environment '{environment}' lists the build area {root} twice");
             }
 
-            areas.Add((root, Path.Combine(StateDirectory(project, environment), AreaKey(root))));
+            areas.Add((root, AreaState(project, root), Path.Combine(StateDirectory(project, environment), AreaKey(root))));
         }
 
         return areas;
+    }
+
+    /// <summary>Where a local build area's lock and journal live: by the folder alone, so every environment listing it shares them.</summary>
+    internal static string AreaState(ProjectPaths project, string root) =>
+        Path.Combine(project.ViseDir, "cache", "build-areas", AreaKey(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root))));
+
+    // A journal an earlier version kept under the environment's name moves to the folder's state, so a run that died with
+    // changes applied is still put back; not while a run holds the area under either lock.
+    private static void TakeOver(string earlier, string state)
+    {
+        var journal = Path.Combine(earlier, "journal.json");
+        var moved = Path.Combine(state, "journal.json");
+        if (!File.Exists(journal) || File.Exists(moved))
+        {
+            return;
+        }
+
+        using var held = new FileLock(Path.Combine(state, "lock")).TryAcquire();
+        using var heldEarlier = held is null ? null : new FileLock(Path.Combine(earlier, "lock")).TryAcquire();
+        if (heldEarlier is not null && !File.Exists(moved))
+        {
+            File.Move(journal, moved);
+        }
     }
 
     // Paths that differ only in case are the same folder on the machines builds run on.
