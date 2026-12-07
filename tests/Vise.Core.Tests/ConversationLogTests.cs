@@ -72,6 +72,42 @@ public sealed class ConversationLogTests : IDisposable
         Assert.Equal("replied", Assert.IsType<TextBlock>(after[3].Content[0]).Text);
     }
 
+    private static ChatMessage Said(string text) => new(ChatRole.Assistant, [new TextBlock(text)]);
+
+    private static IEnumerable<string> Texts(IReadOnlyList<ChatMessage> messages) =>
+        messages.Select(m => string.Join("+", m.Content.OfType<TextBlock>().Select(t => t.Text)));
+
+    [Fact]
+    public void After_compactions_the_conversation_starts_at_the_last_boundary_and_the_whole_run_lists_each_message_once()
+    {
+        var log = new ConversationLog(Path.Combine(folder, "compacted.jsonl"));
+        foreach (var message in (ChatMessage[])[ChatMessage.UserText("task"), Said("a1"), ChatMessage.UserText("r1"), Said("a2"), ChatMessage.UserText("r2")])
+        {
+            log.Append(message);
+        }
+
+        // The tail keeps the last turn: a2 and r2 again, after the new first message.
+        var a2 = Said("a2");
+        log.AppendCompaction([ChatMessage.UserText("task+notes 1"), a2, ChatMessage.UserText("r2")]);
+        log.Append(Said("a3"));
+        log.Append(ChatMessage.UserText("r3"));
+        log.AppendCompaction([ChatMessage.UserText("task+notes 2"), Said("a3"), ChatMessage.UserText("r3")]);
+        log.Append(Said("a4"));
+
+        Assert.Equal(["task+notes 2", "a3", "r3", "a4"], Texts(log.Load()));
+        Assert.Equal(["task", "a1", "r1", "a2", "r2+task+notes 1", "a3", "r3+task+notes 2", "a4"], Texts(log.LoadAll()));
+    }
+
+    [Fact]
+    public void A_log_without_compactions_loads_the_same_whole_or_current()
+    {
+        var log = new ConversationLog(Path.Combine(folder, "plain.jsonl"));
+        log.Append(ChatMessage.UserText("task"));
+        log.Append(Said("a1"));
+
+        Assert.Equal(Texts(log.Load()), Texts(log.LoadAll()));
+    }
+
     [Fact]
     public void A_corrupted_line_before_the_end_still_fails()
     {

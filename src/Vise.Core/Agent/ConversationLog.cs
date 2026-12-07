@@ -6,19 +6,46 @@ namespace Vise.Core.Agent;
 
 /// <summary>
 /// A run's conversation, one message per line, appended as it grows: a later run of the same session can take it up
-/// where it stopped. Provider data (reasoning signatures) is kept so the provider accepts the history back.
+/// where it stopped. Provider data (reasoning signatures) is kept so the provider accepts the history back. A compaction
+/// is a boundary line followed by the compacted conversation; nothing before it is rewritten.
 /// </summary>
 public sealed class ConversationLog(string path)
 {
+    private const string CompactionKey = "compaction";
+    private const string TailKey = "tail";
+
     public string Path { get; } = path;
 
     public bool Exists => File.Exists(Path);
 
-    public IReadOnlyList<ChatMessage> Load()
+    /// <summary>The conversation as it stands: the messages after the last compaction.</summary>
+    public IReadOnlyList<ChatMessage> Load() => Read().Current;
+
+    /// <summary>
+    /// Every message of the run across compactions, each once: a compacted conversation's first message, but not its tail
+    /// again (the tail repeats messages written before the boundary).
+    /// </summary>
+    public IReadOnlyList<ChatMessage> LoadAll() => Read().All;
+
+    /// <summary>A compaction: the boundary, then the compacted conversation (its first message and the tail it kept).</summary>
+    public void AppendCompaction(IReadOnlyList<ChatMessage> conversation)
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append(new JsonObject { [CompactionKey] = new JsonObject { [TailKey] = Math.Max(0, conversation.Count - 1) } }.ToJsonString()).Append('\n');
+        foreach (var message in conversation)
+        {
+            text.Append(ToJson(message).ToJsonString()).Append('\n');
+        }
+
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        File.AppendAllText(Path, text.ToString());
+    }
+
+    private (List<ChatMessage> Current, List<ChatMessage> All) Read()
     {
         if (!Exists)
         {
-            return [];
+            return ([], []);
         }
 
         var text = File.ReadAllText(Path);
@@ -33,13 +60,26 @@ public sealed class ConversationLog(string path)
         }
 
         var messages = new List<ChatMessage>(lines.Count);
+        var all = new List<ChatMessage>(lines.Count);
+        // After a boundary: the compacted first message is new, then this many messages repeat earlier ones.
+        var repeated = 0;
+        var first = false;
         var truncated = false;
         for (var i = 0; i < lines.Count; i++)
         {
             ChatMessage parsed;
             try
             {
-                parsed = FromJson(JsonNode.Parse(lines[i])?.AsObject() ?? throw new JsonException("expected a JSON object"));
+                var json = JsonNode.Parse(lines[i])?.AsObject() ?? throw new JsonException("expected a JSON object");
+                if (json[CompactionKey] is JsonObject boundary)
+                {
+                    messages = new List<ChatMessage>();
+                    repeated = boundary[TailKey]?.GetValue<int>() ?? 0;
+                    first = true;
+                    continue;
+                }
+
+                parsed = FromJson(json);
             }
             catch (Exception e) when (i == lines.Count - 1 && e is JsonException or InvalidOperationException or NullReferenceException)
             {
@@ -48,13 +88,18 @@ public sealed class ConversationLog(string path)
                 break;
             }
 
-            if (messages.Count > 0 && parsed.Role == ChatRole.User && messages[^1].Role == ChatRole.User)
+            Add(messages, parsed);
+            if (first)
             {
-                messages[^1] = new ChatMessage(ChatRole.User, [.. messages[^1].Content, .. parsed.Content]);
+                first = false;
+            }
+            else if (repeated > 0)
+            {
+                repeated--;
                 continue;
             }
 
-            messages.Add(parsed);
+            Add(all, parsed);
         }
 
         if (truncated || (text.Length > 0 && !text.EndsWith('\n')))
@@ -62,7 +107,19 @@ public sealed class ConversationLog(string path)
             Rewrite(truncated ? lines.Take(lines.Count - 1) : lines);
         }
 
-        return messages;
+        return (messages, all);
+    }
+
+    // Adjacent user messages (an interrupted run's results and the next task) are one turn.
+    private static void Add(List<ChatMessage> messages, ChatMessage message)
+    {
+        if (messages.Count > 0 && message.Role == ChatRole.User && messages[^1].Role == ChatRole.User)
+        {
+            messages[^1] = new ChatMessage(ChatRole.User, [.. messages[^1].Content, .. message.Content]);
+            return;
+        }
+
+        messages.Add(message);
     }
 
     public void Append(ChatMessage message)
