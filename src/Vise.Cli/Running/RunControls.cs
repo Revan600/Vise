@@ -28,7 +28,7 @@ internal static class RunControls
 
     /// <summary>The project's history trimming, or null when it is off.</summary>
     public static TrimSettings? Trim(ProjectConfig config) =>
-        config.History.Trim ? new TrimSettings(config.History.TriggerTokens, config.History.KeepTokens, config.History.MinTokens) : null;
+        config.History.Trim ? new TrimSettings(config.History.TriggerTokens, config.History.KeepTokens, config.History.MinTokens, config.History.WindowTokens) : null;
 
     public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
 

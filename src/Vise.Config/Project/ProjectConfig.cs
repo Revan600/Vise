@@ -58,6 +58,9 @@ public sealed record HistoryConfig
 
     /// <summary>The least a trim must free while trimming by the trigger; 0 is half the trigger.</summary>
     public long MinTokens { get; set; }
+
+    /// <summary>The model's context window in tokens: within <see cref="KeepTokens"/> of it a trim is made whatever it costs; 0 unknown.</summary>
+    public long WindowTokens { get; set; }
 }
 
 /// <summary>The blind review before "done" is accepted.</summary>

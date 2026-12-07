@@ -115,9 +115,9 @@ public sealed class ContextTrimmerTests
         (Call("6", "read", "e.cs"), new string('f', 105_000)));
 
     // Three replies billed at these USD per million: new input, cache read, output.
-    private static ContextTrimmer Priced(double miss, double cache)
+    private static ContextTrimmer Priced(double miss, double cache, long window = 0)
     {
-        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1), ReadOnly.Contains);
+        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window), ReadOnly.Contains);
         foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
         {
             trimmer.Priced(u, (u.Input * miss + u.CacheRead * cache + u.Output * 0.3) / 1e6);
@@ -160,6 +160,17 @@ public sealed class ContextTrimmerTests
         Assert.InRange(step, 15, 25);
         Assert.StartsWith("[result elided", Result(messages, "1"), StringComparison.Ordinal);
         Assert.Equal(new string('e', 35_000), Result(messages, "5"));
+    }
+
+    [Fact]
+    public void Near_the_window_old_results_go_whatever_the_price()
+    {
+        var messages = OldReadsBeforeAnEdit();
+
+        var outcome = Priced(0.075, 0.0015, window: 241_000).Trim(messages, 240_000, 0)!;
+
+        Assert.Equal(4, outcome.Results);
+        Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
     }
 
     [Fact]
