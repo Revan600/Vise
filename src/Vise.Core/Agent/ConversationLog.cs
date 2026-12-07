@@ -14,13 +14,68 @@ public sealed class ConversationLog(string path)
 
     public bool Exists => File.Exists(Path);
 
-    public IReadOnlyList<ChatMessage> Load() =>
-        Exists ? [.. File.ReadLines(Path).Where(l => l.Length > 0).Select(l => FromJson(JsonNode.Parse(l)!.AsObject()))] : [];
+    public IReadOnlyList<ChatMessage> Load()
+    {
+        if (!Exists)
+        {
+            return [];
+        }
+
+        var text = File.ReadAllText(Path);
+        var lines = new List<string>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length > 0)
+            {
+                lines.Add(line);
+            }
+        }
+
+        var messages = new List<ChatMessage>(lines.Count);
+        var truncated = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            ChatMessage parsed;
+            try
+            {
+                parsed = FromJson(JsonNode.Parse(lines[i])?.AsObject() ?? throw new JsonException("expected a JSON object"));
+            }
+            catch (Exception e) when (i == lines.Count - 1 && e is JsonException or InvalidOperationException or NullReferenceException)
+            {
+                // Power loss mid-append can leave the final line truncated; earlier messages are intact.
+                truncated = true;
+                break;
+            }
+
+            if (messages.Count > 0 && parsed.Role == ChatRole.User && messages[^1].Role == ChatRole.User)
+            {
+                messages[^1] = new ChatMessage(ChatRole.User, [.. messages[^1].Content, .. parsed.Content]);
+                continue;
+            }
+
+            messages.Add(parsed);
+        }
+
+        if (truncated || (text.Length > 0 && !text.EndsWith('\n')))
+        {
+            Rewrite(truncated ? lines.Take(lines.Count - 1) : lines);
+        }
+
+        return messages;
+    }
 
     public void Append(ChatMessage message)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         File.AppendAllText(Path, ToJson(message).ToJsonString() + "\n");
+    }
+
+    private void Rewrite(IEnumerable<string> lines)
+    {
+        var temp = Path + ".tmp";
+        File.WriteAllText(temp, string.Concat(lines.Select(l => l + "\n")));
+        File.Move(temp, Path, overwrite: true);
     }
 
     private static JsonObject ToJson(ChatMessage message) => new()

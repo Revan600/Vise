@@ -465,4 +465,56 @@ public class AgentLoopTests
         Assert.Equal("STATUS: blocked", result.Text);
         Assert.Equal(0, gate.Checks);
     }
+
+    [Fact]
+    public async Task Resuming_after_interrupted_tool_calls_closes_each_call_before_the_task()
+    {
+        ChatMessage[] history =
+        [
+            ChatMessage.UserText("initial"),
+            new(ChatRole.Assistant,
+            [
+                new ToolUseBlock("c1", "run_tests", []),
+                new ToolUseBlock("c2", "read", new JsonObject { ["path"] = "a.cs" }),
+            ]),
+        ];
+        var recorded = new List<ChatMessage>();
+        var model = new ScriptedModel(Says("done"));
+
+        await new AgentLoop(model, new Tools(), new Journal(), TimeProvider.System)
+            .RunAsync("sys", "continue please", TestContext.Current.CancellationToken, history, recorded.Add);
+
+        var sent = model.Requests[0].Messages;
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(ChatRole.User, sent[2].Role);
+        Assert.Equal(3, sent[2].Content.Count);
+        var r1 = Assert.IsType<ToolResultBlock>(sent[2].Content[0]);
+        var r2 = Assert.IsType<ToolResultBlock>(sent[2].Content[1]);
+        var text = Assert.IsType<TextBlock>(sent[2].Content[2]);
+        Assert.Equal(("c1", true, AgentLoop.InterruptedToolResult), (r1.ToolUseId, r1.IsError, r1.Content));
+        Assert.Equal(("c2", true, AgentLoop.InterruptedToolResult), (r2.ToolUseId, r2.IsError, r2.Content));
+        Assert.Equal("continue please", text.Text);
+        Assert.Equal(sent[2], recorded[0]);
+    }
+
+    [Fact]
+    public async Task Resuming_after_a_trailing_user_message_merges_the_new_task_without_repeating_user_role()
+    {
+        ChatMessage[] history =
+        [
+            ChatMessage.UserText("initial"),
+            new(ChatRole.Assistant, [new ToolUseBlock("c1", "read", [])]),
+            new(ChatRole.User, [new ToolResultBlock("c1", "body", IsError: false)]),
+        ];
+        var model = new ScriptedModel(Says("done"));
+
+        await new AgentLoop(model, new Tools(), new Journal(), TimeProvider.System)
+            .RunAsync("sys", "keep going", TestContext.Current.CancellationToken, history);
+
+        var sent = model.Requests[0].Messages;
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(ChatRole.User, sent[2].Role);
+        Assert.Equal("body", Assert.IsType<ToolResultBlock>(sent[2].Content[0]).Content);
+        Assert.Equal("keep going", Assert.IsType<TextBlock>(sent[2].Content[1]).Text);
+    }
 }

@@ -39,6 +39,8 @@ public sealed class AgentLoop(
         "Your reply was cut off at the output limit, so it is not taken as your answer. Go on with tool calls, or give the final "
         + "document again, shorter.";
 
+    public const string InterruptedToolResult = "The earlier run stopped before this tool finished.";
+
     private readonly ResultMemory memory = new();
 
     /// <summary>Steps, tokens and cost so far: what a run that ends by an exception still reports.</summary>
@@ -58,7 +60,7 @@ public sealed class AgentLoop(
             record?.Invoke(message);
         }
 
-        Keep(ChatMessage.UserText(task));
+        AppendTask(messages, task, record);
         var fixedChars = system.Length + tools.Schemas.Sum(s => s.Name.Length + s.Description.Length + s.InputSchema.ToJsonString().Length);
         var promptTokens = history is { Count: > 0 } ? ContextTrimmer.Estimate(messages, fixedChars) : 0;
         var usage = new TokenUsage(0, 0, 0, 0, 0);
@@ -217,6 +219,31 @@ public sealed class AgentLoop(
         }
 
         return (null, null);
+    }
+
+    private static void AppendTask(List<ChatMessage> messages, string task, Action<ChatMessage>? record)
+    {
+        if (messages.Count > 0 && messages[^1].Role == ChatRole.User)
+        {
+            var addition = ChatMessage.UserText(task);
+            messages[^1] = new ChatMessage(ChatRole.User, [.. messages[^1].Content, .. addition.Content]);
+            record?.Invoke(addition);
+            return;
+        }
+
+        var blocks = new List<ContentBlock>();
+        if (messages.Count > 0 && messages[^1].Role == ChatRole.Assistant)
+        {
+            foreach (var call in messages[^1].Content.OfType<ToolUseBlock>())
+            {
+                blocks.Add(new ToolResultBlock(call.Id, InterruptedToolResult, IsError: true));
+            }
+        }
+
+        blocks.Add(new TextBlock(task));
+        var opening = new ChatMessage(ChatRole.User, blocks);
+        messages.Add(opening);
+        record?.Invoke(opening);
     }
 
     private async Task<List<ContentBlock>> RunToolsAsync(int step, List<ToolUseBlock> calls, CancellationToken cancellationToken)
