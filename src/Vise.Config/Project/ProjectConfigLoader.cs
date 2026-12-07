@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Vise.Config.Json;
 
 namespace Vise.Config.Project;
 
@@ -14,22 +15,13 @@ public static class ProjectConfigLoader
     public const string FileName = "vise.json";
     public const string LocalFileName = "local.json";
 
-    private static readonly JsonDocumentOptions Relaxed = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-
     /// <summary>The project's configuration, or the defaults when the project has none.</summary>
     public static ProjectConfig Load(string viseDirectory)
     {
-        var shared = Read(Path.Combine(viseDirectory, FileName));
-        var local = Read(Path.Combine(viseDirectory, LocalFileName));
-        if (shared is null && local is null)
+        var (merged, source) = ReadMerged(viseDirectory);
+        if (merged is null)
         {
             return new ProjectConfig();
-        }
-
-        var merged = shared ?? [];
-        if (local is not null)
-        {
-            Merge(merged, local);
         }
 
         try
@@ -38,47 +30,38 @@ public static class ProjectConfigLoader
         }
         catch (JsonException e)
         {
-            var source = local is null ? FileName : $"{FileName} with {LocalFileName}";
             throw new ConfigException($"{Path.Combine(viseDirectory, source)}: {e.Message}");
         }
     }
 
-    private static JsonObject? Read(string path)
+    internal static (JsonObject? Merged, string Source) ReadMerged(string viseDirectory)
     {
-        if (!File.Exists(path))
+        var shared = JsonFiles.ReadObject(Path.Combine(viseDirectory, FileName));
+        var local = JsonFiles.ReadObject(Path.Combine(viseDirectory, LocalFileName));
+        if (shared is null && local is null)
         {
-            return null;
+            return (null, FileName);
         }
 
+        var merged = shared ?? [];
+        if (local is not null)
+        {
+            JsonFiles.Merge(merged, local);
+        }
+
+        return (merged, local is null ? FileName : $"{FileName} with {LocalFileName}");
+    }
+
+    /// <summary>Deserializes a merged project configuration, refusing unknown property names.</summary>
+    internal static ProjectConfig ParseStrict(JsonObject node, string source)
+    {
         try
         {
-            return JsonNode.Parse(File.ReadAllText(path), documentOptions: Relaxed) as JsonObject
-                ?? throw new ConfigException($"{path}: the configuration is a JSON object");
+            return node.Deserialize(StrictProjectJsonContext.Default.ProjectConfig) ?? new ProjectConfig();
         }
         catch (JsonException e)
         {
-            throw new ConfigException($"{path}: {e.Message}");
-        }
-    }
-
-    // Keys match without case, as the configuration reads them.
-    private static void Merge(JsonObject target, JsonObject over)
-    {
-        foreach (var (key, value) in over.ToList())
-        {
-            var existing = target.FirstOrDefault(t => t.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (existing.Key is not null && existing.Value is JsonObject inner && value is JsonObject innerOver)
-            {
-                Merge(inner, innerOver);
-                continue;
-            }
-
-            if (existing.Key is not null)
-            {
-                target.Remove(existing.Key);
-            }
-
-            target[key] = value?.DeepClone();
+            throw new ConfigException($"{source}: {e.Message}");
         }
     }
 }
@@ -90,3 +73,12 @@ public static class ProjectConfigLoader
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(ProjectConfig))]
 internal sealed partial class ProjectJsonContext : JsonSerializerContext;
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(ProjectConfig))]
+internal sealed partial class StrictProjectJsonContext : JsonSerializerContext;
