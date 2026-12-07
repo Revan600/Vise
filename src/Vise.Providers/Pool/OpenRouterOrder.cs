@@ -102,6 +102,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(Patience);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{origin}/api/v1/models/{settings.Model}/endpoints"));
+        request.Headers.UserAgent.ParseAdd(ProviderHeaders.UserAgent);
         if (apiKey is { Length: > 0 })
         {
             request.Headers.Authorization = new("Bearer", apiKey);

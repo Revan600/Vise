@@ -53,11 +53,12 @@ internal sealed partial class ProviderModelClient(
         var reply = await http.PostAsync(used.Name, () =>
         {
             var message = new HttpRequestMessage(HttpMethod.Post, used.Url) { Content = ProviderHttp.JsonContent(body) };
+            message.Headers.UserAgent.ParseAdd(ProviderHeaders.UserAgent);
             wire.Authenticate(message, apiKey, used);
             foreach (var (name, value) in used.Headers ?? [])
             {
-                // The key's headers are Vise's own: the file cannot replace them or send a second value.
-                if (!ProviderHeaders.IsKey(name))
+                // Vise's own headers (key and User-Agent): the file cannot replace them or send a second value.
+                if (!ProviderHeaders.IsReserved(name))
                 {
                     message.Headers.TryAddWithoutValidation(name, ProviderHeaders.Expand(value, session));
                 }

@@ -36,11 +36,14 @@ public sealed class ProviderHeadersTests
 
         public List<string> Keys { get; } = [];
 
+        public List<string> UserAgents { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Sessions.Add(request.Headers.TryGetValues("x-opencode-session", out var session) ? string.Join(",", session) : "");
             Keys.Add(string.Join(",", request.Headers.GetValues("Authorization")) + "|"
                 + (request.Headers.TryGetValues("x-api-key", out var apiKey) ? string.Join(",", apiKey) : ""));
+            UserAgents.Add(request.Headers.TryGetValues("User-Agent", out var ua) ? string.Join(",", ua) : "");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}"""),
@@ -76,16 +79,22 @@ public sealed class ProviderHeadersTests
     }
 
     [Fact]
-    public async Task Headers_from_the_file_cannot_replace_or_add_to_the_key()
+    public async Task Headers_from_the_file_cannot_replace_or_add_to_the_key_or_user_agent()
     {
         var capture = new Capture();
-        var settings = Settings.OpenAi() with { Headers = new() { ["authorization"] = "Bearer other", ["X-Api-Key"] = "other", ["X-Title"] = "vise" } };
+        var settings = Settings.OpenAi() with
+        {
+            Headers = new() { ["authorization"] = "Bearer other", ["X-Api-Key"] = "other", ["user-agent"] = "Custom/9.9", ["X-Title"] = "vise" },
+        };
         var client = new ModelClientFactory(new HttpClient(capture), new Http.RetryPolicy(), _ => { }).Create(settings, "key");
 
         await client.SendAsync(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), TestContext.Current.CancellationToken);
 
         Assert.Equal("Bearer key|", Assert.Single(capture.Keys));
+        Assert.Equal(ProviderHeaders.UserAgent, Assert.Single(capture.UserAgents));
+        Assert.Matches(new Regex(@"^Vise/\d+\.\d+\.\d+"), ProviderHeaders.UserAgent);
         Assert.True(ProviderHeaders.IsKey("AUTHORIZATION"));
-        Assert.False(ProviderHeaders.IsKey("X-Title"));
+        Assert.True(ProviderHeaders.IsReserved("User-Agent"));
+        Assert.False(ProviderHeaders.IsReserved("X-Title"));
     }
 }
