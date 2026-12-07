@@ -1,0 +1,19 @@
+{
+  "description": "Read any value of the project's binary data files through the project's own decoders: items.dat (every record of every table), quests.dat (every field, sub-quests included) and maps/<map>/points.txt. You do not need to know the tables: get {file:'items', id} finds the id in every table, and every answer names its _table. Never ask one field per call: select gives several fields of a record at once, id may be a list of ids, and {op:'batch', requests:[{...},{...}]} answers many questions in ONE call, each file read once (one answer or error per request, in order). Ops: get {file, id, select?:[paths]}; find {file, where:[{path, op:'='|'!='|'<'|'>'|'contains', value}], select?, limit?}; schema {file, table?}; batch {requests}. Paths are dot-separated members, [n] for a list index. Examples: {op:'get',file:'items',id:[1041,1042],select:['Name','Price']}; {op:'batch',requests:[{op:'get',file:'quests',id:310,select:['Name','Reward.Exp']},{op:'find',file:'items',where:[{path:'Name',op:'contains',value:'potion'}],select:['Name']}]}.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "op": { "type": "string", "description": "get, find, schema, batch" },
+      "file": { "type": "string", "description": "items, quests, points" },
+      "id": { "type": ["integer", "array"], "description": "one id, or a list of ids for several records" },
+      "select": { "type": "array", "items": { "type": "string" }, "description": "fields to return; all when left out" },
+      "where": { "type": "array", "items": { "type": "object" } },
+      "limit": { "type": "integer" },
+      "requests": { "type": "array", "items": { "type": "object" }, "description": "batch: the requests, answered in order" }
+    },
+    "required": ["op"]
+  },
+  "command": ["dotnet", "{project}/tools/DataLookup/bin/Release/net10.0/DataLookup.dll"],
+  "timeoutSeconds": 120,
+  "modes": ["implement", "research", "review"]
+}
