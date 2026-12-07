@@ -115,6 +115,30 @@ public sealed partial class PoolRunTests : IDisposable
         Assert.Equal(1, await Vise(["stop", "slow-*"]));
     }
 
+    [Fact]
+    public async Task Provider_defaults_to_the_pool_and_continue_resumes_without_a_brief()
+    {
+        using var first = new ScriptedModelServer([ScriptedModelServer.Text("Waiting.\nSTATUS: blocked")]);
+        Providers(new JsonObject { ["name"] = "pooled", ["url"] = first.Url });
+        var repo = await Workspace();
+
+        // No --provider: picks from the pool.
+        Assert.Equal(1, await Vise(["run", "--zone", "task", "--brief", Path.Combine(repo.Root, "brief.md"), "--workspace", repo.Root]));
+        Assert.Single(first.Requests);
+
+        // --fresh without --brief is refused before touching the saved conversation.
+        Assert.Equal(2, await Vise(["continue", "--zone", "task", "--fresh", "--workspace", repo.Root]));
+        Assert.True(File.Exists(Path.Combine(repo.Root, ".vise", "sessions", "task", "conversation.jsonl")));
+
+        // No --brief and no --provider: resumes the saved conversation from the pool.
+        using var resumed = new ScriptedModelServer([ScriptedModelServer.Text("Finished.\nSTATUS: done")]);
+        Providers(new JsonObject { ["name"] = "pooled", ["url"] = resumed.Url });
+        Assert.Equal(0, await Vise(["continue", "--zone", "task", "--workspace", repo.Root]));
+        Assert.Single(resumed.Requests);
+        Assert.Contains("Say done.", resumed.Requests[0], StringComparison.Ordinal);
+        Assert.Contains("# Resume", resumed.Requests[0], StringComparison.Ordinal);
+    }
+
     [GeneratedRegex(@"^\s+broken\s+until .*502", RegexOptions.Multiline)]
     private static partial Regex CoolingLine();
 

@@ -35,17 +35,17 @@ internal static class ContinueCommand
     public static Command Create()
     {
         var zone = CommonOptions.Zone();
-        var brief = CommonOptions.Brief();
+        var brief = new Option<FileInfo?>("--brief") { Description = "Markdown file with follow-up instructions; omit to resume the saved conversation." };
         var provider = CommonOptions.Provider();
         var workspace = CommonOptions.Workspace();
         var reviewProvider = CommonOptions.ReviewProvider();
         var fresh = new Option<bool>("--fresh") { Description = "Start a new conversation on the work instead of taking up the saved one." };
-        var command = new Command("continue", "Go on with a session's work: a rework, or another implementer taking over.")
+        var command = new Command("continue", "Go on with a session's work: resume an interrupted run, rework, or another implementer taking over.")
         {
             zone, brief, provider, workspace, reviewProvider, fresh,
         };
         command.SetAction((result, cancellationToken) => CommandErrors.GuardAsync(() => ImplementRun.RunAsync(
-            new ImplementRequest(result.GetValue(zone)!, result.GetValue(brief)!, result.GetValue(provider)!, result.WorkspaceOrCurrent(workspace),
+            new ImplementRequest(result.GetValue(zone)!, result.GetValue(brief), result.GetValue(provider)!, result.WorkspaceOrCurrent(workspace),
                 "HEAD", result.GetValue(reviewProvider), Continuing: true, Fresh: result.GetValue(fresh)),
             cancellationToken)));
         return command;

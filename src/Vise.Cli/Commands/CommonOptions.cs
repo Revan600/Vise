@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Vise.Cli.Running;
 
 namespace Vise.Cli.Commands;
 
@@ -9,7 +10,11 @@ internal static class CommonOptions
 
     public static Option<FileInfo> Brief() => new("--brief") { Description = "Markdown file with the task.", Required = true };
 
-    public static Option<string> Provider() => new("--provider") { Description = "Provider name from providers.json.", Required = true };
+    public static Option<string> Provider() => new("--provider")
+    {
+        Description = $"Provider name from providers.json, or '{AgentRunner.AutoProvider}' for the pool (default '{AgentRunner.AutoProvider}').",
+        DefaultValueFactory = _ => AgentRunner.AutoProvider,
+    };
 
     public static Option<string?> ReviewProvider() => new("--review-provider") { Description = "The reviewer's provider; default review.provider of .vise/vise.json." };
 

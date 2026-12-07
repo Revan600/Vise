@@ -1,3 +1,4 @@
+using Vise.Abstractions.Conversation;
 using Vise.Abstractions.Tools;
 using Vise.Config;
 using Vise.Config.Paths;
@@ -16,7 +17,7 @@ namespace Vise.Cli.Running;
 /// <param name="Continuing">The session exists and holds earlier work: go on with it instead of starting one.</param>
 /// <param name="Fresh">When continuing, start a new conversation instead of taking up the saved one.</param>
 internal sealed record ImplementRequest(
-    string Zone, FileInfo Brief, string Provider, DirectoryInfo Workspace, string BaseReference, string? ReviewProvider, bool Continuing = false, bool Fresh = false);
+    string Zone, FileInfo? Brief, string Provider, DirectoryInfo Workspace, string BaseReference, string? ReviewProvider, bool Continuing = false, bool Fresh = false);
 
 /// <summary>
 /// An implementer's run, new (<c>vise run</c>) or going on with a session's work (<c>vise continue</c>): the work lives in
@@ -32,9 +33,19 @@ internal static class ImplementRun
 
     public static async Task<int> RunAsync(ImplementRequest request, CancellationToken cancellationToken)
     {
-        if (!request.Brief.Exists)
+        if (request.Brief is { } briefFile && !briefFile.Exists)
         {
-            throw new ConfigException($"no brief file {request.Brief.FullName}");
+            throw new ConfigException($"no brief file {briefFile.FullName}");
+        }
+
+        if (!request.Continuing && request.Brief is null)
+        {
+            throw new ConfigException("a brief file is required");
+        }
+
+        if (request.Continuing && request.Fresh && request.Brief is null)
+        {
+            throw new ConfigException("--fresh starts a new conversation and needs --brief");
         }
 
         var project = new ProjectPaths(request.Workspace.FullName);
@@ -45,6 +56,13 @@ internal static class ImplementRun
             throw new ConfigException(request.Continuing
                 ? $"no session '{request.Zone}' to continue; start it with vise run"
                 : $"session '{request.Zone}' already exists; choose another zone, or vise continue it");
+        }
+
+        var conversation = new ConversationLog(Path.Combine(sessionDir, ConversationFile));
+        var history = request.Continuing && !request.Fresh ? conversation.Load() : [];
+        if (request.Brief is null && history.Count == 0)
+        {
+            throw new ConfigException($"session '{request.Zone}' has no saved conversation to resume; pass --brief");
         }
 
         var vcs = await ProjectSetup.EnsureAsync(project, cancellationToken);
@@ -64,7 +82,7 @@ internal static class ImplementRun
         var opened = SessionContext.Open(project, config, sessionDir, vcs, revision, runner, token);
         var session = opened.Session;
         info ??= new SessionInfo(request.Zone, "implement", vcs.Name, project.Root, request.BaseReference, revision, DateTimeOffset.UtcNow);
-        if (Inside(project, request.Brief) is { } briefPath && !info.Briefs.Contains(briefPath))
+        if (request.Brief is not null && Inside(project, request.Brief) is { } briefPath && !info.Briefs.Contains(briefPath))
         {
             info.Briefs.Add(briefPath);
         }
@@ -92,17 +110,17 @@ internal static class ImplementRun
             runner.Warn("no reviewer provider (review.provider in .vise/vise.json or --review-provider): the work will end unreviewed");
         }
 
-        var conversation = new ConversationLog(Path.Combine(sessionDir, ConversationFile));
-        var history = request.Continuing && !request.Fresh ? conversation.Load() : [];
         if (request.Continuing && request.Fresh && conversation.Exists)
         {
             File.Move(conversation.Path, Path.Combine(sessionDir, $"conversation-{DateTime.Now:yyyyMMdd-HHmmss}.jsonl"));
         }
 
-        var brief = prompts.Brief(request.Brief);
+        var brief = request.Brief is null ? null : prompts.Brief(request.Brief);
+        var doNotTouchBrief = brief ?? history[0].Content.OfType<TextBlock>().FirstOrDefault()?.Text ?? "";
         var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
-            new DoNotTouchGate(brief, session, code), testRuns);
-        var task = !request.Continuing ? brief
+            new DoNotTouchGate(doNotTouchBrief, session, code), testRuns);
+        var task = !request.Continuing ? brief!
+            : brief is null ? Resume()
             : history.Count > 0 ? Rework(brief)
             : GoOn(brief, session.Files.Changes().Keys);
         AgentResult result;
@@ -111,7 +129,7 @@ internal static class ImplementRun
         {
             if (!request.Continuing && config.Prompts.PreloadChars > 0)
             {
-                var (preloaded, held, preloadedLines) = await Preload.BuildAsync(brief, context, config, config.Prompts.PreloadChars, token);
+                var (preloaded, held, preloadedLines) = await Preload.BuildAsync(brief!, context, config, config.Prompts.PreloadChars, token);
                 if (held.Count > 0)
                 {
                     task += "\n\n" + preloaded;
@@ -120,7 +138,7 @@ internal static class ImplementRun
                 }
             }
 
-            if (tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, token) is { } baseCheck)
+            if (brief is not null && tests is not null && await BaseCheck.RunAsync(brief, config, code, tests, token) is { } baseCheck)
             {
                 task += "\n\n" + baseCheck;
             }
@@ -176,6 +194,11 @@ internal static class ImplementRun
         // "..brief.md" is a file of the root; "../brief.md" is outside it.
         return relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? null : relative;
     }
+
+    // Resuming an interrupted conversation without a new brief: continue the earlier work to the same final report.
+    private static string Resume() =>
+        "# Resume\n\nThe earlier run stopped before it finished. Continue your work from where the conversation above left off, "
+        + "check anything that may have been interrupted, and give the same final report when done.";
 
     // The saved conversation is above the task: the agent knows its work, and checks it once more before done.
     private static string Rework(string brief) =>
