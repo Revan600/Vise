@@ -94,7 +94,7 @@ Run `vise <command> --help` for full options.
 - `.vise/local.json` — machine-local overrides (untracked); objects merge key by key, other values replace.
 - `~/.vise/providers.json` — models, routing, rate limits, and pool settings (`VISE_HOME` overrides `~/.vise`).
 
-All files accept JSON with comments and trailing commas. Every setting is documented in [docs/configuration.md](docs/configuration.md).
+All files accept JSON with comments and trailing commas. Every setting is documented in [docs/configuration.md](docs/configuration.md). Worked examples, each with the measurement behind it, are in [examples/](examples/README.md).
 
 ## Web panel
 
