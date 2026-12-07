@@ -11,7 +11,7 @@ namespace Vise.Integration.Tests.TestTask;
 /// </summary>
 public sealed class ScriptedModelServer : IDisposable
 {
-    private readonly HttpListener listener = new();
+    private readonly HttpListener listener;
     private readonly IReadOnlyList<JsonObject> replies;
     private readonly List<string> requests = [];
     private readonly Task serving;
@@ -22,11 +22,28 @@ public sealed class ScriptedModelServer : IDisposable
     {
         this.replies = replies;
         this.delay = delay;
-        var port = FreePort();
-        Url = $"http://localhost:{port}/v1/chat/completions";
-        listener.Prefixes.Add($"http://localhost:{port}/");
-        listener.Start();
+        (listener, Url) = StartListener();
         serving = Task.Run(ServeAsync);
+    }
+
+    // Bind 127.0.0.1 (matching FreePort's IPv4 loopback) and retry if another process grabs the ephemeral port first.
+    private static (HttpListener Listener, string Url) StartListener()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var port = FreePort();
+            var candidate = new HttpListener();
+            candidate.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try
+            {
+                candidate.Start();
+                return (candidate, $"http://127.0.0.1:{port}/v1/chat/completions");
+            }
+            catch (HttpListenerException) when (attempt < 10)
+            {
+                CloseQuietly(candidate);
+            }
+        }
     }
 
     public string Url { get; }
@@ -63,10 +80,22 @@ public sealed class ScriptedModelServer : IDisposable
     public void Dispose()
     {
         stopping.Cancel();
-        listener.Stop();
-        listener.Close();
+        // Close stops and disposes in one call: calling Stop() then Close() hits a .NET Unix HttpListener bug
+        // where RemovePrefixInternal re-binds the port and throws "Address already in use".
+        CloseQuietly(listener);
         serving.Wait(TimeSpan.FromSeconds(5));
         stopping.Dispose();
+    }
+
+    private static void CloseQuietly(HttpListener target)
+    {
+        try
+        {
+            target.Close();
+        }
+        catch (Exception e) when (e is HttpListenerException or ObjectDisposedException)
+        {
+        }
     }
 
     private static JsonObject Reply(JsonObject message, string finish) => new()
