@@ -16,6 +16,10 @@ internal sealed class OpenAiWireFormat : IWireFormat
     // Gemini's documented stand-in for the thought signature of a call another model made.
     internal const string SkipSignature = "skip_thought_signature_validator";
 
+    // Special tokens of DeepSeek's tool-call templates, which plain text never holds: an upstream that fails to parse a
+    // call hands them back as the reply's text.
+    private static readonly string[] CallMarkup = ["<｜DSML｜", "<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>"];
+
     public JsonObject BuildRequest(ModelRequest request, ProviderSettings settings)
     {
         var messages = new JsonArray((JsonNode)new JsonObject { ["role"] = "system", ["content"] = request.System });
@@ -56,6 +60,19 @@ internal sealed class OpenAiWireFormat : IWireFormat
 
     public void Authenticate(HttpRequestMessage message, string apiKey, ProviderSettings settings) =>
         message.Headers.Authorization = new("Bearer", apiKey);
+
+    public string? Fault(JsonObject body)
+    {
+        var message = ((body["choices"] as JsonArray)?.FirstOrDefault() as JsonObject)?["message"] as JsonObject;
+        if (message?["tool_calls"] is JsonArray { Count: > 0 } || message?["content"]?.ToString() is not { } content)
+        {
+            return null;
+        }
+
+        return CallMarkup.FirstOrDefault(m => content.Contains(m, StringComparison.Ordinal)) is { } marker
+            ? $"a tool call left as text ({marker}), not as a call"
+            : null;
+    }
 
     public ModelResponse ParseResponse(JsonObject body)
     {

@@ -11,6 +11,29 @@ public class OpenAiWireFormatTests
 {
     private readonly OpenAiWireFormat wire = new();
 
+    [Fact]
+    public void A_tool_call_left_as_text_is_a_fault_while_a_call_or_plain_text_is_not()
+    {
+        // As one upstream answered: the call in the template's own markup, with no tool_calls.
+        static JsonObject Reply(string content, bool call = false) => new()
+        {
+            ["choices"] = new JsonArray(new JsonObject
+            {
+                ["message"] = new JsonObject
+                {
+                    ["content"] = content,
+                    ["tool_calls"] = call ? new JsonArray(new JsonObject { ["id"] = "c1" }) : null,
+                },
+            }),
+        };
+        const string leaked = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"edit\">";
+
+        Assert.Equal("a tool call left as text (<｜DSML｜), not as a call", wire.Fault(Reply(leaked)));
+        Assert.Null(wire.Fault(Reply(leaked, call: true)));
+        Assert.Null(wire.Fault(Reply("STATUS: done\nThe <tool_call> tag in a report is plain text.")));
+        Assert.Null(wire.Fault(new JsonObject()));
+    }
+
     private static readonly ToolSchema ReadSchema = new("read", "Read a file.", new JsonObject { ["type"] = "object" });
 
     [Fact]

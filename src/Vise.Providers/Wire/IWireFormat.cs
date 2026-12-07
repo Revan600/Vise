@@ -12,4 +12,7 @@ internal interface IWireFormat
     void Authenticate(HttpRequestMessage message, string apiKey, ProviderSettings settings);
 
     ModelResponse ParseResponse(JsonObject body);
+
+    /// <summary>What makes a whole reply unusable as it is, or null: the server is asked again.</summary>
+    string? Fault(JsonObject body);
 }

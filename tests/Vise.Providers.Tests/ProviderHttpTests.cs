@@ -59,6 +59,25 @@ public class ProviderHttpTests
     }
 
     [Fact]
+    public async Task An_unusable_reply_is_asked_again_like_a_server_error_and_given_up_after_the_limit()
+    {
+        static string? Fault(System.Text.Json.Nodes.JsonObject body) => body["ok"]!.GetValue<bool>() ? null : "half a reply";
+        var (http, handler, waits) = Create(() => Reply(HttpStatusCode.OK, """{"ok":false}"""), () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
+
+        var body = await http.PostAsync("p", Request, TestContext.Current.CancellationToken, Fault);
+
+        Assert.True(body["ok"]!.GetValue<bool>());
+        Assert.Equal(2, handler.Calls);
+        Assert.Single(waits);
+
+        var held = new ProviderHttp(new HttpClient(new ScriptedHandler(() => Reply(HttpStatusCode.OK, """{"ok":false}"""))),
+            new RetryPolicy { GiveUpAfter = 3 }, (_, _) => Task.CompletedTask, _ => { });
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => held.PostAsync("p", Request, TestContext.Current.CancellationToken, Fault));
+        Assert.Equal(ProviderFailure.Transient, failure.Failure);
+        Assert.StartsWith("p: unusable reply (half a reply)", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_per_minute_quota_is_waited_out_even_when_it_says_quota()
     {
         var (http, handler, _) = Create(

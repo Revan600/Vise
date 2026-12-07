@@ -26,7 +26,7 @@ internal sealed class ProviderModelClient(ProviderSettings settings, string apiK
             }
 
             return message;
-        }, cancellationToken);
+        }, cancellationToken, wire.Fault);
         var response = wire.ParseResponse(reply);
         return response with { CostUsd = cost.Cost(response) };
     }

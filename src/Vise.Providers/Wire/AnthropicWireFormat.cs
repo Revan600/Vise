@@ -57,6 +57,8 @@ internal sealed class AnthropicWireFormat : IWireFormat
         message.Headers.Add("anthropic-version", "2023-06-01");
     }
 
+    public string? Fault(JsonObject body) => null;
+
     public ModelResponse ParseResponse(JsonObject body)
     {
         var content = new List<ContentBlock>();

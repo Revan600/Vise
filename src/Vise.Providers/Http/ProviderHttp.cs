@@ -13,7 +13,9 @@ namespace Vise.Providers.Http;
 /// </summary>
 internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, Func<TimeSpan, CancellationToken, Task> delay, Action<string> warn)
 {
-    public async Task<JsonObject> PostAsync(string provider, Func<HttpRequestMessage> createRequest, CancellationToken cancellationToken)
+    /// <param name="fault">What makes a whole reply unusable, or null: such a reply is retried as a server error.</param>
+    public async Task<JsonObject> PostAsync(
+        string provider, Func<HttpRequestMessage> createRequest, CancellationToken cancellationToken, Func<JsonObject, string?>? fault = null)
     {
         var waited = TimeSpan.Zero;
         var serverErrors = 0;
@@ -45,12 +47,21 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
             }
 
             var code = (int)status;
+            string? unusable = null;
             if (status == HttpStatusCode.OK)
             {
                 switch (Reply(text))
                 {
                     case (JsonObject body, null):
-                        return body;
+                        if (fault?.Invoke(body) is not { } problem)
+                        {
+                            return body;
+                        }
+
+                        // The server answered, but with nothing to go on: its failure, retried as one.
+                        unusable = problem;
+                        code = 502;
+                        break;
                     case (_, { } embedded):
                         // Some gateways answer 200 with the upstream's error in the body: it is that error.
                         code = embedded;
@@ -58,7 +69,9 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
                 }
             }
 
-            var label = $"{provider}: HTTP {code}{(status == HttpStatusCode.OK ? " (in a 200 reply)" : "")} {Truncate(text, 200)}";
+            var label = unusable is not null
+                ? $"{provider}: unusable reply ({unusable})"
+                : $"{provider}: HTTP {code}{(status == HttpStatusCode.OK ? " (in a 200 reply)" : "")} {Truncate(text, 200)}";
             if (code is 401 or 402 or 403)
             {
                 throw new ProviderException($"{label} (account refused, not retried)", ProviderFailure.Account);
