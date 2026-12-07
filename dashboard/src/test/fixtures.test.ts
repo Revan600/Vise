@@ -35,10 +35,11 @@ test('a run file as Vise writes it', () => {
 test('a journal as Vise writes it', () => {
   const s = new JournalTracker().read(path.join(fixtures, 'journal.jsonl'))!;
   assert.equal(s.steps, 2);
-  assert.ok(Math.abs(s.costUsd - 0.0143) < 1e-9);
+  assert.ok(Math.abs(s.costUsd - 0.015) < 1e-9, 'the compaction is paid for');
   assert.equal(s.provider, 'p2');
   assert.equal(s.switches, 1);
   assert.equal(s.end?.status, 'ok');
   assert.equal(s.seat, null, 'the seat was given back before the gates');
   assert.deepEqual(s.tokens, { input: 1500, cacheRead: 800, cacheWrite: 10, output: 70 });
+  assert.deepEqual(s.compactions, [{ step: 3, before: 120_000, after: 30_000 }]);
 });

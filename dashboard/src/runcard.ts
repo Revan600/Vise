@@ -106,6 +106,10 @@ export interface RunCard {
   gates: { ts: string; step: number; gate: string; passed: boolean; feedback: string }[];
   switches: { ts: string; step: number; from: string; to: string; model: string; reason: string }[];
   trims: { ts: string; step: number; results: number; promptTokens: number; freedTokens: number }[];
+  compactions: {
+    ts: string; step: number; promptTokens: number; tokensAfter: number; tailTurns: number; notesWords: number; notesFrom: string;
+    attempts: number; costUsd: number; notes: string; state: string;
+  }[];
   reviews: ReviewRound[];
   costBySteps: number[];
   diff: { text: string; bytes: number; truncated: boolean } | null;
@@ -148,11 +152,25 @@ export function readTranscript(file: string): Transcript | null {
   const lines = raw.split('\n');
   lines.pop();
   const messages: Transcript['messages'] = [];
+  // After a compaction's boundary: its first message is new, then this many repeat messages shown above.
+  let repeated = 0;
+  let first = false;
   for (const line of lines) {
-    let m: { role?: unknown; content?: unknown };
+    let m: { role?: unknown; content?: unknown; compaction?: { tail?: unknown } };
     try {
       m = JSON.parse(line);
     } catch {
+      continue;
+    }
+    if (m.compaction && typeof m.compaction === 'object') {
+      repeated = n(m.compaction.tail);
+      first = true;
+      messages.push({ role: 'compaction', blocks: [{ type: 'text', text: `The context was compacted: the run goes on from the message below (the task, the state and the notes) and the last ${repeated} message(s) above.` }] });
+      continue;
+    }
+    if (first) first = false;
+    else if (repeated > 0) {
+      repeated--;
       continue;
     }
     const blocks: TranscriptBlock[] = [];
@@ -234,6 +252,8 @@ function keyEvent(e: RunEvent, summary: JournalSummary, firstEdit: { seen: boole
       return at('switch', `${s(e.from)} -> ${s(e.to)} (${s(e.model)}): ${short(e.reason)}`);
     case 'context_trim':
       return at('trim', `${n(e.results)} results stubbed, prompt ${n(e.promptTokens)} tokens, about ${n(e.freedTokens)} freed`);
+    case 'context_compact':
+      return at('compact', `prompt ${n(e.promptTokens)} tokens, about ${n(e.tokensAfter)} after; ${n(e.notesWords)} words of notes, last ${n(e.tailTurns)} turn(s) kept`);
     case 'seat_wait':
       return at('seat wait', `${s(e.provider)} (${n(e.seats)} seats), waiting ${Math.round(n(e.waitedMs) / 1000)} s`, summary.steps);
     case 'warning':
@@ -318,6 +338,7 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
     gates: [],
     switches: [],
     trims: [],
+    compactions: [],
     reviews: [],
     costBySteps: [],
     diff: null,
@@ -344,6 +365,12 @@ export function readCard(journal: string, running: boolean, allowed: (file: stri
         break;
       case 'context_trim':
         card.trims.push({ ts: e.ts, step: n(e.step), results: n(e.results), promptTokens: n(e.promptTokens), freedTokens: n(e.freedTokens) });
+        break;
+      case 'context_compact':
+        card.compactions.push({
+          ts: e.ts, step: n(e.step), promptTokens: n(e.promptTokens), tokensAfter: n(e.tokensAfter), tailTurns: n(e.tailTurns), notesWords: n(e.notesWords),
+          notesFrom: s(e.notesFrom), attempts: n(e.attempts), costUsd: n(e.costUsd), notes: s(e.notes), state: s(e.state),
+        });
         break;
     }
   }

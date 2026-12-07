@@ -21,6 +21,7 @@ export const KNOWN_TYPES = new Set([
   'seat_wait',
   'provider_switch',
   'context_trim',
+  'context_compact',
 ]);
 
 /** Tools that change the work; the first call of one is the run's first edit. */
@@ -63,6 +64,8 @@ export interface JournalSummary {
   /** Prompt size of each step: input + cache read + cache write tokens of its response. */
   prompts: number[];
   trims: { step: number; freed: number }[];
+  /** Compactions: the step before which each ran, the prompt that started it and about how big the compacted one is. */
+  compactions: { step: number; before: number; after: number }[];
   /** The providers in order and the step each took over at (0 before the first request). */
   providerPath: { provider: string; step: number }[];
   /** The seat taken last, null when the run has none on its current provider. */
@@ -96,6 +99,7 @@ export function newSummary(): JournalSummary {
     modelMs: 0,
     prompts: [],
     trims: [],
+    compactions: [],
     providerPath: [],
     seat: null,
     firstEditStep: null,
@@ -172,6 +176,14 @@ export function applyEvent(s: JournalSummary, e: RunEvent): void {
     case 'context_trim':
       s.trims.push({ step: num(e.step), freed: num(e.freedTokens) });
       break;
+    // The notes request is no step, but the run pays for it.
+    case 'context_compact': {
+      s.compactions.push({ step: num(e.step), before: num(e.promptTokens), after: num(e.tokensAfter) });
+      const cost = num(e.costUsd);
+      s.costUsd += cost;
+      (s.byProvider[s.provider ?? '?'] ??= { costUsd: 0, steps: 0, tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } }).costUsd += cost;
+      break;
+    }
     case 'seat_wait':
       s.lastSeatProvider = str(e.provider);
       break;

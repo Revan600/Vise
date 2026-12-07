@@ -105,6 +105,8 @@ internal static class WatchCommand
             "tool_call" => e["tool"]?.ToString(),
             "response" => $"step {e["step"]} out {e["outputTokens"]} {e["servedBy"]}",
             "provider_switch" => $"{e["from"]} -> {e["to"]}: {e["reason"]}",
+            "context_compact" => $"step {e["step"]}: {e["promptTokens"]} -> about {e["tokensAfter"]} tokens, {e["notesWords"]} words of notes",
+            "context_trim" => $"step {e["step"]}: {e["results"]} results, about {e["freedTokens"]} tokens freed",
             "warning" or "note" or "final" => e["text"]?.ToString(),
             "gate" => $"{e["gate"]} {(e["passed"]?.GetValue<bool>() == true ? "passed" : "refused")}",
             "runner_end" => e["status"]?.ToString(),
@@ -143,6 +145,10 @@ internal static class WatchCommand
                         steps++;
                         cost += e["costUsd"]?.GetValue<double>() ?? 0;
                         doing = "waiting for the model";
+                        break;
+                    // The notes request is no step, but the run pays for it.
+                    case "context_compact":
+                        cost += e["costUsd"]?.GetValue<double>() ?? 0;
                         break;
                     case "tool_call":
                         doing = $"running {e["tool"]}";

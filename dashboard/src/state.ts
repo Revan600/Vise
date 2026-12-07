@@ -41,6 +41,7 @@ export interface RunRow {
   warnings: number;
   switches: number;
   trims: number;
+  compactions: number;
   hasReport: boolean;
   unsupported: string | null;
   /** Prompt tokens of the last step and the largest of the run; null before the first reply. */
@@ -341,6 +342,7 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
     warnings: s?.warnings ?? 0,
     switches: s?.switches ?? 0,
     trims: s?.trims.length ?? 0,
+    compactions: s?.compactions.length ?? 0,
     hasReport: status === 'ended' && fs.existsSync(reportPath(ref.path)),
     unsupported: s?.unsupported ?? null,
     context: s && s.prompts.length ? { now: s.prompts[s.prompts.length - 1], peak: Math.max(...s.prompts) } : null,

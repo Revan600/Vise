@@ -73,6 +73,8 @@
   .msg .call { margin: 4px 0; } .msg .call code { white-space: pre-wrap; word-break: break-all; color: var(--muted); }
   .msg details summary { text-transform: none; letter-spacing: 0; margin: 4px 0; }
   svg .trim { stroke: var(--warn); stroke-width: 1; }
+  svg .compact { stroke: var(--ok); stroke-width: 2; }
+  .msg.compaction { border-left-color: var(--ok); }
   svg .switch { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 2 2; }
   svg .bar { fill: var(--run); }
   .matrix td, .matrix th { text-align: center; }
@@ -203,11 +205,12 @@ const query = (extra) => {
   return p.toString();
 };
 
-// The prompt of the last step, its peak when larger, and how often it was trimmed.
+// The prompt of the last step, its peak when larger, and how often it was trimmed and compacted.
 function contextCell(r) {
   if (!r.context) return "";
   return kTok(r.context.now) + (r.context.peak > r.context.now ? ' <span class="meta">peak ' + kTok(r.context.peak) + "</span>" : "")
-    + (r.trims ? ' <span class="tag st-warn" title="old tool results trimmed">' + r.trims + " trim" + (r.trims > 1 ? "s" : "") + "</span>" : "");
+    + (r.trims ? ' <span class="tag st-warn" title="old tool results trimmed">' + r.trims + " trim" + (r.trims > 1 ? "s" : "") + "</span>" : "")
+    + (r.compactions ? ' <span class="tag st-ok" title="the conversation went on from the model\'s notes">' + r.compactions + " compaction" + (r.compactions > 1 ? "s" : "") + "</span>" : "");
 }
 
 const COLS = {
@@ -430,8 +433,12 @@ async function loadCard(journal) {
   if (s.prompts.length) h += '<h2>Context and cost by step</h2><div class="chart" id="ctxChart"></div>';
   const list = (title, items, fn) => items.length ? "<h2>" + title + "</h2><table><tbody>" + items.map(fn).join("") + "</tbody></table>" : "";
   h += list("Timeline", card.timeline, (e) => '<tr data-step="' + (e.step || "") + '"><td class="t">' + esc(time(e.ts)) + '</td><td class="t">' + (e.step ? "step " + e.step : "") + '</td><td class="t '
-    + (e.kind === "gate failed" || e.kind === "warning" ? "st-bad" : e.kind === "gate passed" ? "st-ok" : e.kind === "trim" || e.kind === "switch" ? "st-warn" : "") + '">'
+    + (e.kind === "gate failed" || e.kind === "warning" ? "st-bad" : e.kind === "gate passed" || e.kind === "compact" ? "st-ok" : e.kind === "trim" || e.kind === "switch" ? "st-warn" : "") + '">'
     + esc(e.kind) + "</td><td>" + esc(e.text) + "</td></tr>");
+  h += list("Compactions", card.compactions, (c) => '<tr><td class="t">' + esc(time(c.ts)) + '</td><td class="t">step ' + c.step + "</td><td>"
+    + kTok(c.promptTokens) + " &rarr; about " + kTok(c.tokensAfter) + " tokens, last " + c.tailTurns + " turn(s) kept, " + usd(c.costUsd)
+    + "<details><summary>notes, " + c.notesWords + " words" + (c.notesFrom !== "text" ? " (from the reasoning)" : "") + "</summary><pre>" + esc(c.notes) + "</pre></details>"
+    + "<details><summary>state block</summary><pre>" + esc(c.state) + "</pre></details></td></tr>");
   h += list("Gates", card.gates, (g) => '<tr><td class="t">' + esc(time(g.ts)) + "</td><td>" + esc(g.gate) + '</td><td class="' + (g.passed ? "st-ok" : "st-bad") + '">'
     + (g.passed ? "passed" : "failed") + "</td><td>" + (g.feedback ? "<pre>" + esc(g.feedback) + "</pre>" : "") + "</td></tr>");
   h += list("Review rounds", card.reviews, (r) => '<tr class="click" data-journal="' + esc(r.journal) + '"><td class="t">round ' + r.round + "</td><td>" + esc(r.provider)
@@ -477,8 +484,8 @@ function niceMax(v) {
 
 let chartStep = null;
 
-// Prompt tokens by step (line, left axis), each step's cost (bars, right axis), trims (amber) and provider switches
-// (red, dashed). Pointing shows the step; a click finds it in the timeline.
+// Prompt tokens by step (line, left axis), each step's cost (bars, right axis), trims (amber), compactions (green) and
+// provider switches (red, dashed). Pointing shows the step; a click finds it in the timeline.
 function contextChart(el, s, card) {
   const prompts = s.prompts, costs = card.costBySteps, n = prompts.length;
   const W = Math.max(320, el.clientWidth || 900), H = 220, L = 54, R = 58, T = 10, B = 26, w = W - L - R, h = H - T - B;
@@ -507,12 +514,13 @@ function contextChart(el, s, card) {
   g += '<polyline class="line" points="' + pts.join(" ") + '"/>';
   const mark = (step, cls) => { const xx = x(Math.min(n - 1, Math.max(0, step - 1))).toFixed(1); return '<line class="' + cls + '" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + (T + h) + '"/>'; };
   for (const t of card.trims) g += mark(t.step, "trim");
+  for (const c of card.compactions) g += mark(c.step, "compact");
   for (const sw of card.switches) g += mark(sw.step, "switch");
   g += '<line class="cross" id="ctxCross" x1="0" x2="0" y1="' + T + '" y2="' + (T + h) + '" visibility="hidden"/><circle class="dot" id="ctxDot" r="3.5" visibility="hidden"/>';
   g += '<rect id="ctxHit" x="' + L + '" y="' + T + '" width="' + w + '" height="' + h + '" fill="transparent" style="cursor:crosshair"/>';
   el.innerHTML = '<svg xmlns="' + ns + '" viewBox="0 0 ' + W + " " + H + '" height="' + H + '">' + g + '</svg><div class="tip" id="ctxTip"></div>'
     + '<div class="legend">line: prompt tokens of the step (left) - bars: cost of the step (right) - '
-    + '<span class="st-warn">amber</span>: old results trimmed - <span class="st-bad">red dashed</span>: provider switched. Click a step to find it in the timeline.</div>';
+    + '<span class="st-warn">amber</span>: old results trimmed - <span class="st-ok">green</span>: compacted - <span class="st-bad">red dashed</span>: provider switched. Click a step to find it in the timeline.</div>';
   const svg = el.querySelector("svg"), tip = $("ctxTip"), cross = $("ctxCross"), dot = $("ctxDot");
   const stepAt = (ev) => {
     const r = svg.getBoundingClientRect(), mx = ((ev.clientX - r.left) / r.width) * W;
@@ -526,6 +534,7 @@ function contextChart(el, s, card) {
     let t = "<b>step " + step + "</b> - prompt " + kTok(prompts[i]) + " tokens" + (costs[i] ? " - " + usd(costs[i]) : "");
     if (i > 0) { const d = prompts[i] - prompts[i - 1]; t += ' <span class="meta">(' + (d >= 0 ? "+" : "") + kTok(Math.abs(d)).replace(/^/, d < 0 ? "-" : "") + ")</span>"; }
     for (const tr of card.trims) if (tr.step === step) t += '<br><span class="st-warn">trim: ' + tr.results + " results, about " + kTok(tr.freedTokens) + " tokens freed</span>";
+    for (const c of card.compactions) if (c.step === step) t += '<br><span class="st-ok">compacted: ' + kTok(c.promptTokens) + " &rarr; about " + kTok(c.tokensAfter) + " tokens</span>";
     for (const sw of card.switches) if (sw.step === step) t += '<br><span class="st-bad">provider ' + esc(sw.from) + " -> " + esc(sw.to) + "</span>";
     for (const gt of card.gates) if (gt.step === step) t += '<br><span class="' + (gt.passed ? "st-ok" : "st-bad") + '">gate ' + esc(gt.gate) + " " + (gt.passed ? "passed" : "failed") + "</span>";
     tip.innerHTML = t;
