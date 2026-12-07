@@ -26,11 +26,14 @@ public sealed class OpenRouterOrderTests : IDisposable
     {
         public List<string> Urls { get; } = [];
 
+        public List<string?> Keys { get; } = [];
+
         public bool Down { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Urls.Add(request.RequestUri!.ToString());
+            Keys.Add(request.Headers.Authorization?.ToString());
             return Down
                 ? Task.FromException<HttpResponseMessage>(new HttpRequestException("offline"))
                 : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Endpoints) });
@@ -79,6 +82,15 @@ public sealed class OpenRouterOrderTests : IDisposable
         Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(cacheHeavy));
         Assert.Null(cacheHeavy.Routing!["autoOrder"]);
         Assert.Equal("https://openrouter.test/api/v1/models/vendor/model/endpoints", Assert.Single(handler.Urls));
+        Assert.Null(Assert.Single(handler.Keys));
+    }
+
+    [Fact]
+    public async Task The_prices_are_asked_with_the_provider_key_when_there_is_one()
+    {
+        await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "keyed"), clock, notes.Add).ApplyAsync(Provider(Profile(10)), Token, "sk-test");
+
+        Assert.Equal("Bearer sk-test", Assert.Single(handler.Keys));
     }
 
     [Fact]

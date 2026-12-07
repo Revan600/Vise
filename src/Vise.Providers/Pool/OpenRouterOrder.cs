@@ -23,7 +23,8 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
     private const double PerMillion = 1_000_000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
-    public async Task<ProviderSettings> ApplyAsync(ProviderSettings settings, CancellationToken cancellationToken)
+    /// <param name="apiKey">The provider's key: OpenRouter tells the endpoints' speed (throughput, latency) only to a caller with one.</param>
+    public async Task<ProviderSettings> ApplyAsync(ProviderSettings settings, CancellationToken cancellationToken, string? apiKey = null)
     {
         if (settings.Routing?["autoOrder"] is not JsonObject auto)
         {
@@ -49,7 +50,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         {
             try
             {
-                var ranked = await RankAsync(settings, routing, profile, cancellationToken);
+                var ranked = await RankAsync(settings, routing, profile, apiKey, cancellationToken);
                 if (ranked.Count > 0)
                 {
                     order = [.. ranked.Take(take).Select(r => r.Tag)];
@@ -73,12 +74,20 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         return settings with { Routing = routing };
     }
 
-    private async Task<List<(double Run, string Tag)>> RankAsync(ProviderSettings settings, JsonObject routing, JsonObject profile, CancellationToken cancellationToken)
+    private async Task<List<(double Run, string Tag)>> RankAsync(
+        ProviderSettings settings, JsonObject routing, JsonObject profile, string? apiKey, CancellationToken cancellationToken)
     {
         var origin = new Uri(settings.Url).GetLeftPart(UriPartial.Authority);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(Patience);
-        var json = await http.GetStringAsync(new Uri($"{origin}/api/v1/models/{settings.Model}/endpoints"), limit.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"{origin}/api/v1/models/{settings.Model}/endpoints"));
+        if (apiKey is { Length: > 0 })
+        {
+            request.Headers.Authorization = new("Bearer", apiKey);
+        }
+
+        using var answer = await http.SendAsync(request, limit.Token);
+        var json = await answer.EnsureSuccessStatusCode().Content.ReadAsStringAsync(limit.Token);
         var endpoints = JsonNode.Parse(json)?["data"]?["endpoints"] as JsonArray ?? throw new InvalidOperationException("no endpoints in the answer");
         double Weight(string key) => Number(profile[key]) ?? throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder.profile.{key} is missing");
         var (cacheWeight, inputWeight, outputWeight) = (Weight("cacheRead"), Weight("input"), Weight("output"));

@@ -112,7 +112,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     // With somewhere to move, a failing provider is given up after switchAfter failures in a row instead of waited out.
     private async Task<IModelClient> CreateAsync(ProviderSettings settings, string key, CancellationToken cancellationToken)
     {
-        var ordered = await new OpenRouterOrder(http, Path.Combine(userPaths.Home, "cache"), time, Note).ApplyAsync(settings, cancellationToken);
+        var ordered = await new OpenRouterOrder(http, Path.Combine(userPaths.Home, "cache"), time, Note).ApplyAsync(settings, cancellationToken, key);
         return new ModelClientFactory(http, new RetryPolicy { GiveUpAfter = pooled && pool.CanSwitch(settings.Name) ? pool.Settings.SwitchAfter : 0 }, Warn,
             Path.Combine(userPaths.Home, "rate"), time, pool.Settings, Note).Create(ordered, key);
     }
