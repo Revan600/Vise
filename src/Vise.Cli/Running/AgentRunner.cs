@@ -101,9 +101,16 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
             var compactor = compact is null ? null : new Compactor(compact, name => Kind(tools, name), state);
             if (compactor is not null && history is { Count: > 0 })
             {
-                // Earlier runs' calls, also those their compactions dropped: the state block lists the whole work.
+                // Earlier runs' calls and tasks, also those their compactions dropped: the state block lists the whole work,
+                // and a compacted conversation opens with every task, not only the first.
                 compactor.Seen(conversation?.Exists == true ? conversation.LoadAll() : history);
+                foreach (var earlier in conversation?.LoadTasks() ?? [])
+                {
+                    compactor.Tasked(earlier);
+                }
             }
+
+            conversation?.AppendTask(task);
 
             loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge, reported, compactor);
             return await loop.RunAsync(system, task, cancellationToken, history, message =>

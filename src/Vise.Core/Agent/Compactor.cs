@@ -33,8 +33,22 @@ public sealed class Compactor(CompactionSettings settings, Func<string, CallKind
 
     public CompactionSettings Settings { get; } = settings;
 
+    private readonly List<string> tasks = [];
+
     /// <summary>Compactions made so far in this run.</summary>
     public int Count { get; private set; }
+
+    /// <summary>The tasks of the work's runs, in order, that a compacted conversation opens with.</summary>
+    public IReadOnlyList<string> Tasks => tasks;
+
+    /// <summary>A task of the work: an earlier run's (from the log) or this run's.</summary>
+    public void Tasked(string task)
+    {
+        if (!tasks.Contains(task, StringComparer.Ordinal))
+        {
+            tasks.Add(task);
+        }
+    }
 
     /// <summary>A message the run's conversation gained (or had before this run): its calls go into the state block.</summary>
     public void Seen(ChatMessage message) => ledger.Add(message);

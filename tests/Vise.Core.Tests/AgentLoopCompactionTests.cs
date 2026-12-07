@@ -238,4 +238,26 @@ public sealed class AgentLoopCompactionTests
         Assert.Equal("first task|go on|package", FirstTexts(model.Requests[5]));
         Assert.Contains("(compaction 2 of this run)", model.Requests[5].Messages[0].Content.OfType<TextBlock>().Last().Text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_task_of_a_run_between_the_first_and_this_one_is_carried_too()
+    {
+        // The first run's task opens the conversation; the second run's sits in a message the tail will not keep.
+        List<ChatMessage> history =
+        [
+            ChatMessage.UserText("first task"),
+            new(ChatRole.Assistant, [new TextBlock("STATUS: done")]),
+            ChatMessage.UserText("second task"),
+            new(ChatRole.Assistant, [new TextBlock("STATUS: done")]),
+        ];
+        var compactor = Compactor();
+        compactor.Tasked("first task");
+        compactor.Tasked("second task");
+        var model = new ScriptedModel(Window, Calls("c1", Start), Says(Notes), Says("STATUS: done", 10_000));
+
+        await new AgentLoop(model, new Tools(new LookTool()), new Journal(), TimeProvider.System, compactor: compactor)
+            .RunAsync("sys", "third task", TestContext.Current.CancellationToken, history);
+
+        Assert.Equal("first task|second task|third task|package", FirstTexts(model.Requests[2]));
+    }
 }

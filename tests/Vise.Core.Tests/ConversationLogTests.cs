@@ -109,6 +109,23 @@ public sealed class ConversationLogTests : IDisposable
     }
 
     [Fact]
+    public void Tasks_are_kept_apart_from_the_messages_and_read_back_in_order_across_compactions()
+    {
+        var log = new ConversationLog(Path.Combine(folder, "tasks.jsonl"));
+        log.AppendTask("first task");
+        log.Append(ChatMessage.UserText("first task"));
+        log.Append(Said("a1"));
+        log.AppendTask("go on");
+        log.Append(ChatMessage.UserText("go on"));
+        log.AppendCompaction([ChatMessage.UserText("first task+notes"), Said("a1"), ChatMessage.UserText("go on")]);
+        log.AppendTask("and on");
+
+        Assert.Equal(["first task", "go on", "and on"], log.LoadTasks());
+        Assert.Equal(["first task+notes", "a1", "go on"], Texts(log.Load()));
+        Assert.Equal(["first task", "a1", "go on+first task+notes"], Texts(log.LoadAll()));
+    }
+
+    [Fact]
     public void A_corrupted_line_before_the_end_still_fails()
     {
         var path = Path.Combine(folder, "corrupt.jsonl");

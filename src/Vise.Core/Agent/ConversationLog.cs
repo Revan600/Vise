@@ -13,6 +13,7 @@ public sealed class ConversationLog(string path)
 {
     private const string CompactionKey = "compaction";
     private const string TailKey = "tail";
+    private const string TaskKey = "task";
 
     public string Path { get; } = path;
 
@@ -26,6 +27,16 @@ public sealed class ConversationLog(string path)
     /// again (the tail repeats messages written before the boundary).
     /// </summary>
     public IReadOnlyList<ChatMessage> LoadAll() => Read().All;
+
+    /// <summary>The task of every run of the work, in order: a compaction carries them all, not only the first.</summary>
+    public IReadOnlyList<string> LoadTasks() => Read().Tasks;
+
+    /// <summary>A run's task, kept apart from the messages (which merge it into the turn before when that is the user's).</summary>
+    public void AppendTask(string task)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        File.AppendAllText(Path, new JsonObject { [TaskKey] = task }.ToJsonString() + "\n");
+    }
 
     /// <summary>A compaction: the boundary, then the compacted conversation (its first message and the tail it kept).</summary>
     public void AppendCompaction(IReadOnlyList<ChatMessage> conversation)
@@ -41,11 +52,11 @@ public sealed class ConversationLog(string path)
         File.AppendAllText(Path, text.ToString());
     }
 
-    private (List<ChatMessage> Current, List<ChatMessage> All) Read()
+    private (List<ChatMessage> Current, List<ChatMessage> All, List<string> Tasks) Read()
     {
         if (!Exists)
         {
-            return ([], []);
+            return ([], [], []);
         }
 
         var text = File.ReadAllText(Path);
@@ -61,6 +72,7 @@ public sealed class ConversationLog(string path)
 
         var messages = new List<ChatMessage>(lines.Count);
         var all = new List<ChatMessage>(lines.Count);
+        var tasks = new List<string>();
         // After a boundary: the compacted first message is new, then this many messages repeat earlier ones.
         var repeated = 0;
         var first = false;
@@ -76,6 +88,12 @@ public sealed class ConversationLog(string path)
                     messages = new List<ChatMessage>();
                     repeated = boundary[TailKey]?.GetValue<int>() ?? 0;
                     first = true;
+                    continue;
+                }
+
+                if (json[TaskKey] is JsonValue task)
+                {
+                    tasks.Add(task.GetValue<string>());
                     continue;
                 }
 
@@ -107,7 +125,7 @@ public sealed class ConversationLog(string path)
             Rewrite(truncated ? lines.Take(lines.Count - 1) : lines);
         }
 
-        return (messages, all);
+        return (messages, all, tasks);
     }
 
     // Adjacent user messages (an interrupted run's results and the next task) are one turn.

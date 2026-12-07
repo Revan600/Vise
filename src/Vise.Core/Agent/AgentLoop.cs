@@ -118,13 +118,18 @@ public sealed class AgentLoop(
             return own > 0 && (trimmed <= 0 || own < trimmed) ? own : trimmed;
         }
 
-        // The task texts a compacted conversation opens with: the first message's, and this run's when it continues one.
+        // The task texts a compacted conversation opens with: the first message's, then every run's the compactor knows
+        // (earlier runs' from the log, this run's), each once.
+        compactor?.Tasked(task);
         List<string> Tasks()
         {
             var tasks = Compaction.Tasks(messages).ToList();
-            if (!tasks.Contains(task, StringComparer.Ordinal))
+            foreach (var known in compactor!.Tasks)
             {
-                tasks.Add(task);
+                if (!tasks.Contains(known, StringComparer.Ordinal))
+                {
+                    tasks.Add(known);
+                }
             }
 
             return tasks;
