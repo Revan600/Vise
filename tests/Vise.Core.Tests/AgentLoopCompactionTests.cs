@@ -137,6 +137,20 @@ public sealed class AgentLoopCompactionTests
     }
 
     [Fact]
+    public async Task The_projects_smaller_window_starts_a_compaction_where_the_models_would_not()
+    {
+        // The model's window is ten times larger; the project caps it at 100k, so 60k starts a compaction.
+        var model = new ScriptedModel(10 * Window, Calls("c1", Start), Says(Notes), Says("STATUS: done", 10_000));
+        var capped = new ContextTrimmer(new TrimSettings(KeepTokens: 10_000, WindowTokens: Window), _ => true, () => model.WindowTokens);
+
+        await new AgentLoop(model, new Tools(new LookTool()), new Journal(), TimeProvider.System, trimmer: capped, compactor: Compactor())
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.True(model.Requests[1].NoToolCalls);
+        Assert.Equal("task|package", FirstTexts(model.Requests[2]));
+    }
+
+    [Fact]
     public async Task Unusable_notes_are_asked_once_more_and_after_two_failed_compactions_the_run_stops_trying()
     {
         var model = new ScriptedModel(Window, Calls("c1", Start), Says("no notes"), Says("no notes"), Calls("c2", Start), Says("no notes"), Says("no notes"),

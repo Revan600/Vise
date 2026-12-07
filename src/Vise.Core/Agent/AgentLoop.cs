@@ -109,6 +109,15 @@ public sealed class AgentLoop(
         var compactionOff = false;
         var justCompacted = false;
 
+        // The window the conversation must fit: the smaller of the model's and the trimmer's (which also knows the
+        // project's limit and a window a provider named when it refused a prompt); 0 when none is known.
+        long Window()
+        {
+            var own = model.WindowTokens;
+            var trimmed = trimmer?.Window() ?? 0;
+            return own > 0 && (trimmed <= 0 || own < trimmed) ? own : trimmed;
+        }
+
         // The task texts a compacted conversation opens with: the first message's, and this run's when it continues one.
         List<string> Tasks()
         {
@@ -151,7 +160,7 @@ public sealed class AgentLoop(
         for (var step = 1; ; step++)
         {
             // Before the trimmer: near the window, notes keep what cutting the results would lose.
-            if (compactor is not null && !compactionOff && compactor.Due(promptTokens, model.WindowTokens, model.MaxOutputTokens))
+            if (compactor is not null && !compactionOff && compactor.Due(promptTokens, Window(), model.MaxOutputTokens))
             {
                 await CompactAsync(step);
             }
@@ -210,7 +219,7 @@ public sealed class AgentLoop(
             {
                 justCompacted = false;
                 // A compacted prompt still near the start of the next compaction would compact again within a few steps.
-                var start = model.WindowTokens - model.MaxOutputTokens - compactor!.Settings.ReserveTokens;
+                var start = Window() - model.MaxOutputTokens - compactor!.Settings.ReserveTokens;
                 if (start > 0 && promptTokens >= start * 4 / 5)
                 {
                     compactionOff = true;
