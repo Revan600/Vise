@@ -62,6 +62,20 @@ public sealed class ProviderHeadersTests
     }
 
     [Fact]
+    public async Task A_client_made_without_a_session_still_sends_one_id_for_its_lifetime()
+    {
+        var capture = new Capture();
+        var settings = Settings.OpenAi() with { Headers = new() { ["x-opencode-session"] = "{session}" } };
+        var client = new ModelClientFactory(new HttpClient(capture), new Http.RetryPolicy(), _ => { }).Create(settings, "key");
+
+        await client.SendAsync(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), TestContext.Current.CancellationToken);
+        await client.SendAsync(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), TestContext.Current.CancellationToken);
+
+        Assert.Matches(new Regex("^vise-[0-9a-f]{12}$"), capture.Sessions[0]);
+        Assert.Equal(capture.Sessions[0], capture.Sessions[1]);
+    }
+
+    [Fact]
     public async Task Headers_from_the_file_cannot_replace_or_add_to_the_key()
     {
         var capture = new Capture();

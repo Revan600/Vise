@@ -12,6 +12,9 @@ internal sealed partial class ProviderModelClient(
     ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost, string? session = null, Action<string>? note = null)
     : IModelClient
 {
+    // A client made without a session still has one id for its lifetime: an empty {session} header is refused (OpenCode).
+    private readonly string session = session ?? "vise-" + Guid.NewGuid().ToString("N")[..12];
+
     // The provider refused the reasoning field once: every later request goes without it (a server or model that takes
     // none, where the style Vise picked by the server was wrong).
     private ProviderSettings? withoutReasoning;
