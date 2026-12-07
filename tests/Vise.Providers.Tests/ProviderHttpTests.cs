@@ -156,7 +156,7 @@ public class ProviderHttpTests
     [InlineData("""{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 20:00:00"}}""")]
     [InlineData("""{"error":{"code":1113,"message":"x"}}""")]
     [InlineData("""{"code":1304,"msg":"x"}""")]
-    [InlineData("""{"error":{"code":"1302","message":"余额不足，请充值"}}""")]
+    [InlineData("""{"error":{"message":"余额不足，请充值"}}""")]
     [InlineData("""{"error":{"code":"1311","message":"Your current subscription plan does not yet include access to glm-5.4"}}""")]
     public async Task A_zai_quota_code_or_a_chinese_limit_is_an_account_limit_at_once(string body)
     {
@@ -169,11 +169,15 @@ public class ProviderHttpTests
         Assert.Empty(waits);
     }
 
-    [Fact]
-    public async Task A_zai_rate_code_outside_the_quota_codes_is_waited_out()
+    [Theory]
+    [InlineData("""{"error":{"code":"1302","message":"High concurrency usage of this API, please reduce concurrency"}}""")]
+    [InlineData("""{"error":{"code":"1302","message":"并发数已达到上限"}}""")]
+    [InlineData("""{"error":{"code":"1303","message":"请求频率已达到上限"}}""")]
+    [InlineData("""{"error":{"message":"您的账户已达到速率限制，请您控制请求频率"}}""")]
+    public async Task A_zai_rate_code_or_a_chinese_rate_limit_is_waited_out(string body)
     {
         var (http, handler, _) = Create(
-            () => Reply(HttpStatusCode.TooManyRequests, """{"error":{"code":"1302","message":"High concurrency usage of this API, please reduce concurrency"}}"""),
+            () => Reply(HttpStatusCode.TooManyRequests, body),
             () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
 
         await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
