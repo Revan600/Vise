@@ -144,8 +144,16 @@ internal sealed class ProjectTool(ProjectToolSpec spec, string projectRoot, stri
             var error = process.StandardError.ReadToEndAsync(limit.Token);
             try
             {
-                await process.StandardInput.WriteAsync(input.ToJsonString().AsMemory(), limit.Token);
-                process.StandardInput.Close();
+                try
+                {
+                    await process.StandardInput.WriteAsync(input.ToJsonString().AsMemory(), limit.Token);
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // A child that exits before reading stdin breaks the pipe; its exit code and stderr tell why.
+                }
+
                 await process.WaitForExitAsync(limit.Token);
                 var answer = await output;
                 var errors = await error;
