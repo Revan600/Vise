@@ -11,7 +11,7 @@ public sealed class ContextTrimmerTests
     private static readonly string Big = new('x', 4000);
 
     // Trigger 1000 tokens, keep 1000 tokens of results; at about one token per char of the conversation.
-    private static ContextTrimmer Trimmer(long min = 1) => new(new TrimSettings(1000, 1000, min), ReadOnly.Contains);
+    private static ContextTrimmer Trimmer(long min = 1) => new(new TrimSettings(1000, 1000, min, Price: true), ReadOnly.Contains);
 
     private static ToolUseBlock Call(string id, string tool, string path) => new(id, tool, new JsonObject { ["path"] = path });
 
@@ -117,7 +117,7 @@ public sealed class ContextTrimmerTests
     // Three replies billed at these USD per million: new input, cache read, output.
     private static ContextTrimmer Priced(double miss, double cache, long window = 0, Func<long>? modelWindow = null)
     {
-        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window), ReadOnly.Contains, modelWindow);
+        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window, Price: true), ReadOnly.Contains, modelWindow);
         foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
         {
             trimmer.Priced(u, (u.Input * miss + u.CacheRead * cache + u.Output * 0.3) / 1e6);
@@ -171,6 +171,27 @@ public sealed class ContextTrimmerTests
 
         Assert.Equal(4, outcome.Results);
         Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_price_trimming_only_the_window_trims_whatever_the_prices_and_the_trigger_say()
+    {
+        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1), ReadOnly.Contains, () => 300_000);
+        foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
+        {
+            trimmer.Priced(u, (u.Input * 0.015 + u.CacheRead * 0.0015 + u.Output * 0.3) / 1e6);
+        }
+
+        var messages = OldReadsBeforeAnEdit();
+        for (var look = 0; look < 60; look++)
+        {
+            Assert.Null(trimmer.Trim(messages, 240_000, 0));
+        }
+
+        var outcome = trimmer.Trim(messages, 299_500, 0)!;
+
+        Assert.Equal(4, outcome.Results);
+        Assert.Equal("trimmed near the window: 299500 of 300000 tokens", outcome.Note);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using Vise.Cli.Running;
 using Vise.Config;
 using Vise.Config.Project;
+using Vise.TestSupport;
 
 namespace Vise.Integration.Tests;
 
@@ -21,5 +22,36 @@ public sealed class RunControlsTests
 
         config.History.WindowTokens = 0;
         Assert.Equal(0, RunControls.Trim(config)!.WindowTokens);
+    }
+
+    [Theory]
+    [InlineData("\"window\"", false, false)]
+    [InlineData("\"Price\"", false, true)]
+    [InlineData("\"off\"", true, false)]
+    [InlineData("true", false, false)]
+    [InlineData("false", true, false)]
+    public void Each_trim_mode_reads_from_the_file_and_gives_its_settings(string value, bool none, bool price)
+    {
+        using var project = new TempWorkspace();
+        var vise = Path.Combine(project.Root, ".vise");
+        Directory.CreateDirectory(vise);
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), $$"""{ "history": { "trim": {{value}} } }""");
+
+        var trim = RunControls.Trim(ProjectConfigLoader.Load(vise));
+
+        Assert.Equal(none, trim is null);
+        Assert.Equal(price, trim?.Price ?? false);
+    }
+
+    [Fact]
+    public void Trimming_is_by_the_window_unless_the_file_says_otherwise_and_an_unknown_mode_is_refused()
+    {
+        using var project = new TempWorkspace();
+        var vise = Path.Combine(project.Root, ".vise");
+        Directory.CreateDirectory(vise);
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "trim": "sometimes" } }""");
+
+        Assert.Equal(HistoryTrim.Window, new ProjectConfig().History.Trim);
+        Assert.Contains("history.trim is 'sometimes'; it is one of window, price, off", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(vise)).Message);
     }
 }

@@ -48,8 +48,8 @@ public sealed record ToolsConfig
 /// <summary>How a long run keeps its prompt in bounds: old results of read-only calls become stubs.</summary>
 public sealed record HistoryConfig
 {
-    /// <summary>Trim at all; off sends the whole conversation every time.</summary>
-    public bool Trim { get; set; } = true;
+    /// <summary>When old tool results become stubs: only to fit the model's window (the default), also to save money, or off.</summary>
+    public HistoryTrim Trim { get; set; } = HistoryTrim.Window;
 
     /// <summary>The prompt size that starts a trim while the replies carry no prices; with prices, a trim is made when it pays.</summary>
     public long TriggerTokens { get; set; } = 180_000;

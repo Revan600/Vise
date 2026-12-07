@@ -261,7 +261,7 @@ public static class ConfigValidator
     private static void ValidateHistory(ProjectConfig config, List<ValidationIssue> issues)
     {
         var h = config.History;
-        if (h.Trim && h.WindowTokens > 0 && h.WindowTokens <= h.KeepTokens)
+        if (h.Trim != HistoryTrim.Off && h.WindowTokens > 0 && h.WindowTokens <= h.KeepTokens)
         {
             issues.Add(new ValidationIssue(Error, "invalid_window_tokens", "history.windowTokens",
                 $"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})."));
@@ -272,7 +272,7 @@ public static class ConfigValidator
     // not an error for every project; a run on it stops at its start with the reason.
     private static void ValidateWindows(ProjectConfig config, ProviderCatalog? providers, List<ValidationIssue> issues)
     {
-        if (!config.History.Trim || providers is null)
+        if (config.History.Trim == HistoryTrim.Off || providers is null)
         {
             return;
         }

@@ -8,7 +8,8 @@ namespace Vise.Core.Agent;
 /// <param name="KeepTokens">The newest tool results kept whole, in tokens.</param>
 /// <param name="MinTokens">A trim that frees less is not made (the provider's cache breaks for little); 0 is half the trigger.</param>
 /// <param name="WindowTokens">A limit on the context window the project sets: within the kept tokens of it a trim is made whatever it costs; 0 none.</param>
-public sealed record TrimSettings(long TriggerTokens = 180_000, long KeepTokens = 40_000, long MinTokens = 0, long WindowTokens = 0);
+/// <param name="Price">Also trim to save money (by price, or at the trigger while prices are unknown); without it, only to fit the window.</param>
+public sealed record TrimSettings(long TriggerTokens = 180_000, long KeepTokens = 40_000, long MinTokens = 0, long WindowTokens = 0, bool Price = false);
 
 /// <summary>What one look at the prompt did: results trimmed (0: none) and a note on why it trimmed or backed off.</summary>
 public sealed record TrimOutcome(int Results, long PromptTokens, long FreedTokens, string? Note)
@@ -24,8 +25,9 @@ public sealed record TrimOutcome(int Results, long PromptTokens, long FreedToken
 /// everything newer than the kept tokens and what changed the work (edits, snapshots). A result the model fetches again
 /// after a trim is never trimmed again.
 /// <para>
-/// A trim costs money too: the provider's cache breaks at the first changed message, and everything after it is sent
-/// anew. Once the replies' costs tell what a cached token costs against a new one, a trim is made when the cache has
+/// By default a trim is made only near the model's window: a trim costs money too, since the provider's cache breaks at
+/// the first changed message and everything after it is sent anew, and whether it pays depends on how many steps are
+/// left, which nothing tells. With <see cref="TrimSettings.Price"/> it is also made to save money. Once the replies' costs tell what a cached token costs against a new one, a trim is made when the cache has
 /// already carried the results it would remove for more than that resend costs (the rent-or-buy rule: keeping them is
 /// rent paid each step, the trim a one-time buy); near the model's window it is made whatever it costs. While the
 /// prices are unknown, a trim is made when the prompt reaches the trigger, and when much of one trim comes back, the
@@ -90,9 +92,15 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     /// <param name="fixedChars">The system prompt and tool schemas, which the prompt carries besides the messages.</param>
     public TrimOutcome? Trim(List<ChatMessage> messages, long promptTokens, long fixedChars)
     {
-        var ratio = prices.Ratio;
         var window = Window();
         var full = window > 0 && promptTokens >= window - settings.KeepTokens;
+        // Without Price only the window decides: the provider's cache breaks only when the prompt would not fit.
+        if (!settings.Price && !full)
+        {
+            return null;
+        }
+
+        var ratio = settings.Price ? prices.Ratio : null;
         string? note = null;
         if (ratio is { } known && !priced)
         {

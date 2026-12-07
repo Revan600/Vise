@@ -103,7 +103,14 @@ public static class InitSchemas
             }),
             ["history"] = Obj("Conversation trimming.", [], new JsonObject
             {
-                ["trim"] = Prop("boolean", "Turn old read-only tool results into stubs.", true),
+                ["trim"] = new JsonObject
+                {
+                    ["description"] = "When old read-only tool results become stubs: window (only to fit the model's window), price (also to save money), off; true and false mean window and off.",
+                    ["oneOf"] = new JsonArray(
+                        new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. HistoryTrimConverter.Names.Select(n => (JsonNode)n)]) },
+                        new JsonObject { ["type"] = "boolean" }),
+                    ["default"] = "window",
+                },
                 ["triggerTokens"] = Prop("integer", "Fallback prompt threshold when reply costs are unavailable.", 180_000),
                 ["keepTokens"] = Prop("integer", "Newest tool results kept whole, in tokens.", 40_000),
                 ["minTokens"] = Prop("integer", "Minimum tokens freed per trigger trim (0 means half trigger).", 0),

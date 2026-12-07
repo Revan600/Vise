@@ -231,7 +231,7 @@ public class AgentLoopTests
             Calls(new ToolUseBlock("3", "look", new JsonObject { ["path"] = "a" })),
             Says("done"));
         var journal = new Journal();
-        var trimmer = trims ? new ContextTrimmer(new TrimSettings(1000, 1000), _ => true) : null;
+        var trimmer = trims ? new ContextTrimmer(new TrimSettings(1000, 1000, Price: true), _ => true) : null;
 
         await new AgentLoop(model, new Tools(read), journal, TimeProvider.System, trimmer: trimmer).RunAsync("sys", "task", TestContext.Current.CancellationToken);
 
