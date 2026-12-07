@@ -106,6 +106,17 @@ public class OpenAiWireFormatTests
     }
 
     [Fact]
+    public void An_OpenCode_plan_usage_cost_is_no_money_paid()
+    {
+        var body = JsonNode.Parse("""
+            {"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],
+             "usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.004,"opencode":{"allowance":0.004}}}
+            """)!.AsObject();
+
+        Assert.Null(wire.ParseResponse(body).CostUsd);
+    }
+
+    [Fact]
     public void Response_subtracts_cached_tokens_and_keeps_cost_and_upstream()
     {
         var body = JsonNode.Parse("""

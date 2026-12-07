@@ -134,7 +134,8 @@ internal sealed class OpenAiWireFormat : IWireFormat
                 0,
                 Json.Long(usage, "completion_tokens"),
                 Json.Long(usage?["completion_tokens_details"], "reasoning_tokens")),
-            Json.Double(usage, "cost"),
+            // OpenCode's plans count a request against the plan's allowance; its usage.cost is no money paid.
+            usage?["opencode"] is null ? Json.Double(usage, "cost") : null,
             body["provider"]?.ToString(),
             body["id"]?.ToString());
     }
