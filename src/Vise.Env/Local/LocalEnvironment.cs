@@ -23,17 +23,19 @@ public sealed record LocalArea(BuildArea Area, SourceWatch? Sources = null, Area
 
 /// <summary>
 /// Build areas on this machine; result files are written straight into the local results folder. Each run takes a free
-/// area, the one it took last when that one is free (its build output is closest to the work), and waits in line only
-/// when every area is busy. With an area's source watch, source files the commands write are found by comparing the area
+/// area, the one the session took last when that one is free (its build output is closest to the work; with
+/// <paramref name="lastAreaFile"/> the session's later runs remember it too), and waits in line only when every area is busy. With an area's source watch, source files the commands write are found by comparing the area
 /// before and after, handed back, and the new ones removed from the area, also when the commands fail or are stopped.
 /// </summary>
 public sealed class LocalEnvironment(
-    string name, IReadOnlyList<LocalArea> areas, CommandRunner runner, string logDirectory, Action<string> notify) : IEnvironment
+    string name, IReadOnlyList<LocalArea> areas, CommandRunner runner, string logDirectory, Action<string> notify, string? lastAreaFile = null)
+    : IEnvironment
 {
     private const int NamedInNote = 5;
 
-    // The area this environment's last run took; -1 before the first.
+    // The area the session's last build took; -1 before the first, read from lastAreaFile then.
     private int last = -1;
+    private bool lastRead;
 
     public LocalEnvironment(string name, BuildArea area, CommandRunner runner, string logDirectory, Action<string> notify, SourceWatch? sources = null)
         : this(name, [new LocalArea(area, sources)], runner, logDirectory, notify)
@@ -103,7 +105,7 @@ public sealed class LocalEnvironment(
             {
                 if (areas[i].Area.TryAcquire() is { } held)
                 {
-                    last = i;
+                    Remember(i);
                     return (areas[i], held);
                 }
             }
@@ -118,9 +120,49 @@ public sealed class LocalEnvironment(
         }
     }
 
+    private int IndexOf(string root)
+    {
+        for (var i = 0; i < areas.Count; i++)
+        {
+            if (string.Equals(areas[i].Area.Root, root, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // A lost note only costs the next run a build in another area.
+    private void Remember(int index)
+    {
+        last = index;
+        if (lastAreaFile is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(lastAreaFile)!);
+            File.WriteAllText(lastAreaFile, areas[index].Area.Root);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            notify($"could not note the build area {areas[index].Area.Root} for the session's next run: {e.Message}");
+        }
+    }
+
     // The area taken last first, then the rest in the configured order.
     private IEnumerable<int> Order()
     {
+        if (!lastRead)
+        {
+            lastRead = true;
+            var root = lastAreaFile is not null && File.Exists(lastAreaFile) ? File.ReadAllText(lastAreaFile).Trim() : "";
+            last = root.Length == 0 ? -1 : IndexOf(root);
+        }
+
         if (last >= 0)
         {
             yield return last;

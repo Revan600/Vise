@@ -132,14 +132,14 @@ public sealed class LocalEnvironmentTests : IDisposable
     }
 
     // Two build areas of one environment, each with its own lock and journal; a run appends to ran.txt in the one it took.
-    private (LocalEnvironment Pool, string[] Roots, string[] Locks) Pool(List<string> notes, TempWorkspace second)
+    private (LocalEnvironment Pool, string[] Roots, string[] Locks) Pool(List<string> notes, TempWorkspace second, string? lastAreaFile = null)
     {
         var objects = new ObjectStore(Path.Combine(state, "objects"));
         string[] roots = [area.Root, second.Root];
         string[] locks = [Path.Combine(state, "a", "lock"), Path.Combine(state, "b", "lock")];
         var areas = roots.Select((root, i) => new LocalArea(new BuildArea(new LocalAreaFiles(root), new FileLock(locks[i]),
             new AppliedChanges(Path.Combine(Path.GetDirectoryName(locks[i])!, "journal.json"), objects), objects))).ToList();
-        return (new LocalEnvironment("pool", areas, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add), roots, locks);
+        return (new LocalEnvironment("pool", areas, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add, lastAreaFile), roots, locks);
     }
 
     private static int Runs(string root) => File.Exists(Path.Combine(root, "ran.txt")) ? File.ReadAllText(Path.Combine(root, "ran.txt")).Length : 0;
@@ -182,5 +182,26 @@ public sealed class LocalEnvironmentTests : IDisposable
 
         Assert.Equal((1, 0), (Runs(roots[0]), Runs(roots[1])));
         Assert.Equal(["all 2 build areas are busy; waiting in line"], notes);
+    }
+
+    [Fact]
+    public async Task A_later_run_of_the_session_starts_in_the_area_its_last_build_took()
+    {
+        using var second = new TempWorkspace();
+        var notes = new List<string>();
+        var remembered = Path.Combine(state, "session", "build-area");
+        var (first, roots, locks) = Pool(notes, second, remembered);
+        using (new FileLock(locks[0]).TryAcquire())
+        {
+            await Mark(first);
+        }
+
+        var (later, _, _) = Pool(notes, second, remembered);
+        await Mark(later);
+        var (forgetful, _, _) = Pool(notes, second);
+        await Mark(forgetful);
+
+        Assert.Equal(roots[1], File.ReadAllText(remembered));
+        Assert.Equal((1, 2), (Runs(roots[0]), Runs(roots[1])));
     }
 }

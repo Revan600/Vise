@@ -96,7 +96,7 @@ internal static class Environments
                     areas.Add(new LocalArea(area, sources, sync));
                 }
 
-                return new LocalEnvironment(config.Environment, areas, new CommandRunner(TimeProvider.System), commands, notify);
+                return new LocalEnvironment(config.Environment, areas, new CommandRunner(TimeProvider.System), commands, notify, Path.Combine(sessionDir, "build-area"));
             case ScriptKind:
                 return new ScriptEnvironment(config.Environment, Script(config, settings), project.Root, Path.GetFileName(sessionDir), commands);
             case SshKind:
