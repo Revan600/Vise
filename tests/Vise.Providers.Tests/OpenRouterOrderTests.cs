@@ -113,6 +113,19 @@ public sealed class OpenRouterOrderTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_a_refresh_period_every_run_reads_the_prices()
+    {
+        var settings = Provider(Profile(10));
+        settings.Routing!["autoOrder"]!.AsObject().Remove("refreshHours");
+
+        await Order().ApplyAsync(settings, Token);
+        clock.Now += TimeSpan.FromMinutes(1);
+        await Order().ApplyAsync(settings, Token);
+
+        Assert.Equal(2, handler.Urls.Count);
+    }
+
+    [Fact]
     public async Task Offline_a_stale_cached_order_stays_and_without_one_the_written_order()
     {
         handler.Down = true;

@@ -8,7 +8,7 @@ namespace Vise.Providers.Pool;
 
 /// <summary>
 /// OpenRouter's upstream order by what a run costs there. With <c>autoOrder</c> in a provider's <c>routing</c>, the live
-/// endpoint prices of the model are read at most once per <c>refreshHours</c>; endpoints that are up and pass the routing's
+/// endpoint prices of the model are read when a run starts (or at most once per <c>refreshHours</c>); endpoints that are up and pass the routing's
 /// own filters (quantizations, max_price, tools, reasoning when the provider thinks) are sorted by
 /// <c>profile.cacheRead</c> x cache-read price + <c>profile.input</c> x input price + <c>profile.output</c> x output price
 /// (the millions of tokens of a typical run, which only the user knows), and the first <c>take</c> become
@@ -33,7 +33,9 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         routing.Remove("autoOrder");
         var profile = auto["profile"] as JsonObject
             ?? throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder needs a profile (cacheRead, input, output: millions of tokens of a typical run)");
-        var refresh = TimeSpan.FromHours(Number(auto["refreshHours"]) ?? 24);
+        // Prices move within hours (an upstream doubled them between two runs three hours apart), so by default every
+        // run reads them; the saved order serves when the network does not.
+        var refresh = TimeSpan.FromHours(Number(auto["refreshHours"]) ?? 0);
         var take = (int)(Number(auto["take"]) ?? 10);
         // One order per model and what ranks it: another profile, routing or take is another order.
         var inputs = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
