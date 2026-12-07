@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 64" width="184" height="64" fill="none">
+  <path fill="#18181b" fill-opacity="0.82" d="M8 10H18V15H13V49H18V54H8V10Z"/>
+  <path fill="#18181b" fill-opacity="0.82" d="M56 10H46V15H51V49H46V54H56V10Z"/>
+  <path fill="#18181b" d="M18 17H25.2L34 47H27.2L18 17Z"/>
+  <path fill="#2563eb" d="M46 17H38.8L33.5 34.5L36.8 45.2L46 17Z"/>
+  <text x="74" y="45" fill="#18181b" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.4">vise</text>
+</svg>

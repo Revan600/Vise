@@ -1,4 +1,8 @@
-# Vise
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/vise-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/vise-light.svg">
+  <img alt="Vise" src="docs/assets/vise-light.svg" height="44">
+</picture>
 
 A harness for coding agents that work through tools, not a shell. A model gets a brief, reads and edits the project
 through Vise's tools in a private overlay over the working tree, and finishes only when the project's gates pass:

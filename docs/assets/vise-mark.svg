@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <style>
+    .fg { fill: #18181b; }
+    .br { fill: #18181b; opacity: 0.82; }
+    .ac { fill: #2563eb; }
+    @media (prefers-color-scheme: dark) {
+      .fg { fill: #f2f2f4; }
+      .br { fill: #f2f2f4; opacity: 0.82; }
+      .ac { fill: #3b82f6; }
+    }
+  </style>
+  <path class="br" d="M8 10H18V15H13V49H18V54H8V10Z"/>
+  <path class="br" d="M56 10H46V15H51V49H46V54H56V10Z"/>
+  <path class="fg" d="M18 17H25.2L34 47H27.2L18 17Z"/>
+  <path class="ac" d="M46 17H38.8L33.5 34.5L36.8 45.2L46 17Z"/>
+</svg>
