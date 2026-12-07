@@ -9,6 +9,10 @@ public static class TestRunText
     public const int MaxFailures = 30;
     public const int MaxMessageChars = 600;
 
+    // The failures' messages share half an answer: one failing test may show a whole table of values, and thirty still fit
+    // with at least MaxMessageChars each.
+    private const int MessageBudget = Abstractions.Tools.ToolOutcome.MaxChars / 2;
+
     /// <summary>Takes the files the build wrote into the work and says so; empty when it wrote none.</summary>
     public static string Adopted(TestRun run, Abstractions.Work.IWorkChanges work)
     {
@@ -82,9 +86,11 @@ public static class TestRunText
             TestRunState.BuildFailed => "build failed",
             _ => "error",
         }).Append(" - ").Append(run.Reason).Append('\n');
-        foreach (var failure in run.Outcomes.Failed.Take(MaxFailures))
+        var shown = run.Outcomes.Failed.Take(MaxFailures).ToList();
+        var room = Math.Max(MaxMessageChars, MessageBudget / Math.Max(1, shown.Count));
+        foreach (var failure in shown)
         {
-            var message = failure.Message.Length <= MaxMessageChars ? failure.Message : failure.Message[..MaxMessageChars] + "...";
+            var message = failure.Message.Length <= room ? failure.Message : failure.Message[..room] + "...";
             text.Append("[FAIL] ").Append(failure.Name).Append(message.Length > 0 ? ": " + message : "").Append('\n');
         }
 

@@ -1,4 +1,5 @@
 using Vise.Abstractions.Env;
+using Vise.Abstractions.Testing;
 using Vise.Config.Project;
 using Vise.TestSupport;
 
@@ -55,6 +56,21 @@ public sealed class TestRunnerTests : IDisposable
     };
 
     private TestRunner Runner(ProjectConfig config, IEnvironment environment) => new(config, environment, Path.Combine(logs.Root, "results"));
+
+    [Fact]
+    public void Failure_messages_share_half_an_answer_so_one_failure_says_all_and_many_still_fit()
+    {
+        static TestRun Failing(int tests, int chars) =>
+            new(TestRunState.Failed, new TestOutcomes([], [.. Enumerable.Range(0, tests).Select(i => new TestFailure($"T{i}", new string('v', chars)))]), null, "failed");
+
+        var one = TestRunText.Format(Failing(1, 15_000));
+        var many = TestRunText.Format(Failing(40, 2_000));
+
+        Assert.Contains($"[FAIL] T0: {new string('v', 15_000)}\n", one, StringComparison.Ordinal);
+        Assert.Contains($"[FAIL] T0: {new string('v', 666)}...\n", many, StringComparison.Ordinal);
+        Assert.Contains("[10 more failures]", many, StringComparison.Ordinal);
+        Assert.InRange(many.Length, 20_000, 21_000);
+    }
 
     [Fact]
     public async Task A_command_that_fails_before_any_test_gives_its_own_last_line_as_the_reason()
