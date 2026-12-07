@@ -130,15 +130,15 @@ jobs:
         run: node npm/stage.mjs "${{ needs.meta.outputs.version }}" artifacts/release artifacts/npm
       - name: Smoke test staged vise-cli wrapper
         run: |
-          mkdir -p /tmp/vise-smoke/node_modules
-          cp -r artifacts/npm/vise-cli-linux-x64 /tmp/vise-smoke/node_modules/
+          mkdir -p /tmp/vise-smoke/node_modules/@revan600
+          cp -r artifacts/npm/vise-linux-x64 /tmp/vise-smoke/node_modules/@revan600/vise-linux-x64
           cp -r artifacts/npm/vise-cli /tmp/vise-smoke/node_modules/
           node /tmp/vise-smoke/node_modules/vise-cli/bin/vise.js --version
           node /tmp/vise-smoke/node_modules/vise-cli/bin/vise.js init --schema project > /dev/null
       - name: Dry-run pack
         if: needs.meta.outputs.dry_run == 'true'
         run: |
-          for pkg in vise-cli-win32-x64 vise-cli-linux-x64 vise-cli-darwin-arm64 vise-cli vise-dashboard; do
+          for pkg in vise-win32-x64 vise-linux-x64 vise-darwin-arm64 vise-cli vise-dashboard; do
             echo "=== $pkg ==="
             npm pack --dry-run "artifacts/npm/$pkg"
           done
@@ -146,7 +146,7 @@ jobs:
         if: needs.meta.outputs.dry_run != 'true'
         run: |
           npm --version
-          for pkg in vise-cli-win32-x64 vise-cli-linux-x64 vise-cli-darwin-arm64 vise-cli vise-dashboard; do
+          for pkg in vise-win32-x64 vise-linux-x64 vise-darwin-arm64 vise-cli vise-dashboard; do
             echo "=== Publishing $pkg ==="
             npm publish "artifacts/npm/$pkg" --access public --provenance
           done

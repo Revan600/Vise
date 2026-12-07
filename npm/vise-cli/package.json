@@ -28,8 +28,8 @@
     "node": ">=20"
   },
   "optionalDependencies": {
-    "vise-cli-win32-x64": "0.1.0",
-    "vise-cli-linux-x64": "0.1.0",
-    "vise-cli-darwin-arm64": "0.1.0"
+    "@revan600/vise-win32-x64": "0.1.0",
+    "@revan600/vise-linux-x64": "0.1.0",
+    "@revan600/vise-darwin-arm64": "0.1.0"
   }
 }

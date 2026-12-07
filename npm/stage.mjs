@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const PLATFORMS = [
-  { name: 'vise-cli-win32-x64', artifact: 'vise-win32-x64', exe: 'vise.exe', os: 'win32', cpu: 'x64' },
-  { name: 'vise-cli-linux-x64', artifact: 'vise-linux-x64', exe: 'vise', os: 'linux', cpu: 'x64' },
-  { name: 'vise-cli-darwin-arm64', artifact: 'vise-darwin-arm64', exe: 'vise', os: 'darwin', cpu: 'arm64' },
+  { name: '@revan600/vise-win32-x64', dir: 'vise-win32-x64', artifact: 'vise-win32-x64', exe: 'vise.exe', os: 'win32', cpu: 'x64' },
+  { name: '@revan600/vise-linux-x64', dir: 'vise-linux-x64', artifact: 'vise-linux-x64', exe: 'vise', os: 'linux', cpu: 'x64' },
+  { name: '@revan600/vise-darwin-arm64', dir: 'vise-darwin-arm64', artifact: 'vise-darwin-arm64', exe: 'vise', os: 'darwin', cpu: 'arm64' },
 ];
 
 const args = process.argv.slice(2);
@@ -32,7 +32,7 @@ const license = fs.readFileSync(path.join(repoRoot, 'LICENSE'), 'utf8');
 const cliPkgTemplate = JSON.parse(fs.readFileSync(path.join(repoRoot, 'npm', 'vise-cli', 'package.json'), 'utf8'));
 
 for (const p of PLATFORMS) {
-  const dir = path.join(outDir, p.name);
+  const dir = path.join(outDir, p.dir);
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
 

@@ -5,9 +5,9 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
 const TARGETS = {
-  'win32:x64': { pkg: 'vise-cli-win32-x64', bin: 'bin/vise.exe' },
-  'linux:x64': { pkg: 'vise-cli-linux-x64', bin: 'bin/vise' },
-  'darwin:arm64': { pkg: 'vise-cli-darwin-arm64', bin: 'bin/vise' },
+  'win32:x64': { pkg: '@revan600/vise-win32-x64', bin: 'bin/vise.exe' },
+  'linux:x64': { pkg: '@revan600/vise-linux-x64', bin: 'bin/vise' },
+  'darwin:arm64': { pkg: '@revan600/vise-darwin-arm64', bin: 'bin/vise' },
 };
 
 const key = `${process.platform}:${process.arch}`;
