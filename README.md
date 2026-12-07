@@ -11,6 +11,30 @@ work is published cleanly as a branch in your version control; your working tree
 
 One self-contained Native AOT binary (the only system requirement is your version control — currently `git`; no .NET runtime, Python, LSP or ctags).
 
+## Why?
+
+Most agent tooling tries to make models reliable with prompts, rules, and skills. That works until a session gets long
+or you run a fast, cheap model: models skip the full test suite, weaken a failing assertion, touch code they were told to
+leave alone, or pollute your working tree — because a prompt can only *ask*.
+
+Vise is a runtime harness, not a collection of prompts or skills. Its guarantees are enforced outside the model and
+cannot be replicated by instructions alone:
+
+- **No shell to escape through** — the model only sees structured tools (code index, targeted reads/edits, `run_tests`,
+  and explicit project tools). It cannot run arbitrary commands, touch VCS state, or bypass build and test configuration.
+- **Zero-touch parallel isolation** — every session edits a private overlay over your workspace. You can run several
+  agents in parallel on the same repository without worktrees, copies, or touching uncommitted files, and publish only
+  finished work to a branch.
+- **Mechanical done gates** — a model cannot simply declare itself done. Vise refuses completion until the full test
+  suite passes, changed tests pass assertion/skip checks, `Do not touch` rules hold against the diff and code index, and
+  an independent blind reviewer approves.
+- **True blind review** — the reviewer runs on another model with the brief and author's report physically hidden from
+  its filesystem and context, must open every changed file, and must answer a mechanically generated fact pack (removed
+  conditions, untouched callers, twin call sites, changed test expectations).
+- **Protocol-level cost, cache, and resilience control** — brief preloading, window trimming and structured compaction
+  backed by a harness state ledger, sticky upstream routing to preserve prompt caches, and multi-provider pooling with
+  concurrency seats, rate limits, and automatic failover.
+
 ## Install
 
 ```bash
@@ -70,8 +94,8 @@ A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost,
   and continuations stay in Vise's store without polluting repository branches or touching your working tree.
 - **Done gates** — work is accepted only after tests pass (local folder, SSH host, or custom script environment), test
   modifications pass safety checks, do-not-touch constraints hold, and a blind reviewer (seeing no brief or author report) approves.
-- **Cost & cache control** — brief preloading with a symbol map, cache-price-aware history trimming, and multi-provider
-  pooling with concurrency seats, rate limits, sticky upstreams and automatic failover.
+- **Cost & cache control** — brief preloading with a symbol map, window-aware history trimming and compaction, and
+  multi-provider pooling with concurrency seats, rate limits, sticky upstreams and automatic failover.
 
 ## Commands
 
@@ -79,7 +103,7 @@ A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost,
 |---|---|
 | `vise init` | Prepare `.vise/`, inspect readiness (`--json`), print schemas (`--schema`), configure project/providers, and verify (`--check`, `--check-tests`). |
 | `vise run` | Run an implementation task from a brief in a named `--zone`. |
-| `vise continue` | Continue an existing session with follow-up instructions. |
+| `vise continue` | Resume an interrupted session or continue it with follow-up instructions. |
 | `vise review` | Run an independent blind review on a zone's changes or a branch. |
 | `vise publish` | Publish a zone's work to a branch without touching the working tree. |
 | `vise research` | Answer a question by reading the workspace without making edits. |
