@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vise.Core/Vise.Core.csproj" />
+    <ProjectReference Include="../../src/Vise.Config/Vise.Config.csproj" />
+    <ProjectReference Include="../../src/Vise.Providers/Vise.Providers.csproj" />
+    <ProjectReference Include="../../src/Vise.Prompts/Vise.Prompts.csproj" />
+  </ItemGroup>
+</Project>
