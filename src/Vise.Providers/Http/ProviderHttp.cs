@@ -163,9 +163,30 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
         return pause;
     }
 
+    // Z.ai (Zhipu) business codes of an account limit rather than a request rate: no balance (1113), the daily limit
+    // (1304), the plan period's limit (1308), a plan or key not usable (1309, 1310), a model the plan does not include
+    // (1311, seen 2026-11-29). Their messages may be Chinese, or say only "limit reached".
+    private static readonly HashSet<string> QuotaCodes = ["1113", "1304", "1308", "1309", "1310", "1311"];
+
     // A per-minute quota frees up within a minute: it is a rate limit, not an account limit.
     private static bool IsAccountLimit(string body) =>
-        !PerMinute().IsMatch(body) && AccountLimit().IsMatch(body);
+        !PerMinute().IsMatch(body) && (ErrorCode(body) is { } code && QuotaCodes.Contains(code) || AccountLimit().IsMatch(body));
+
+    // The provider's own error code: {"error":{"code":...}}, {"code":...}, or Gemini's [{"error":{...}}].
+    private static string? ErrorCode(string body)
+    {
+        try
+        {
+            var node = JsonNode.Parse(body);
+            var root = (node as JsonArray)?.FirstOrDefault() as JsonObject ?? node as JsonObject;
+            var error = root?["error"] as JsonObject ?? root;
+            return error?["code"] is JsonValue value ? value.ToString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static string Truncate(string text, int length) => text.Length <= length ? text : text[..length];
 
@@ -219,7 +240,7 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
     [GeneratedRegex("PerMinute|per minute", RegexOptions.IgnoreCase)]
     private static partial Regex PerMinute();
 
-    [GeneratedRegex("balance|insufficient|quota exceeded|exceeded your (current )?quota|subscription plan|billing", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("balance|insufficient|quota exceeded|exceeded your (current )?quota|does not (yet )?include access|subscription plan|billing|余额|欠费|已达到|上限", RegexOptions.IgnoreCase)]
     private static partial Regex AccountLimit();
 
     internal static StringContent JsonContent(JsonObject body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");

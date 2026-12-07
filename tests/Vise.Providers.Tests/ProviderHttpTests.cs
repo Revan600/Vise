@@ -152,6 +152,35 @@ public class ProviderHttpTests
         Assert.Equal(2, handler.Calls);
     }
 
+    [Theory]
+    [InlineData("""{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 20:00:00"}}""")]
+    [InlineData("""{"error":{"code":1113,"message":"x"}}""")]
+    [InlineData("""{"code":1304,"msg":"x"}""")]
+    [InlineData("""{"error":{"code":"1302","message":"余额不足，请充值"}}""")]
+    [InlineData("""{"error":{"code":"1311","message":"Your current subscription plan does not yet include access to glm-5.4"}}""")]
+    public async Task A_zai_quota_code_or_a_chinese_limit_is_an_account_limit_at_once(string body)
+    {
+        var (http, handler, waits) = Create(() => Reply(HttpStatusCode.TooManyRequests, body));
+
+        var error = await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProviderFailure.Account, error.Failure);
+        Assert.Equal(1, handler.Calls);
+        Assert.Empty(waits);
+    }
+
+    [Fact]
+    public async Task A_zai_rate_code_outside_the_quota_codes_is_waited_out()
+    {
+        var (http, handler, _) = Create(
+            () => Reply(HttpStatusCode.TooManyRequests, """{"error":{"code":"1302","message":"High concurrency usage of this API, please reduce concurrency"}}"""),
+            () => Reply(HttpStatusCode.OK, """{"ok":true}"""));
+
+        await http.PostAsync("p", Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.Calls);
+    }
+
     [Fact]
     public async Task An_account_error_inside_a_200_is_not_retried()
     {
