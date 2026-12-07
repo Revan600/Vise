@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Vise.Abstractions.Env;
 using Vise.Abstractions.Vcs;
 using Vise.Config;
@@ -21,21 +23,33 @@ internal static class Environments
     private const string SshKind = "ssh";
     private static readonly string[] DefaultKeys = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
-    public static string BuildAreaRoot(ProjectPaths project, ProjectConfig config) =>
-        Path.GetFullPath(Path.Combine(project.Root, Config(config).BuildArea));
-
-    public static AppliedChanges Journal(ProjectPaths project, ProjectConfig config) =>
-        new(Path.Combine(StateDirectory(project, config), "journal.json"), WorkSessions.Objects(project));
+    public static AppliedChanges Journal(ProjectPaths project, ProjectConfig config) => Journal(project, StateDirectory(project, config));
 
     /// <summary>
-    /// When the build area is the project folder itself, readers of the folder must see originals while a build has
-    /// another agent's changes applied; otherwise nothing applies changes to the folder agents read.
+    /// When a local build area of any environment is the project folder itself, readers of the folder must see originals
+    /// while a build there has another agent's changes applied; otherwise nothing applies changes to the folder agents read.
     /// </summary>
-    public static AppliedChanges? ReaderJournal(ProjectPaths project, ProjectConfig config) =>
-        Config(config).Kind == LocalKind
-        && string.Equals(BuildAreaRoot(project, config).TrimEnd(Path.DirectorySeparatorChar), project.Root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
-            ? Journal(project, config)
-            : null;
+    public static AppliedChanges? ReaderJournal(ProjectPaths project, ProjectConfig config)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project.Root));
+        foreach (var (name, settings) in config.Environments)
+        {
+            if (settings.Kind != LocalKind || !ProjectPaths.FolderName(name))
+            {
+                continue;
+            }
+
+            foreach (var (area, state) in LocalAreas(project, name, settings))
+            {
+                if (string.Equals(area, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Journal(project, state);
+                }
+            }
+        }
+
+        return null;
+    }
 
     public static IEnvironment Create(ProjectPaths project, ProjectConfig config, IVcs vcs, string sessionDir, Action<string> notify)
     {
@@ -44,16 +58,21 @@ internal static class Environments
         switch (settings.Kind)
         {
             case LocalKind:
-                var area = new BuildArea(new LocalAreaFiles(BuildAreaRoot(project, config)), new FileLock(Path.Combine(StateDirectory(project, config), "lock")),
-                    Journal(project, config), WorkSessions.Objects(project));
                 var excluded = settings.IgnoreWritten.Select(Glob.Matcher).ToList();
-                // The area holds the project's files under the same relative paths, so the project's ignore rules judge them.
-                var sources = settings.WatchSources
-                    ? new SourceWatch(
-                        new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(StateDirectory(project, config), "sources.bin")),
-                        vcs.IgnoredAsync, path => excluded.Any(e => e(path)))
-                    : null;
-                return new LocalEnvironment(config.Environment, area, new CommandRunner(TimeProvider.System), commands, notify, sources);
+                var areas = new List<LocalArea>();
+                foreach (var (root, state) in LocalAreas(project, config.Environment, settings))
+                {
+                    var area = new BuildArea(new LocalAreaFiles(root), new FileLock(Path.Combine(state, "lock")), Journal(project, state), WorkSessions.Objects(project));
+                    // The area holds the project's files under the same relative paths, so the project's ignore rules judge them.
+                    var sources = settings.WatchSources
+                        ? new SourceWatch(
+                            new WorkingCopyTracker(area.Root, WorkspacePaths.DefaultHidden, Path.Combine(state, "sources.bin")),
+                            vcs.IgnoredAsync, path => excluded.Any(e => e(path)))
+                        : null;
+                    areas.Add(new LocalArea(area, sources));
+                }
+
+                return new LocalEnvironment(config.Environment, areas, new CommandRunner(TimeProvider.System), commands, notify);
             case ScriptKind:
                 return new ScriptEnvironment(config.Environment, Script(config, settings), project.Root, Path.GetFileName(sessionDir), commands);
             case SshKind:
@@ -109,6 +128,44 @@ internal static class Environments
                 ? settings
                 : throw new ConfigException($"no environment '{config.Environment}' in .vise/vise.json");
 
-    private static string StateDirectory(ProjectPaths project, ProjectConfig config) =>
-        Path.Combine(project.ViseDir, "cache", "build-areas", config.Environment);
+    private static string StateDirectory(ProjectPaths project, ProjectConfig config) => StateDirectory(project, config.Environment);
+
+    private static string StateDirectory(ProjectPaths project, string environment) => Path.Combine(project.ViseDir, "cache", "build-areas", environment);
+
+    private static AppliedChanges Journal(ProjectPaths project, string state) => new(Path.Combine(state, "journal.json"), WorkSessions.Objects(project));
+
+    /// <summary>
+    /// A local environment's build areas, each with the folder of its state (lock, journal, source watch). One area keeps
+    /// the environment's folder; areas of a pool have one each, named by the area's path, so a reordered list still finds
+    /// the journal of an area a dead run left changed.
+    /// </summary>
+    private static List<(string Root, string State)> LocalAreas(ProjectPaths project, string environment, EnvironmentConfig settings)
+    {
+        string Full(string area) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.Root, area)));
+        if (settings.BuildAreas.Count == 0)
+        {
+            return [(Full(settings.BuildArea), StateDirectory(project, environment))];
+        }
+
+        if (settings.BuildArea != ".")
+        {
+            throw new ConfigException($"environment '{environment}' sets both buildArea and buildAreas; keep one");
+        }
+
+        var areas = new List<(string Root, string State)>();
+        foreach (var root in settings.BuildAreas.Select(Full))
+        {
+            if (areas.Any(a => string.Equals(a.Root, root, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ConfigException($"environment '{environment}' lists the build area {root} twice");
+            }
+
+            areas.Add((root, Path.Combine(StateDirectory(project, environment), AreaKey(root))));
+        }
+
+        return areas;
+    }
+
+    // Paths that differ only in case are the same folder on the machines builds run on.
+    private static string AreaKey(string root) => "area-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToLowerInvariant())))[..12];
 }

@@ -159,13 +159,35 @@ public static class ConfigValidator
             return;
         }
 
+        if (env.Kind != "local" && env.BuildAreas.Count > 0)
+        {
+            issues.Add(new ValidationIssue(Error, "build_areas_not_local", $"{prefix}.buildAreas",
+                $"buildAreas is for local environments; '{config.Environment}' is {env.Kind}."));
+        }
+
         if (env.Kind == "local")
         {
-            var area = Path.GetFullPath(Path.Combine(project.Root, env.BuildArea));
-            if (!Directory.Exists(area))
+            if (env.BuildAreas.Count > 0 && env.BuildArea != ".")
             {
-                issues.Add(new ValidationIssue(Error, "missing_build_area", $"{prefix}.buildArea",
-                    $"Local buildArea '{env.BuildArea}' does not exist ({area})."));
+                issues.Add(new ValidationIssue(Error, "build_area_and_areas", $"{prefix}.buildAreas",
+                    $"Environment '{config.Environment}' sets both buildArea and buildAreas; keep one."));
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (folder, key) in env.BuildAreas.Count > 0
+                ? env.BuildAreas.Select((a, i) => (a, $"{prefix}.buildAreas[{i}]"))
+                : [(env.BuildArea, $"{prefix}.buildArea")])
+            {
+                var area = Path.GetFullPath(Path.Combine(project.Root, folder));
+                if (!Directory.Exists(area))
+                {
+                    issues.Add(new ValidationIssue(Error, "missing_build_area", key, $"Local build area '{folder}' does not exist ({area})."));
+                }
+
+                if (!seen.Add(Path.TrimEndingDirectorySeparator(area)))
+                {
+                    issues.Add(new ValidationIssue(Error, "duplicate_build_area", key, $"Build area '{folder}' is listed twice."));
+                }
             }
         }
         else if (env.Kind == "script")

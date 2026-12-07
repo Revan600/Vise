@@ -151,6 +151,13 @@ public sealed record EnvironmentConfig
     public string BuildArea { get; set; } = ".";
 
     /// <summary>
+    /// For <c>local</c>, instead of <see cref="BuildArea"/>: several such folders, each a copy of the project with its own
+    /// build output (a worktree each). Every build takes a free one - the one the run built in last when it is free - so
+    /// runs build side by side and wait in line only when all are busy.
+    /// </summary>
+    public List<string> BuildAreas { get; set; } = [];
+
+    /// <summary>
     /// For <c>local</c>: compare the area's files before and after each run, so source files a build writes (code
     /// generators) go into the work; costs a walk over the area's files per run.
     /// </summary>

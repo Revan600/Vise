@@ -216,6 +216,7 @@ public static class InitSchemas
     {
         ["kind"] = EnumProp(ConfigValidator.EnvironmentKinds, "Environment type.", "local"),
         ["buildArea"] = Prop("string", "Folder where changes are applied (relative to root for local; remote path for ssh).", "."),
+        ["buildAreas"] = ArrayProp("string", "Local, instead of buildArea: several build folders (a worktree each); every build takes a free one."),
         ["watchSources"] = Prop("boolean", "Local: capture generated source files written by build.", true),
         ["ignoreWritten"] = ArrayProp("string", "Local: globs of build-written files to ignore."),
         ["script"] = Prop("string", "Script environment command with {session}, {environment}, {project}, {run}, {changes}, {results}."),

@@ -130,4 +130,57 @@ public sealed class LocalEnvironmentTests : IDisposable
 
         Assert.Empty(run.Written);
     }
+
+    // Two build areas of one environment, each with its own lock and journal; a run appends to ran.txt in the one it took.
+    private (LocalEnvironment Pool, string[] Roots, string[] Locks) Pool(List<string> notes, TempWorkspace second)
+    {
+        var objects = new ObjectStore(Path.Combine(state, "objects"));
+        string[] roots = [area.Root, second.Root];
+        string[] locks = [Path.Combine(state, "a", "lock"), Path.Combine(state, "b", "lock")];
+        var areas = roots.Select((root, i) => new LocalArea(new BuildArea(new LocalAreaFiles(root), new FileLock(locks[i]),
+            new AppliedChanges(Path.Combine(Path.GetDirectoryName(locks[i])!, "journal.json"), objects), objects))).ToList();
+        return (new LocalEnvironment("pool", areas, new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add), roots, locks);
+    }
+
+    private static int Runs(string root) => File.Exists(Path.Combine(root, "ran.txt")) ? File.ReadAllText(Path.Combine(root, "ran.txt")).Length : 0;
+
+    private Task<EnvironmentRun> Mark(LocalEnvironment pool) =>
+        pool.RunAsync(new Dictionary<string, byte[]?>(), [Python("open('ran.txt','a').write('x')")], Path.Combine(state, "results"), Token);
+
+    [Fact]
+    public async Task A_build_takes_a_free_area_of_the_pool_and_keeps_to_it_while_it_is_free()
+    {
+        using var second = new TempWorkspace();
+        var notes = new List<string>();
+        var (pool, roots, locks) = Pool(notes, second);
+
+        using (new FileLock(locks[0]).TryAcquire())
+        {
+            await Mark(pool);
+        }
+
+        await Mark(pool);
+
+        Assert.Equal((0, 2), (Runs(roots[0]), Runs(roots[1])));
+        Assert.Empty(notes);
+    }
+
+    [Fact]
+    public async Task With_every_area_busy_a_build_waits_for_the_first_freed()
+    {
+        using var second = new TempWorkspace();
+        var notes = new List<string>();
+        var (pool, roots, locks) = Pool(notes, second);
+        var first = new FileLock(locks[0]).TryAcquire()!;
+        using var other = new FileLock(locks[1]).TryAcquire();
+
+        var run = Mark(pool);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Token);
+        Assert.False(run.IsCompleted);
+        first.Dispose();
+        await run;
+
+        Assert.Equal((1, 0), (Runs(roots[0]), Runs(roots[1])));
+        Assert.Equal(["all 2 build areas are busy; waiting in line"], notes);
+    }
 }

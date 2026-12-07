@@ -31,6 +31,7 @@ to validate everything before a run.
 | `environment` | `local` | Which of `environments` builds and tests the work. |
 | `environments.<name>.kind` | `local` | `local` (a folder of this machine), `script` (a script you provide) or `ssh` (a folder of another machine). |
 | `environments.<name>.buildArea` | `.` | The folder the work is applied to while it builds and tests; relative to the project root, or a folder on the ssh host. |
+| `environments.<name>.buildAreas` | `[]` | For `local`, instead of `buildArea`: several build folders, each a copy of the project with its own build output (a worktree each). Every build takes a free one, the one the run built in last when it is free, so parallel runs build side by side and wait only when all are busy. |
 | `environments.<name>.watchSources` | `true` | `local`: source files the build writes (code generators) come into the work. Only from a run that built; files the version control ignores, binaries and `ignoreWritten` stay out. |
 | `environments.<name>.ignoreWritten` | `[]` | `local`: globs of files a build writes that the work never takes. |
 | `environments.<name>.script` | | `script`: how to start the script; `{session}`, `{environment}`, `{project}`, `{run}`, `{changes}`, `{results}` become this run's values. |

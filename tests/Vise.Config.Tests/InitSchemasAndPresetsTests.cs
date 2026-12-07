@@ -57,4 +57,35 @@ public sealed class InitSchemasAndPresetsTests
         Assert.Equal(["rust", "go"], ProjectPresets.Detect(rustGo.Root));
         Assert.Empty(ProjectPresets.Detect(empty.Root));
     }
+
+    [Theory]
+    [InlineData("""{"kind":"local","buildAreas":["b1","b2"]}""", null)]
+    [InlineData("""{"kind":"local","buildAreas":["b1","missing"]}""", "missing_build_area")]
+    [InlineData("""{"kind":"local","buildAreas":["b1","./b1"]}""", "duplicate_build_area")]
+    [InlineData("""{"kind":"local","buildArea":"b1","buildAreas":["b2"]}""", "build_area_and_areas")]
+    [InlineData("""{"kind":"script","script":"run.cmd","buildAreas":["b1"]}""", "build_areas_not_local")]
+    public void A_pool_of_build_areas_is_checked_area_by_area(string environment, string? error)
+    {
+        using var dir = new TempWorkspace().With("b1/keep", "").With("b2/keep", "");
+        var project = new ProjectPaths(dir.Root);
+        Directory.CreateDirectory(project.ViseDir);
+        ProjectConfigWriter.Apply(project.ViseDir, ProjectPresets.Get("node"));
+        ProjectConfigWriter.Apply(project.ViseDir, new JsonObject
+        {
+            ["environment"] = "pool",
+            ["environments"] = new JsonObject { ["pool"] = JsonNode.Parse(environment) },
+        });
+
+        var (_, issues) = ConfigValidator.ValidateProject(project);
+        var errors = issues.Where(i => i.Severity == ConfigValidator.Error).Select(i => i.Code).ToList();
+
+        if (error is null)
+        {
+            Assert.Empty(errors);
+        }
+        else
+        {
+            Assert.Equal([error], errors);
+        }
+    }
 }

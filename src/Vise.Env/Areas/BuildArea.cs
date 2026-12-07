@@ -9,7 +9,8 @@ namespace Vise.Env.Areas;
 /// </summary>
 public sealed class BuildArea(IAreaFiles files, IAreaLock areaLock, AppliedChanges journal, ObjectStore objects)
 {
-    private static readonly TimeSpan LockRetry = TimeSpan.FromSeconds(2);
+    /// <summary>How long a run waiting for a busy area sleeps before it asks again.</summary>
+    public static readonly TimeSpan LockRetry = TimeSpan.FromSeconds(2);
 
     public string Root => files.Root;
 
@@ -19,19 +20,8 @@ public sealed class BuildArea(IAreaFiles files, IAreaLock areaLock, AppliedChang
         var announced = false;
         while (true)
         {
-            var held = areaLock.TryAcquire();
-            if (held is not null)
+            if (TryAcquire() is { } held)
             {
-                try
-                {
-                    Revert();
-                }
-                catch
-                {
-                    held.Dispose();
-                    throw;
-                }
-
                 return held;
             }
 
@@ -43,6 +33,28 @@ public sealed class BuildArea(IAreaFiles files, IAreaLock areaLock, AppliedChang
 
             await Task.Delay(LockRetry, cancellationToken);
         }
+    }
+
+    /// <summary>Holds the area when no other run does, after putting back what a dead run left applied; null when it is busy.</summary>
+    public IDisposable? TryAcquire()
+    {
+        var held = areaLock.TryAcquire();
+        if (held is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            Revert();
+        }
+        catch
+        {
+            held.Dispose();
+            throw;
+        }
+
+        return held;
     }
 
     public void Apply(IReadOnlyDictionary<string, byte[]?> changes)

@@ -15,51 +15,114 @@ public sealed record SourceWatch(
     Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlySet<string>>>? Ignored = null,
     Func<string, bool>? Excluded = null);
 
+/// <summary>A build area on this machine, and how it is watched for source files its commands write.</summary>
+public sealed record LocalArea(BuildArea Area, SourceWatch? Sources = null);
+
 /// <summary>
-/// A build area on this machine; result files are written straight into the local results folder. With
-/// <paramref name="sources"/>, source files the commands write are found by comparing the area before and after, handed
-/// back, and the new ones removed from the area, also when the commands fail or are stopped.
+/// Build areas on this machine; result files are written straight into the local results folder. Each run takes a free
+/// area, the one it took last when that one is free (its build output is closest to the work), and waits in line only
+/// when every area is busy. With an area's source watch, source files the commands write are found by comparing the area
+/// before and after, handed back, and the new ones removed from the area, also when the commands fail or are stopped.
 /// </summary>
 public sealed class LocalEnvironment(
-    string name, BuildArea area, CommandRunner runner, string logDirectory, Action<string> notify, SourceWatch? sources = null) : IEnvironment
+    string name, IReadOnlyList<LocalArea> areas, CommandRunner runner, string logDirectory, Action<string> notify) : IEnvironment
 {
     private const int NamedInNote = 5;
+
+    // The area this environment's last run took; -1 before the first.
+    private int last = -1;
+
+    public LocalEnvironment(string name, BuildArea area, CommandRunner runner, string logDirectory, Action<string> notify, SourceWatch? sources = null)
+        : this(name, [new LocalArea(area, sources)], runner, logDirectory, notify)
+    {
+    }
 
     public string Name => name;
 
     public async Task<EnvironmentRun> RunAsync(
         IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<CommandSpec> commands, string resultsDirectory, CancellationToken cancellationToken)
     {
-        using var held = await area.AcquireAsync(notify, cancellationToken);
-        var before = sources?.Tracker.Scan();
-        var started = DateTime.UtcNow;
-        Written? written = null;
-        try
+        var (slot, held) = await AcquireAsync(cancellationToken);
+        using (held)
         {
-            area.Apply(changes);
-            var results = await CommandSequence.RunAsync(runner, new LocalShell(area.Root), commands, resultsDirectory, logDirectory, cancellationToken);
-            written = before is null ? null : await WrittenAsync(before, changes, started, report: true, cancellationToken);
-            return new EnvironmentRun(results, written?.Files ?? new Dictionary<string, byte[]?>());
-        }
-        finally
-        {
-            if (before is not null)
+            var area = slot.Area;
+            var before = slot.Sources?.Tracker.Scan();
+            var started = DateTime.UtcNow;
+            Written? written = null;
+            try
             {
-                await RemoveCreatedAsync(written, before, changes, started);
+                area.Apply(changes);
+                var results = await CommandSequence.RunAsync(runner, new LocalShell(area.Root), commands, resultsDirectory, logDirectory, cancellationToken);
+                written = before is null ? null : await WrittenAsync(slot, before, changes, started, report: true, cancellationToken);
+                return new EnvironmentRun(results, written?.Files ?? new Dictionary<string, byte[]?>());
+            }
+            finally
+            {
+                if (before is not null)
+                {
+                    await RemoveCreatedAsync(slot, written, before, changes, started);
+                }
+
+                area.Revert();
+            }
+        }
+    }
+
+    private async Task<(LocalArea Slot, IDisposable Held)> AcquireAsync(CancellationToken cancellationToken)
+    {
+        if (areas.Count <= 1)
+        {
+            var only = areas.Count == 1 ? areas[0] : throw new InvalidOperationException($"environment '{name}' has no build area");
+            return (only, await only.Area.AcquireAsync(notify, cancellationToken));
+        }
+
+        var announced = false;
+        while (true)
+        {
+            foreach (var i in Order())
+            {
+                if (areas[i].Area.TryAcquire() is { } held)
+                {
+                    last = i;
+                    return (areas[i], held);
+                }
             }
 
-            area.Revert();
+            if (!announced)
+            {
+                notify($"all {areas.Count} build areas are busy; waiting in line");
+                announced = true;
+            }
+
+            await Task.Delay(BuildArea.LockRetry, cancellationToken);
+        }
+    }
+
+    // The area taken last first, then the rest in the configured order.
+    private IEnumerable<int> Order()
+    {
+        if (last >= 0)
+        {
+            yield return last;
+        }
+
+        for (var i = 0; i < areas.Count; i++)
+        {
+            if (i != last)
+            {
+                yield return i;
+            }
         }
     }
 
     private sealed record Written(Dictionary<string, byte[]?> Files, List<string> Created);
 
     // The folders the run made for the files it made, from the deepest up, while they are empty.
-    private void RemoveEmptyFolders(string? folder, DateTime started)
+    private static void RemoveEmptyFolders(string root, string? folder, DateTime started)
     {
         for (; !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
         {
-            var full = Path.Combine(area.Root, folder);
+            var full = Path.Combine(root, folder);
             if (!Directory.Exists(full) || Directory.GetCreationTimeUtc(full) < started || Directory.EnumerateFileSystemEntries(full).Any())
             {
                 return;
@@ -70,12 +133,12 @@ public sealed class LocalEnvironment(
     }
 
     private async Task<Written> WrittenAsync(
-        IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started, bool report,
+        LocalArea slot, IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started, bool report,
         CancellationToken cancellationToken)
     {
         var contents = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var after = sources!.Tracker.Scan(changedSince: started, onRead: (path, content) => contents[path] = content);
-        byte[] Content(string path) => contents.TryGetValue(path, out var content) ? content : File.ReadAllBytes(Path.Combine(area.Root, path));
+        var after = slot.Sources!.Tracker.Scan(changedSince: started, onRead: (path, content) => contents[path] = content);
+        byte[] Content(string path) => contents.TryGetValue(path, out var content) ? content : File.ReadAllBytes(Path.Combine(slot.Area.Root, path));
 
         var candidates = new List<string>();
         foreach (var (path, file) in after)
@@ -90,7 +153,7 @@ public sealed class LocalEnvironment(
         IReadOnlySet<string> ignored = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            ignored = sources.Ignored is { } rules ? await rules(candidates, cancellationToken) : ignored;
+            ignored = slot.Sources.Ignored is { } rules ? await rules(candidates, cancellationToken) : ignored;
         }
         catch (Exception e) when (e is VcsException or IOException)
         {
@@ -100,7 +163,7 @@ public sealed class LocalEnvironment(
             return new Written([], []);
         }
 
-        var left = candidates.Where(p => ignored.Contains(p) || sources.Excluded?.Invoke(p) == true).ToHashSet(StringComparer.Ordinal);
+        var left = candidates.Where(p => ignored.Contains(p) || slot.Sources.Excluded?.Invoke(p) == true).ToHashSet(StringComparer.Ordinal);
         // A source a build generates is text; a binary file it writes, new or again (a cache from an earlier run), is its output.
         left.UnionWith(candidates.Where(p => !left.Contains(p) && after.ContainsKey(p) && BinaryContent.Is(Content(p))));
         if (report && left.Count > 0)
@@ -120,7 +183,7 @@ public sealed class LocalEnvironment(
         var rewritten = files.Keys.Where(p => !created.Contains(p)).ToList();
         if (report && rewritten.Count > 0)
         {
-            notify($"the build changed {string.Join(", ", rewritten)} in {area.Root}; the work takes them when the run builds, "
+            notify($"the build changed {string.Join(", ", rewritten)} in {slot.Area.Root}; the work takes them when the run builds, "
                 + "the folder keeps the build's version");
         }
 
@@ -129,26 +192,26 @@ public sealed class LocalEnvironment(
 
     // After a failed or stopped run nothing was taken: the files it made are found now, so the area is left as it was.
     private async Task RemoveCreatedAsync(
-        Written? written, IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started)
+        LocalArea slot, Written? written, IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started)
     {
         try
         {
-            written ??= await WrittenAsync(before, changes, started, report: false, CancellationToken.None);
+            written ??= await WrittenAsync(slot, before, changes, started, report: false, CancellationToken.None);
             foreach (var path in written.Created)
             {
-                var full = Path.Combine(area.Root, path);
+                var full = Path.Combine(slot.Area.Root, path);
                 if (File.Exists(full) && File.GetAttributes(full).HasFlag(FileAttributes.ReadOnly))
                 {
                     File.SetAttributes(full, File.GetAttributes(full) & ~FileAttributes.ReadOnly);
                 }
 
                 File.Delete(full);
-                RemoveEmptyFolders(Path.GetDirectoryName(path), started);
+                RemoveEmptyFolders(slot.Area.Root, Path.GetDirectoryName(path), started);
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            notify($"files the build made in {area.Root} could not all be removed: {e.Message}");
+            notify($"files the build made in {slot.Area.Root} could not all be removed: {e.Message}");
         }
     }
 }
