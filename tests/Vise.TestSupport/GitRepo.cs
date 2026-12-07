@@ -48,13 +48,5 @@ public sealed class GitRepo : IDisposable
         return process.ExitCode == 0 ? output : throw new InvalidOperationException($"git {string.Join(' ', args)}: {error}");
     }
 
-    public void Dispose()
-    {
-        foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-        }
-
-        Directory.Delete(Root, recursive: true);
-    }
+    public void Dispose() => TempWorkspace.DeleteTree(Root);
 }

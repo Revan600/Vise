@@ -44,7 +44,18 @@ public sealed class LocalShell(string workingDirectory) : ICommandShell
 
         public Task WaitForExitAsync(CancellationToken cancellationToken) => process.WaitForExitAsync(cancellationToken);
 
-        public void Kill() => process.Kill(entireProcessTree: true);
+        public void Kill()
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                // On Windows Kill signals termination asynchronously; wait briefly so open handles to the area close.
+                process.WaitForExit(5_000);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
 
         public void Dispose() => process.Dispose();
     }
