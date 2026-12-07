@@ -240,6 +240,12 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         }
 
         var askedEnd = Math.Min(lines.Length, ToolInput.Int(target, "end_line") ?? lines.Length);
+        if (askedEnd < start)
+        {
+            output.Append($"{path}: end_line {ToolInput.Int(target, "end_line")} is before start_line {start}\n");
+            return false;
+        }
+
         var end = Write(path, lines, start, askedEnd, output, shown);
         if (end < askedEnd)
         {

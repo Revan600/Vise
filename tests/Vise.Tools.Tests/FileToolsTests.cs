@@ -23,6 +23,17 @@ public class FileToolsTests
     }
 
     [Fact]
+    public async Task A_range_that_ends_before_it_starts_says_so()
+    {
+        using var workspace = new TempWorkspace().With("a.txt", Lines(10));
+
+        var outcome = await new ReadTool(Sandbox(workspace)).InvokeAsync(new JsonObject { ["path"] = "a.txt", ["start_line"] = 8, ["end_line"] = 3 }, TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("a.txt: end_line 3 is before start_line 8", outcome.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_call_whose_tried_files_all_fail_is_an_error_and_a_new_file_is_found_by_name()
     {
         using var workspace = new TempWorkspace().With("a.txt", "a");
