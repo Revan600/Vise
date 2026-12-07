@@ -42,7 +42,7 @@ public sealed class OpenRouterOrderTests : IDisposable
     private const string Endpoints = """
         {"data":{"endpoints":[
           {"tag":"no-cache","status":0,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"}},
-          {"tag":"cheap-cache","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"}},
+          {"tag":"cheap-cache/fp8","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"}},
           {"tag":"down","status":-5,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001","input_cache_read":"0.00000001"}},
           {"tag":"fp4","quantization":"fp4","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
           {"tag":"no-tools","quantization":"fp8","supported_parameters":["reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
@@ -76,7 +76,7 @@ public sealed class OpenRouterOrderTests : IDisposable
     {
         // Mostly cache reads: 10 x 0.1 + 1 + 0.2 = 2.2 against 10 x 0.5 + 0.5 + 0.2 = 5.7.
         var cacheHeavy = await Order().ApplyAsync(Provider(Profile(10)), Token);
-        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(cacheHeavy));
+        Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(cacheHeavy));
         Assert.Null(cacheHeavy.Routing!["autoOrder"]);
         Assert.Equal("https://openrouter.test/api/v1/models/vendor/model/endpoints", Assert.Single(handler.Urls));
     }
@@ -86,7 +86,25 @@ public sealed class OpenRouterOrderTests : IDisposable
     {
         var settings = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "other"), clock, notes.Add).ApplyAsync(Provider(Profile(0)), Token);
 
-        Assert.Equal(["no-cache", "cheap-cache"], OrderOf(settings));
+        Assert.Equal(["no-cache", "cheap-cache/fp8"], OrderOf(settings));
+    }
+
+    [Fact]
+    public async Task An_ignored_upstream_is_left_out_by_its_slug_or_its_tag_in_any_case()
+    {
+        ProviderSettings Ignoring(string entry)
+        {
+            var settings = Provider(Profile(10));
+            settings.Routing!["ignore"] = new JsonArray(entry);
+            return settings;
+        }
+
+        var bySlug = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "slug"), clock, notes.Add).ApplyAsync(Ignoring("cheap-cache"), Token);
+        var byTag = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "tag"), clock, notes.Add).ApplyAsync(Ignoring("NO-CACHE"), Token);
+
+        Assert.Equal(["no-cache"], OrderOf(bySlug));
+        Assert.Equal(["cheap-cache/fp8"], OrderOf(byTag));
+        Assert.Equal("cheap-cache", bySlug.Routing!["ignore"]![0]!.GetValue<string>());
     }
 
     [Fact]
@@ -95,8 +113,8 @@ public sealed class OpenRouterOrderTests : IDisposable
         var cacheHeavy = await Order().ApplyAsync(Provider(Profile(10)), Token);
         var noCache = await Order().ApplyAsync(Provider(Profile(0)), Token);
 
-        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(cacheHeavy));
-        Assert.Equal(["no-cache", "cheap-cache"], OrderOf(noCache));
+        Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(cacheHeavy));
+        Assert.Equal(["no-cache", "cheap-cache/fp8"], OrderOf(noCache));
     }
 
     [Fact]
@@ -135,7 +153,7 @@ public sealed class OpenRouterOrderTests : IDisposable
         await Order().ApplyAsync(Provider(Profile(10)), Token);
         clock.Now += TimeSpan.FromDays(2);
         handler.Down = true;
-        Assert.Equal(["cheap-cache", "no-cache"], OrderOf(await Order().ApplyAsync(Provider(Profile(10)), Token)));
+        Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(await Order().ApplyAsync(Provider(Profile(10)), Token)));
         Assert.Contains(notes, n => n.Contains("cached order", StringComparison.Ordinal));
     }
 
