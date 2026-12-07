@@ -40,6 +40,8 @@ public sealed class OverlayFiles : IWorkspaceFiles
         return !state.Deleted.Contains(p) && (InLayer(Layer(p)) || baseFiles.FileExists(p));
     }
 
+    public bool Hidden(string path) => false;
+
     public bool DirectoryExists(string path)
     {
         var p = paths.Normalize(path);

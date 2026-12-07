@@ -24,6 +24,8 @@ public sealed class ExternalTrees(IWorkspaceFiles work, IReadOnlyDictionary<stri
         path.TrimEnd('/') == Prefix.TrimEnd('/') && trees.Count > 0
         || (Route(path) is var (tree, rest) ? tree is not null && (rest.Length == 0 || tree.DirectoryExists(rest)) : work.DirectoryExists(path));
 
+    public bool Hidden(string path) => Route(path) is var (tree, rest) ? tree is not null && tree.Hidden(rest) : work.Hidden(path);
+
     public byte[] Read(string path) => Route(path) is var (tree, rest)
         ? tree?.Read(rest) ?? throw new FileNotFoundException($"no file {path}")
         : work.Read(path);

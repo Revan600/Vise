@@ -43,5 +43,5 @@ public sealed class HiddenFiles(IWorkspaceFiles inner, IReadOnlySet<string> hidd
 
     public void Delete(string path) => inner.Delete(path);
 
-    private bool Hidden(string path) => names.Contains(inner.Normalize(path));
+    public bool Hidden(string path) => names.Contains(inner.Normalize(path)) || inner.Hidden(path);
 }

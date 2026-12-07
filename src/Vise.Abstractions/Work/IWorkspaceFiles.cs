@@ -16,6 +16,9 @@ public interface IWorkspaceFiles
 
     bool DirectoryExists(string path);
 
+    /// <summary>A file kept out of the agent's sight: no tool shows what it holds, in the workspace or in its history.</summary>
+    bool Hidden(string path);
+
     byte[] Read(string path);
 
     /// <summary>Every file under a folder, recursively.</summary>

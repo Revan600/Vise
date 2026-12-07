@@ -128,8 +128,9 @@ public sealed class LogSearchTool(IVcs vcs, string revision) : ITool
 }
 
 /// <summary>One commit in full; for a branch or the base, its latest commits too; for one file, its diff.</summary>
+/// <param name="files">Names a path as the workspace does and keeps the diff of a hidden file out of sight.</param>
 /// <param name="diffs">Tried in order; the first that can diff a file shows its diff.</param>
-public sealed partial class CommitInfoTool(IVcs vcs, string revision, IReadOnlyList<IDiffHandler> diffs) : ITool
+public sealed partial class CommitInfoTool(IWorkspaceFiles files, IVcs vcs, string revision, IReadOnlyList<IDiffHandler> diffs) : ITool
 {
     public const int RecentCommits = 15;
     private const int MaxFiles = 100;
@@ -150,6 +151,12 @@ public sealed partial class CommitInfoTool(IVcs vcs, string revision, IReadOnlyL
     {
         var asked = ToolInput.String(input, "revision") is { Length: > 0 } r ? r : ToolInput.RequiredString(input, "commit");
         var reference = asked.Equals("base", StringComparison.OrdinalIgnoreCase) || asked.Equals("HEAD", StringComparison.OrdinalIgnoreCase) ? revision : asked;
+        var path = ToolInput.String(input, "path") is { Length: > 0 } p ? files.Normalize(p) : null;
+        if (path is not null && files.Hidden(path))
+        {
+            return ToolOutcome.Error($"no file {path}");
+        }
+
         CommitInfo commit;
         IReadOnlyList<string> branches;
         try
@@ -170,7 +177,7 @@ public sealed partial class CommitInfoTool(IVcs vcs, string revision, IReadOnlyL
         }
 
         text.Append('\n').Append(commit.Message).Append("\n\n");
-        if (History.Path(ToolInput.String(input, "path")) is { Length: > 0 } path)
+        if (path is not null)
         {
             CommitFile? change;
             try

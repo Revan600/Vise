@@ -20,6 +20,8 @@ public sealed class DirectoryFiles(string root, WorkspacePaths paths, AppliedCha
 
     public bool DirectoryExists(string path) => Directory.Exists(Full(path));
 
+    public bool Hidden(string path) => false;
+
     public byte[] Read(string path) =>
         Original(path) is { } original
             ? original.Content ?? throw new FileNotFoundException($"no file {paths.Normalize(path)}")

@@ -19,6 +19,8 @@ public sealed class HistoryToolsTests : IDisposable
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    private DirectoryFiles Files => new(repo.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
+
     private string Commit(string message)
     {
         repo.Git("add", "-A");
@@ -58,7 +60,7 @@ public sealed class HistoryToolsTests : IDisposable
 
         var found = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["pattern"] = "BULK" }, Token);
         var byPath = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["path"] = "a.txt" }, Token);
-        var info = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
+        var info = await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
 
         Assert.Contains("Fix the bulk discount at ten items", found.Content);
         Assert.DoesNotContain("Start", found.Content);
@@ -66,7 +68,7 @@ public sealed class HistoryToolsTests : IDisposable
         Assert.Contains("Orders of exactly ten paid full price.", info.Content);
         Assert.Contains("A b.txt +1 -0", info.Content);
         Assert.DoesNotContain("Latest", info.Content);
-        Assert.True((await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
+        Assert.True((await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
     }
 
     [Fact]
@@ -95,8 +97,8 @@ public sealed class HistoryToolsTests : IDisposable
         repo.Git("branch", "feature");
         var vcs = new GitVcs(repo.Root);
 
-        var byBase = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "base" }, Token);
-        var byBranch = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["commit"] = "feature" }, Token);
+        var byBase = await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "base" }, Token);
+        var byBranch = await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["commit"] = "feature" }, Token);
 
         Assert.StartsWith($"{head} ", byBase.Content);
         Assert.Contains("Branches: ", byBase.Content);
@@ -133,8 +135,8 @@ public sealed class HistoryToolsTests : IDisposable
         var head = Commit("Lower the bulk limit");
         var vcs = new GitVcs(repo.Root);
 
-        var diff = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = @".\price.py" }, Token);
-        var untouched = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "other.txt" }, Token);
+        var diff = await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = @".\price.py" }, Token);
+        var untouched = await new CommitInfoTool(Files, vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "other.txt" }, Token);
 
         Assert.Contains("Lower the bulk limit", diff.Content);
         Assert.Contains("-LIMIT = 10\n+LIMIT = 9\n", diff.Content);
@@ -151,9 +153,26 @@ public sealed class HistoryToolsTests : IDisposable
         repo.Write("big.txt", string.Concat(Enumerable.Range(0, 5000).Select(i => $"line {i} of the new text\n")));
         var head = Commit("Grow");
 
-        var info = await new CommitInfoTool(new GitVcs(repo.Root), head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "big.txt" }, Token);
+        var info = await new CommitInfoTool(Files, new GitVcs(repo.Root), head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "big.txt" }, Token);
 
         Assert.InRange(info.Content.Length, ToolOutcome.MaxChars - 100, ToolOutcome.MaxChars + 100);
         Assert.Matches(@"\+line \d+ of the new text\n\[the diff is cut at \d+ of \d+ characters\]\n\z", info.Content);
+    }
+
+    [Fact]
+    public async Task A_hidden_file_shows_no_diff_from_the_history_while_its_neighbour_does()
+    {
+        repo.Write("brief.md", "Fix the bulk discount\n");
+        repo.Write("price.py", "LIMIT = 10\n");
+        var head = Commit("Add the brief and the limit");
+        var blind = new HiddenFiles(Files, new HashSet<string>(["brief.md"]));
+        var tool = new CommitInfoTool(blind, new GitVcs(repo.Root), head, Diffs);
+
+        var brief = await tool.InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "brief.md" }, Token);
+        var price = await tool.InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "price.py" }, Token);
+
+        Assert.True(brief.IsError);
+        Assert.Equal("no file brief.md", brief.Content);
+        Assert.Contains("+LIMIT = 10\n", price.Content);
     }
 }
