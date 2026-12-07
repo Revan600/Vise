@@ -56,7 +56,10 @@ public interface IVcs
 
     Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken);
 
-    /// <summary>How a commit changed one file, against its first parent as <see cref="CommitAsync"/> lists it; null when it did not.</summary>
+    /// <summary>
+    /// How a commit changed one file, named by its new path or, when the commit renamed it, its old one, against the
+    /// commit's first parent as <see cref="CommitAsync"/> lists it; null when the commit did not change it.
+    /// </summary>
     Task<CommitFile?> CommitFileAsync(string revision, string path, CancellationToken cancellationToken);
 
     /// <summary>Branches, remote ones included, whose history has the commit.</summary>

@@ -136,10 +136,11 @@ public sealed class GitVcs(string repository) : IVcs
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
         for (var i = 0; i + 1 < parts.Length; i++)
         {
+            var renamed = parts[i][0] == 'R';
             var paths = parts[i][0] is 'R' or 'C' && i + 2 < parts.Length ? 2 : 1;
             var (old, now) = (parts[i + 1], parts[i + paths]);
             i += paths;
-            if (now == path)
+            if (now == path || renamed && old == path)
             {
                 // A side the commit's parent or the commit itself lacks comes back missing: an added or deleted file.
                 var contents = await ContentsAsync([$"{commit}^1:{old}", $"{commit}:{now}"], cancellationToken);

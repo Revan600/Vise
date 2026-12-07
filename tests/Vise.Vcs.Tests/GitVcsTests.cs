@@ -221,6 +221,25 @@ public sealed class GitVcsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_renamed_file_is_found_by_its_old_path_too()
+    {
+        var lines = string.Concat(Enumerable.Range(1, 10).Select(i => $"rate {i}\n"));
+        repo.Write("moved.txt", lines);
+        repo.Commit();
+        repo.Git("mv", "moved.txt", "renamed.txt");
+        repo.Commit();
+        var vcs = new GitVcs(repo.Root);
+
+        var byOld = await vcs.CommitFileAsync("HEAD", "moved.txt", Token);
+        var byNew = await vcs.CommitFileAsync("HEAD", "renamed.txt", Token);
+
+        Assert.Equal(lines, Encoding.UTF8.GetString(byOld!.Before!));
+        Assert.Equal(lines, Encoding.UTF8.GetString(byOld.After!));
+        Assert.Equal(byNew!.After, byOld.After);
+        Assert.Null(await vcs.CommitFileAsync("HEAD~1", "renamed.txt", Token));
+    }
+
+    [Fact]
     public async Task Ignore_starts_a_new_line_after_a_last_line_without_one()
     {
         var folder = Path.Combine(repo.Root, ".vise");
