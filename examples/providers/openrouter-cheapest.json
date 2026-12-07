@@ -1,0 +1,30 @@
+{
+  "providers": [
+    {
+      "name": "openrouter-deepseek",
+      "api": "openAi",
+      "url": "https://openrouter.ai/api/v1/chat/completions",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "thinking": "openRouter",
+      "effort": "high",
+      "keyEnv": "OPENROUTER_API_KEY",
+      "routing": {
+        // OpenRouter's provider object. Fallbacks stay on: a run holds on to the upstream that answered it (its cache
+        // has the prompt) and moves only after pool.switchAfter failures in a row there.
+        "allow_fallbacks": true,
+        "require_parameters": true,
+        "quantizations": ["fp8", "bf16", "fp16", "fp32", "unknown"],
+        // A ceiling per million tokens (input, output): an upstream that raises its price past it drops out.
+        "max_price": { "prompt": 0.15, "completion": 0.6 },
+        // Upstreams this run must not use, by slug or by tag (one that loses its prompt cache now and then, say).
+        "ignore": [],
+        "autoOrder": {
+          // The millions of tokens of a typical run: about 100 steps over prompts of ~175k tokens, nearly all of them
+          // read from the cache. Most of an agent's bill is cache reads, which OpenRouter's own price sort leaves out.
+          "profile": { "cacheRead": 19.1, "input": 0.30, "output": 0.13 }
+        }
+      }
+    }
+  ],
+  "pool": { "switchAfter": 3, "cooldownMinutes": 15, "accountCooldownMinutes": 60 }
+}

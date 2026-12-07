@@ -1,0 +1,28 @@
+{
+  "providers": [
+    {
+      "name": "openrouter-deepseek-fast",
+      "api": "openAi",
+      "url": "https://openrouter.ai/api/v1/chat/completions",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "thinking": "openRouter",
+      "effort": "high",
+      "keyEnv": "OPENROUTER_API_KEY",
+      "routing": {
+        "allow_fallbacks": true,
+        "require_parameters": true,
+        // fp4 lets in cheaper and faster upstreams; whether the model keeps its quality there is for your runs to show.
+        "quantizations": ["fp8", "bf16", "fp16", "fp32", "unknown", "fp4"],
+        "max_price": { "prompt": 0.15, "completion": 0.6 },
+        "ignore": [],
+        "autoOrder": {
+          "profile": { "cacheRead": 19.1, "input": 0.30, "output": 0.13 },
+          // The fastest upstream (OpenRouter's median throughput of the last 30 minutes, which it tells only a caller
+          // with a key) among those whose run costs at most a fifth more than the cheapest one.
+          "by": "throughput",
+          "priceSlack": 0.2
+        }
+      }
+    }
+  ]
+}
