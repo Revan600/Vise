@@ -1,0 +1,35 @@
+{
+  "name": "vise-cli",
+  "version": "0.1.0",
+  "description": "Shell-less coding agent harness with isolated overlays, test and blind-review gates, and branch publishing.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Revan600/Vise.git"
+  },
+  "homepage": "https://github.com/Revan600/Vise#readme",
+  "bugs": {
+    "url": "https://github.com/Revan600/Vise/issues"
+  },
+  "keywords": [
+    "coding-agent",
+    "ai-agents",
+    "llm",
+    "harness",
+    "cli"
+  ],
+  "bin": {
+    "vise": "bin/vise.js"
+  },
+  "files": [
+    "bin/vise.js"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "optionalDependencies": {
+    "vise-cli-win32-x64": "0.1.0",
+    "vise-cli-linux-x64": "0.1.0",
+    "vise-cli-darwin-arm64": "0.1.0"
+  }
+}

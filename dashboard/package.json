@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Local read-only web panel for the runs of every vise process on this machine.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Revan600/Vise.git",
+    "directory": "dashboard"
+  },
+  "homepage": "https://github.com/Revan600/Vise/tree/main/dashboard#readme",
+  "bugs": {
+    "url": "https://github.com/Revan600/Vise/issues"
+  },
   "type": "module",
   "bin": {
     "vise-dashboard": "dist/cli.js"

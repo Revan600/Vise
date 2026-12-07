@@ -1,0 +1,165 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Stage and pack without publishing to npm or creating a GitHub Release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      dry_run: ${{ steps.ver.outputs.dry_run }}
+    steps:
+      - id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"
+            V="${V#v}"
+            echo "version=$V" >> "$GITHUB_OUTPUT"
+            echo "tag=v$V" >> "$GITHUB_OUTPUT"
+            echo "dry_run=${{ inputs.dry_run }}" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: meta
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            artifact: vise-win32-x64
+            exe: vise.exe
+          - os: ubuntu-latest
+            rid: linux-x64
+            artifact: vise-linux-x64
+            exe: vise
+          - os: macos-latest
+            rid: osx-arm64
+            artifact: vise-darwin-arm64
+            exe: vise
+    runs-on: ${{ matrix.os }}
+    env:
+      VISE_TEST_REQUIRE_PYTHON: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: dotnet build Vise.slnx -c Release -p:Version=${{ needs.meta.outputs.version }}
+      - name: Test
+        run: dotnet test --solution Vise.slnx -c Release --no-build
+      - name: Publish (Native AOT)
+        run: dotnet publish src/Vise.Cli -c Release -r ${{ matrix.rid }} -p:Version=${{ needs.meta.outputs.version }} -o artifacts/vise
+      - name: Smoke
+        run: python tools/ci/aot_smoke.py artifacts/vise/${{ matrix.exe }}
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: artifacts/vise/${{ matrix.exe }}
+          if-no-files-found: error
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install
+        working-directory: dashboard
+        run: npm ci
+      - name: Test
+        working-directory: dashboard
+        run: npm test
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, build, dashboard]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/release
+      - name: Copy dashboard dist
+        run: |
+          rm -rf dashboard/dist
+          cp -r artifacts/release/dashboard-dist dashboard/dist
+      - name: Stage npm packages
+        run: node npm/stage.mjs "${{ needs.meta.outputs.version }}" artifacts/release artifacts/npm
+      - name: Smoke test staged vise-cli wrapper
+        run: |
+          mkdir -p /tmp/vise-smoke/node_modules
+          cp -r artifacts/npm/vise-cli-linux-x64 /tmp/vise-smoke/node_modules/
+          cp -r artifacts/npm/vise-cli /tmp/vise-smoke/node_modules/
+          node /tmp/vise-smoke/node_modules/vise-cli/bin/vise.js --version
+          node /tmp/vise-smoke/node_modules/vise-cli/bin/vise.js init --schema project > /dev/null
+      - name: Dry-run pack
+        if: needs.meta.outputs.dry_run == 'true'
+        run: |
+          for pkg in vise-cli-win32-x64 vise-cli-linux-x64 vise-cli-darwin-arm64 vise-cli vise-dashboard; do
+            echo "=== $pkg ==="
+            npm pack --dry-run "artifacts/npm/$pkg"
+          done
+      - name: Publish to npm (OIDC Trusted Publishing)
+        if: needs.meta.outputs.dry_run != 'true'
+        run: |
+          npm --version
+          for pkg in vise-cli-win32-x64 vise-cli-linux-x64 vise-cli-darwin-arm64 vise-cli vise-dashboard; do
+            echo "=== Publishing $pkg ==="
+            npm publish "artifacts/npm/$pkg" --access public --provenance
+          done
+      - name: Create GitHub Release
+        if: needs.meta.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p artifacts/gh-release
+          cp artifacts/release/vise-win32-x64/vise.exe artifacts/gh-release/vise-win-x64.exe
+          cp artifacts/release/vise-linux-x64/vise artifacts/gh-release/vise-linux-x64
+          cp artifacts/release/vise-darwin-arm64/vise artifacts/gh-release/vise-osx-arm64
+          gh release create "${{ needs.meta.outputs.tag }}" \
+            artifacts/gh-release/* \
+            --title "${{ needs.meta.outputs.tag }}" \
+            --generate-notes
