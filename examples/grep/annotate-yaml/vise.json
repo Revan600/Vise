@@ -1,0 +1,14 @@
+{
+  "tools": {
+    "grep": {
+      // A match inside a YAML data file comes with the block it stands in, so the agent knows what it found without
+      // reading the file: "<- branch rest_before_fight" under a key "label: rest_before_fight", "<- test hp_low" under
+      // the top-level "tests:" section. First rule whose glob takes the file wins.
+      "annotate": [
+        { "glob": "data/**/*.yaml", "keys": ["label", "name"], "label": "branch", "sections": { "tests": "test" } },
+        // Every other YAML file: the default keys (name, label, id), no word before the value.
+        { "glob": "*.{yaml,yml}" }
+      ]
+    }
+  }
+}
