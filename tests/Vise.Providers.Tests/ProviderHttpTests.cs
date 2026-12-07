@@ -58,6 +58,36 @@ public class ProviderHttpTests
         Assert.Equal(1, handler.Calls);
     }
 
+    // The window, never the tokens asked for: errors as OpenAI, OpenRouter, Anthropic, Gemini and vLLM word them.
+    [Theory]
+    [InlineData(400, """{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens. Please reduce the length of the messages.","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}""", 128_000L)]
+    [InlineData(400, """{"error":{"message":"This endpoint's maximum context length is 131072 tokens. However, you requested about 140000 tokens (108000 of text input, 32000 in the output). Please reduce the length of either one.","code":400}}""", 131_072L)]
+    [InlineData(400, """{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215000 tokens > 200000 maximum"}}""", 200_000L)]
+    [InlineData(400, """{"error":{"code":400,"message":"The input token count (1100000) exceeds the maximum number of tokens allowed (1048576).","status":"INVALID_ARGUMENT"}}""", 1_048_576L)]
+    [InlineData(400, """{"object":"error","message":"This model's maximum context length is 32,768 tokens. However, you requested 33000 tokens (1000 in the messages, 32000 in the completion).","type":"BadRequestError","code":400}""", 32_768L)]
+    [InlineData(413, """{"error":"context length exceeded"}""", null)]
+    public async Task A_prompt_over_the_window_fails_at_once_with_the_window_the_provider_named(int status, string body, long? window)
+    {
+        var (http, handler, _) = Create(() => Reply((HttpStatusCode)status, body));
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProviderFailure.ContextTooLong, failure.Failure);
+        Assert.Equal(window, failure.ContextWindow);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Another_bad_request_is_no_overflow()
+    {
+        var (http, _, _) = Create(() => Reply(HttpStatusCode.BadRequest, """{"error":{"message":"tools[0].function.name is invalid"}}"""));
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => http.PostAsync("p", Request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ProviderFailure.Transient, failure.Failure);
+        Assert.Null(failure.ContextWindow);
+    }
+
     [Fact]
     public async Task An_unusable_reply_is_asked_again_like_a_server_error_and_given_up_after_the_limit()
     {

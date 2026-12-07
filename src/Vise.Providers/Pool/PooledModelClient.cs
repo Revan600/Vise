@@ -105,7 +105,8 @@ public sealed class PooledModelClient : IModelClient, IDisposable
             {
                 return await current!.SendAsync(Clean(request), cancellationToken);
             }
-            catch (ProviderException e) when (pool is not null && givesUp)
+            // A prompt over the window is no fault of the provider: moving or cooling it down cures nothing.
+            catch (ProviderException e) when (pool is not null && givesUp && e.Failure != ProviderFailure.ContextTooLong)
             {
                 if (Next(e) is { } next)
                 {

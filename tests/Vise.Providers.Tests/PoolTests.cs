@@ -307,6 +307,22 @@ public sealed class PoolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_prompt_over_the_window_neither_moves_the_run_nor_cools_the_provider()
+    {
+        var overflow = new ProviderException("a: over the context window", ProviderFailure.ContextTooLong) { ContextWindow = 131_072 };
+        var models = new Dictionary<string, FakeModel> { ["a"] = new("a", overflow), ["b"] = new("b") };
+        var observer = new Observer();
+        using var client = await Open(new PoolPick(Provider("a"), "k"), Pool([Provider("a"), Provider("b")]), models, observer);
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => client.SendAsync(new ModelRequest("s", [], [ChatMessage.UserText("t")]), TestContext.Current.CancellationToken));
+
+        Assert.Same(overflow, failure);
+        Assert.DoesNotContain(observer.Lines, l => l.StartsWith("switch", StringComparison.Ordinal));
+        Assert.Empty(models["b"].Requests);
+        Assert.Equal("a", client.Provider);
+    }
+
+    [Fact]
     public async Task The_last_provider_left_is_waited_out_on_a_passing_failure_and_given_up_on_a_spent_account()
     {
         // Both runs start with somewhere to move (c); c cools down before they fail.

@@ -77,6 +77,15 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
                 throw new ProviderException($"{label} (account refused, not retried)", ProviderFailure.Account);
             }
 
+            if (code is 400 or 413 or 422 && ErrorMessage(text) is var said && TooLong().IsMatch(said))
+            {
+                var window = Window(said);
+                throw new ProviderException($"{label} (over the context window{(window is { } w ? $" of {w} tokens" : "")}, not retried)", ProviderFailure.ContextTooLong)
+                {
+                    ContextWindow = window,
+                };
+            }
+
             if (code is 429 or 503 or 529)
             {
                 if (IsAccountLimit(text))
@@ -159,6 +168,53 @@ internal sealed partial class ProviderHttp(HttpClient http, RetryPolicy policy, 
         !PerMinute().IsMatch(body) && AccountLimit().IsMatch(body);
 
     private static string Truncate(string text, int length) => text.Length <= length ? text : text[..length];
+
+    // The error's own message when the body is JSON ({"error":{"message":...}}): its text as written, escapes undone.
+    private static string ErrorMessage(string text)
+    {
+        try
+        {
+            var body = JsonNode.Parse(text) as JsonObject;
+            var error = body?["error"];
+            var message = error is JsonObject inner ? inner["message"] : error ?? body?["message"];
+            return message is JsonValue value && value.TryGetValue<string>(out var said) ? said : text;
+        }
+        catch (JsonException)
+        {
+            return text;
+        }
+    }
+
+    // The limit a provider names, never the tokens it says were asked for ("maximum context length is 131072 tokens.
+    // However, you requested 140000 tokens (108000 in the messages, 32000 in the completion)").
+    private static long? Window(string text)
+    {
+        foreach (var pattern in (ReadOnlySpan<Regex>)[ContextLength(), AboveMaximum(), TokensAllowed()])
+        {
+            if (pattern.Match(text) is { Success: true } m && long.TryParse(m.Groups[1].Value.Replace(",", "", StringComparison.Ordinal), out var window))
+            {
+                return window;
+            }
+        }
+
+        return null;
+    }
+
+    // OpenAI and compatible servers (vLLM, DeepSeek), OpenRouter, Anthropic and Gemini, as their errors read.
+    [GeneratedRegex(@"context[ _]length[ _]exceeded|maximum context length|context window|prompt is too long|input is too long|exceeds the maximum number of tokens|too many tokens|reduce the length of the messages", RegexOptions.IgnoreCase)]
+    private static partial Regex TooLong();
+
+    // OpenAI, OpenRouter, vLLM, DeepSeek: "maximum context length is 131072 tokens".
+    [GeneratedRegex(@"maximum context length is (\d[\d,]*)", RegexOptions.IgnoreCase)]
+    private static partial Regex ContextLength();
+
+    // Anthropic: "prompt is too long: 215000 tokens > 200000 maximum".
+    [GeneratedRegex(@">\s*(\d[\d,]*)\s*maximum", RegexOptions.IgnoreCase)]
+    private static partial Regex AboveMaximum();
+
+    // Gemini: "exceeds the maximum number of tokens allowed (1048576)".
+    [GeneratedRegex(@"maximum number of tokens allowed \((\d[\d,]*)\)", RegexOptions.IgnoreCase)]
+    private static partial Regex TokensAllowed();
 
     [GeneratedRegex("PerMinute|per minute", RegexOptions.IgnoreCase)]
     private static partial Regex PerMinute();
