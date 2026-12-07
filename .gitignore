@@ -1,6 +1,7 @@
 plans/
 CLAUDE.md
 bin/
+!npm/vise-cli/bin/
 obj/
 artifacts/
 *.user
