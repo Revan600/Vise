@@ -460,4 +460,45 @@ public sealed class GrepToolTests : IDisposable
         Assert.Contains("7-7      method public decimal Total(IR\u2026\n", tight);
         Assert.All(tight.Split('\n'), line => Assert.True(line.Length <= 40, line));
     }
+
+    [Fact]
+    public async Task Multi_file_grep_skips_binary_extensions_and_hint_probe_stops_early()
+    {
+        workspace.With("src/empty.cs", "class Empty {}\n");
+        workspace.With("build/app.pdb", "needle inside a binary artifact\n");
+        // 300 files so the hint probe spans more than one 256-file chunk; the first 20 match.
+        for (var i = 0; i < 300; i++)
+        {
+            workspace.With($"many/f{i:D3}.txt", i < 20 ? "needle\n" : "other\n");
+        }
+
+        var tracked = new CountingFiles(Files);
+        var outcome = await new GrepTool(tracked).InvokeAsync(new JsonObject { ["pattern"] = "needle", ["path"] = "src/empty.cs" }, Token);
+
+        Assert.Equal("no matches", outcome.Content);
+        Assert.DoesNotContain("build/app.pdb", tracked.ReadPaths);
+        // Past the 13th matching file in chunk 0, the second chunk (f256..f299) is never read.
+        Assert.DoesNotContain("many/f299.txt", tracked.ReadPaths);
+    }
+
+    private sealed class CountingFiles(Vise.Abstractions.Work.IWorkspaceFiles inner) : Vise.Abstractions.Work.IWorkspaceFiles
+    {
+        private readonly System.Collections.Concurrent.ConcurrentBag<string> reads = [];
+
+        public IReadOnlyCollection<string> ReadPaths => reads;
+
+        public string DisplayRoot => inner.DisplayRoot;
+        public string Normalize(string? path) => inner.Normalize(path);
+        public bool FileExists(string path) => inner.FileExists(path);
+        public bool DirectoryExists(string path) => inner.DirectoryExists(path);
+        public bool Hidden(string path) => inner.Hidden(path);
+        public IEnumerable<string> Files(string directory) => inner.Files(directory);
+        public byte[] Read(string path)
+        {
+            reads.Add(path);
+            return inner.Read(path);
+        }
+        public void Write(string path, byte[] content) => inner.Write(path, content);
+        public void Delete(string path) => inner.Delete(path);
+    }
 }

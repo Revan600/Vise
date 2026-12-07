@@ -16,6 +16,8 @@ public sealed class GrepTool : ITool
     private const int MaxHintFiles = 12;
     private const int MaxHintMatches = 300;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    // An optional hint after a zero-match search must never turn a 1ms single-file grep into a minute-long scan.
+    private static readonly TimeSpan HintBudget = TimeSpan.FromSeconds(1);
     private readonly IWorkspaceFiles files;
     private readonly GrepOptions options;
     private readonly GrepSearch search;
@@ -243,14 +245,27 @@ public sealed class GrepTool : ITool
             return hint;
         }
 
-        return (under.Length > 0 || glob is not null) && Compile(pattern, fixedString, ignoreCase, out _) is { } same
-            ? Probe(same, Paths("", null), "outside the path and glob you gave, the workspace has", cancellationToken)
-            : "";
+        if ((under.Length > 0 || glob is not null) && Compile(pattern, fixedString, ignoreCase, out _) is { } same)
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(HintBudget);
+            try
+            {
+                return Probe(same, Paths("", null), "outside the path and glob you gave, the workspace has", budget.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return "";
+            }
+        }
+
+        return "";
     }
 
     private string Probe(Regex regex, IEnumerable<string> paths, string label, CancellationToken cancellationToken)
     {
-        var counts = search.Run(regex, paths, 0, countOnly: true, cancellationToken).Counts.OrderByDescending(c => c.Matches).ToList();
+        var counts = search.Run(regex, paths, 0, countOnly: true, cancellationToken, maxFiles: MaxHintFiles + 1, maxMatches: MaxHintMatches + 1)
+            .Counts.OrderByDescending(c => c.Matches).ToList();
         var total = counts.Sum(c => c.Matches);
         if (counts.Count is 0 or > MaxHintFiles || total > MaxHintMatches)
         {
