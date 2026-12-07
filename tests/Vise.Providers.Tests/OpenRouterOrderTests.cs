@@ -44,9 +44,9 @@ public sealed class OpenRouterOrderTests : IDisposable
     // fp4 is filtered by quantization, no-tools by parameters, pricey by max_price, down by its status.
     private const string Endpoints = """
         {"data":{"endpoints":[
-          {"tag":"no-cache","status":0,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"},
+          {"tag":"no-cache","status":0,"context_length":131072,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"},
            "throughput_last_30m":{"p50":150},"latency_last_30m":{"p50":400}},
-          {"tag":"cheap-cache/fp8","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"},
+          {"tag":"cheap-cache/fp8","context_length":1048576,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"},
            "throughput_last_30m":{"p50":50},"latency_last_30m":{"p50":900}},
           {"tag":"down","status":-5,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001","input_cache_read":"0.00000001"}},
           {"tag":"fp4","quantization":"fp4","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
@@ -105,10 +105,10 @@ public sealed class OpenRouterOrderTests : IDisposable
 
     // The fast no-cache upstream costs 5.7 a run against 2.2 for the slow cheap-cache one: 2.6 times as much.
     [Theory]
-    [InlineData("throughput", 2.0, "no-cache", "by throughput within 2 over the cheapest run: no-cache $5.7 150 tok/s > cheap-cache/fp8 $2.2 50 tok/s")]
-    [InlineData("throughput", 0.5, "cheap-cache/fp8", "cheap-cache/fp8 $2.2 50 tok/s")]
-    [InlineData("latency", 2.0, "no-cache", "no-cache $5.7 400 ms")]
-    [InlineData("cost", 2.0, "cheap-cache/fp8", "cheap-cache/fp8 $2.2 > no-cache $5.7")]
+    [InlineData("throughput", 2.0, "no-cache", "by throughput within 2 over the cheapest run: no-cache $5.7 window 131072 150 tok/s > cheap-cache/fp8 $2.2 window 1048576 50 tok/s")]
+    [InlineData("throughput", 0.5, "cheap-cache/fp8", "cheap-cache/fp8 $2.2 window 1048576 50 tok/s")]
+    [InlineData("latency", 2.0, "no-cache", "no-cache $5.7 window 131072 400 ms")]
+    [InlineData("cost", 2.0, "cheap-cache/fp8", "cheap-cache/fp8 $2.2 window 1048576 > no-cache $5.7 window 131072")]
     public async Task By_speed_the_fastest_within_the_price_slack_leads_and_the_rest_follow_by_price(string by, double slack, string first, string noted)
     {
         var settings = Provider(Profile(10));
@@ -164,6 +164,36 @@ public sealed class OpenRouterOrderTests : IDisposable
 
         Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(cacheHeavy));
         Assert.Equal(["no-cache", "cheap-cache/fp8"], OrderOf(noCache));
+    }
+
+    [Fact]
+    public async Task Each_upstream_of_the_order_keeps_its_window_also_from_the_saved_order()
+    {
+        var settings = Provider(Profile(10));
+        var fresh = await Order().ApplyAsync(settings, Token);
+        var saved = await Order().ApplyAsync(settings, Token);
+
+        Assert.Equal(1_048_576, fresh.UpstreamWindows!["cheap-cache/fp8"]);
+        Assert.Equal(131_072, fresh.UpstreamWindows["no-cache"]);
+        Assert.Equal(fresh.UpstreamWindows, saved.UpstreamWindows);
+        Assert.Single(handler.Urls);
+        Assert.Contains("cheap-cache/fp8 $2.2 window 1048576 > no-cache $5.7 window 131072", Assert.Single(notes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_order_saved_in_the_first_format_is_read_again()
+    {
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+        foreach (var saved in Directory.GetFiles(dir, "openrouter-order-*.bin"))
+        {
+            var bytes = File.ReadAllBytes(saved);
+            bytes[4] = 1;
+            File.WriteAllBytes(saved, bytes);
+        }
+
+        await Order().ApplyAsync(Provider(Profile(10)), Token);
+
+        Assert.Equal(2, handler.Urls.Count);
     }
 
     [Fact]

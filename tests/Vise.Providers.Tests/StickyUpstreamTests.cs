@@ -45,8 +45,16 @@ public sealed class StickyUpstreamTests
 
     private StickyUpstream Client() => new(Provider(), (s, single) => new Upstream(this, s, single), notes.Add);
 
-    private static Func<ModelResponse> Served(string name) =>
-        () => new ModelResponse([], StopReason.EndTurn, new TokenUsage(10, 0, 0, 1, 0), null, name, null);
+    private static Func<ModelResponse> Served(string name, long prompt = 10) =>
+        () => new ModelResponse([], StopReason.EndTurn, new TokenUsage(prompt, 0, 0, 1, 0), null, name, null);
+
+    private static readonly Dictionary<string, long> Windows = new()
+    {
+        ["tenstorrent/fp8"] = 1_000_000, ["streamlake/fp8"] = 131_072, ["pareto-inference/fp8"] = 262_144,
+    };
+
+    private StickyUpstream Windowed(long written = 0) =>
+        new(Provider() with { UpstreamWindows = Windows, WindowTokens = written, MaxTokens = 32_000 }, (s, single) => new Upstream(this, s, single), notes.Add);
 
     private static Func<ModelResponse> Fails(ProviderFailure failure) => () => throw new ProviderException("HTTP 503", failure);
 
@@ -111,6 +119,34 @@ public sealed class StickyUpstreamTests
 
         Assert.Equal([Written, Written], sent);
         Assert.Equal(["openrouter: Elsewhere answered but is not in routing.order; requests keep the written routing"], notes);
+    }
+
+    [Fact]
+    public async Task The_window_is_the_held_upstream_s_and_before_one_is_held_the_first_s()
+    {
+        replies.Enqueue(Served("StreamLake"));
+        var client = Windowed();
+        Assert.Equal(1_000_000, client.WindowTokens);
+
+        await client.SendAsync(Request, Token);
+
+        Assert.Equal(131_072, client.WindowTokens);
+        Assert.Equal(500_000, Windowed(written: 500_000).WindowTokens);
+    }
+
+    [Fact]
+    public async Task A_request_by_the_whole_order_leaves_out_upstreams_the_prompt_no_longer_fits()
+    {
+        replies.Enqueue(Served("Elsewhere", prompt: 150_000));
+        replies.Enqueue(Served("Elsewhere", prompt: 150_000));
+        var client = Windowed();
+
+        await client.SendAsync(Request, Token);
+        await client.SendAsync(Request, Token);
+
+        Assert.Equal(Written, sent[0]);
+        Assert.Equal("tenstorrent/fp8 > pareto-inference/fp8 | True | False", sent[1]);
+        Assert.Contains("openrouter: streamlake/fp8 left out of the order: their windows are under 182000 tokens (the prompt and an answer)", notes);
     }
 
     [Fact]

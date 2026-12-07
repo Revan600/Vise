@@ -10,6 +10,10 @@ namespace Vise.Providers.Pool;
 /// second upstream sent 99k tokens at the full price, the cost of a dozen cached steps. After a reply the routing names
 /// only the upstream that gave it, without fallbacks; once that upstream gives up (the pool's <c>switchAfter</c> failures
 /// in a row), the next request goes by the written routing and the conversation stays with whoever answers it.
+/// <para>
+/// The window is the held upstream's (before one is held, the first of the order's), not the smallest of the order; a
+/// request by the whole order leaves out the upstreams whose window the prompt and its answer no longer fit.
+/// </para>
 /// </summary>
 /// <param name="create">A client for these settings; true for one held to a single upstream.</param>
 internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSettings, bool, IModelClient> create, Action<string> note)
@@ -19,11 +23,26 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
     private (string Tag, IModelClient Client)? pinned;
     private bool unmatched;
 
+    // The order narrowed to the upstreams the prompt still fits, and the client for it; null while all of them fit.
+    private (string Key, IModelClient Client)? narrowed;
+
+    // The tokens of the last prompt: the next one is at least as long.
+    private long lastPrompt;
+
     public string Provider => settings.Name;
 
     public string Model => settings.Model;
 
-    public long WindowTokens => settings.WindowTokens;
+    public long WindowTokens
+    {
+        get
+        {
+            var tag = pinned?.Tag ?? Order().FirstOrDefault();
+            var upstream = tag is not null && settings.UpstreamWindows?.TryGetValue(tag, out var known) == true ? known : 0;
+            // A window the user wrote is a limit too: the smaller of the known ones holds.
+            return upstream > 0 && settings.WindowTokens > 0 ? Math.Min(upstream, settings.WindowTokens) : Math.Max(upstream, settings.WindowTokens);
+        }
+    }
 
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
@@ -31,7 +50,7 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
         {
             try
             {
-                return await pin.Client.SendAsync(request, cancellationToken);
+                return Seen(await pin.Client.SendAsync(request, cancellationToken));
             }
             catch (ProviderException e) when (e.Failure == ProviderFailure.Transient)
             {
@@ -40,10 +59,44 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
             }
         }
 
-        var response = await open.SendAsync(request, cancellationToken);
+        var response = Seen(await Open().SendAsync(request, cancellationToken));
         Pin(response.ServedBy);
         return response;
     }
+
+    private ModelResponse Seen(ModelResponse response)
+    {
+        var u = response.Usage;
+        lastPrompt = u.Input + u.CacheRead + u.CacheWrite;
+        return response;
+    }
+
+    // The whole order, without the upstreams whose window the last prompt and an answer of maxTokens would overflow; all
+    // of them when none is left, so the provider's own answer says why.
+    private IModelClient Open()
+    {
+        var needed = lastPrompt + settings.MaxTokens;
+        var order = Order();
+        var small = order.Where(t => settings.UpstreamWindows?.TryGetValue(t, out var window) == true && window < needed).ToList();
+        if (lastPrompt == 0 || small.Count == 0 || small.Count == order.Count)
+        {
+            return open;
+        }
+
+        var key = string.Join(",", small);
+        if (narrowed is not { } n || n.Key != key)
+        {
+            var routing = settings.Routing!.DeepClone().AsObject();
+            routing["order"] = new JsonArray([.. order.Except(small).Select(t => (JsonNode)t)]);
+            narrowed = (key, create(settings with { Routing = routing }, false));
+            note($"openrouter: {string.Join(", ", small)} left out of the order: their windows are under {needed} tokens (the prompt and an answer)");
+        }
+
+        return narrowed.Value.Client;
+    }
+
+    private List<string> Order() =>
+        [.. (settings.Routing?["order"] as JsonArray)?.Select(t => t?.ToString() ?? "").Where(t => t.Length > 0) ?? []];
 
     private void Pin(string? servedBy)
     {

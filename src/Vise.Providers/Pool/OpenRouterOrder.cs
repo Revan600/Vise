@@ -20,15 +20,17 @@ namespace Vise.Providers.Pool;
 public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvider time, Action<string> note)
 {
     private const uint Magic = 0x524F5256; // VROR
-    private const byte Version = 1;
+    // 2: each upstream with its context window.
+    private const byte Version = 2;
     private const double PerMillion = 1_000_000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
     private const string Cost = "cost";
     private const string Throughput = "throughput";
     private const string Latency = "latency";
 
-    // An upstream's run cost by the profile and its median speed over the last 30 minutes, where OpenRouter tells it.
-    private readonly record struct Ranked(double Run, string Tag, double? Throughput, double? Latency);
+    // An upstream's run cost by the profile, its median speed over the last 30 minutes where OpenRouter tells it, and its
+    // context window (0 unknown).
+    private readonly record struct Ranked(double Run, string Tag, double? Throughput, double? Latency, long Window);
 
     /// <param name="apiKey">The provider's key: OpenRouter tells the endpoints' speed (throughput, latency) only to a caller with one.</param>
     public async Task<ProviderSettings> ApplyAsync(ProviderSettings settings, CancellationToken cancellationToken, string? apiKey = null)
@@ -69,7 +71,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
                 var ranked = Prefer(await RankAsync(settings, routing, profile, apiKey, cancellationToken), by, slack);
                 if (ranked.Count > 0)
                 {
-                    order = [.. ranked.Take(take).Select(r => r.Tag)];
+                    order = [.. ranked.Take(take).Select(r => (r.Tag, r.Window))];
                     Write(file, order);
                     var how = by == Cost ? "" : string.Create(CultureInfo.InvariantCulture, $" by {by} within {slack:0.##} over the cheapest run");
                     note($"openrouter order for {settings.Model}{how}: {string.Join(" > ", ranked.Take(5).Select(r => Describe(r, by)))}");
@@ -85,10 +87,12 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
         if (order is not null)
         {
-            routing["order"] = new JsonArray([.. order.Select(t => (JsonNode)t)]);
+            routing["order"] = new JsonArray([.. order.Select(t => (JsonNode)t.Tag)]);
         }
 
-        return settings with { Routing = routing };
+        // Each upstream's window: a run held on one of them has its window, not the smallest of the order.
+        var windows = order?.Where(t => t.Window > 0).ToDictionary(t => t.Tag, t => t.Window, StringComparer.OrdinalIgnoreCase);
+        return settings with { Routing = routing, UpstreamWindows = windows is { Count: > 0 } ? windows : null };
     }
 
     private async Task<List<Ranked>> RankAsync(
@@ -136,7 +140,8 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
             // Without a cache price every read costs the full input price.
             ranked.Add(new Ranked(cacheWeight * (cacheRead > 0 ? cacheRead : input) + inputWeight * input + outputWeight * output, tag,
-                Number(endpoint["throughput_last_30m"]?["p50"]), Number(endpoint["latency_last_30m"]?["p50"])));
+                Number(endpoint["throughput_last_30m"]?["p50"]), Number(endpoint["latency_last_30m"]?["p50"]),
+                (long)(Number(endpoint["context_length"]) ?? 0)));
         }
 
         return [.. ranked.OrderBy(r => r.Run)];
@@ -161,7 +166,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
     private static string Describe(Ranked r, string by)
     {
-        var price = string.Create(CultureInfo.InvariantCulture, $"{r.Tag} ${r.Run:0.####}");
+        var price = string.Create(CultureInfo.InvariantCulture, $"{r.Tag} ${r.Run:0.####}{(r.Window > 0 ? $" window {r.Window}" : "")}");
         return by switch
         {
             Throughput => price + (r.Throughput is { } t ? string.Create(CultureInfo.InvariantCulture, $" {t:0} tok/s") : " speed unknown"),
@@ -177,7 +182,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
     private static double Price(JsonNode? pricing, string key) =>
         double.TryParse(pricing?[key]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var perToken) ? perToken * PerMillion : 0;
 
-    private static (DateTimeOffset At, List<string> Order)? Read(string file)
+    private static (DateTimeOffset At, List<(string Tag, long Window)> Order)? Read(string file)
     {
         if (!File.Exists(file))
         {
@@ -193,10 +198,10 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             }
 
             var at = DateTimeOffset.FromUnixTimeSeconds(reader.ReadInt64());
-            var order = new List<string>();
+            var order = new List<(string Tag, long Window)>();
             for (var count = reader.ReadInt32(); count > 0; count--)
             {
-                order.Add(reader.ReadString());
+                order.Add((reader.ReadString(), reader.ReadInt64()));
             }
 
             return (at, order);
@@ -207,7 +212,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         }
     }
 
-    private void Write(string file, List<string> order)
+    private void Write(string file, List<(string Tag, long Window)> order)
     {
         Directory.CreateDirectory(cacheDir);
         var temp = $"{file}.{Environment.ProcessId}.tmp";
@@ -217,9 +222,10 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             writer.Write(Version);
             writer.Write(time.GetUtcNow().ToUnixTimeSeconds());
             writer.Write(order.Count);
-            foreach (var tag in order)
+            foreach (var (tag, window) in order)
             {
                 writer.Write(tag);
+                writer.Write(window);
             }
         }
 

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Vise.Config.Providers;
 
@@ -56,6 +57,10 @@ public sealed record ProviderSettings
 
     /// <summary>Sent as OpenRouter's <c>provider</c> object.</summary>
     public JsonObject? Routing { get; init; }
+
+    /// <summary>The context window of each upstream of <see cref="Routing"/>'s order, as OpenRouter's live list gave it; not read from the file.</summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, long>? UpstreamWindows { get; init; }
 
     public TokenPrice? Price { get; init; }
 
