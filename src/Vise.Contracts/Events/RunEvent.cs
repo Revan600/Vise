@@ -24,6 +24,7 @@ namespace Vise.Contracts.Events;
 [JsonDerivedType(typeof(SeatReleased), "seat_free")]
 [JsonDerivedType(typeof(ProviderSwitched), "provider_switch")]
 [JsonDerivedType(typeof(ContextTrimmed), "context_trim")]
+[JsonDerivedType(typeof(ContextCompacted), "context_compact")]
 public abstract record RunEvent(DateTimeOffset Ts)
 {
     public const int SchemaVersion = 1;
@@ -87,3 +88,26 @@ public sealed record ProviderSwitched(DateTimeOffset Ts, int Step, string From, 
 /// <param name="PromptTokens">The last prompt's size, which reached the trigger.</param>
 /// <param name="FreedTokens">About how many tokens the next prompt is smaller.</param>
 public sealed record ContextTrimmed(DateTimeOffset Ts, int Step, int Results, long PromptTokens, long FreedTokens) : RunEvent(Ts);
+
+/// <summary>
+/// The conversation was compacted before the request of <paramref name="Step"/>: the task, the state block, the model's
+/// notes and its last turns replaced it. The notes request is not a step; its cost is in <paramref name="CostUsd"/> and
+/// in the run's total.
+/// </summary>
+/// <param name="PromptTokens">The last prompt's size, which reached the start of a compaction.</param>
+/// <param name="TokensAfter">About how many tokens the compacted conversation takes.</param>
+/// <param name="NotesFrom">Where the notes came from: "text", or "reasoning" when the answer had none.</param>
+/// <param name="Attempts">Requests for notes made (a reply without usable notes is asked again once).</param>
+public sealed record ContextCompacted(
+    DateTimeOffset Ts,
+    int Step,
+    long PromptTokens,
+    long TokensAfter,
+    int TailTurns,
+    int NotesWords,
+    string NotesFrom,
+    int Attempts,
+    long OutputTokens,
+    double CostUsd,
+    string Notes,
+    string State) : RunEvent(Ts);

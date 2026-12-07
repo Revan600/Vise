@@ -44,7 +44,7 @@ public sealed class ContextTrimmer(TrimSettings settings, Func<string, bool> rep
     private const string Verdict = "[run_tests output shortened ";
 
     // Characters a token holds, about, for a conversation the provider has not measured yet.
-    private const int CharsPerToken = 4;
+    public const int CharsPerToken = 4;
 
     // The rent paid must exceed the resend this many times. 1 is the textbook break-even; on four recorded 80 to 127 step
     // runs replayed at a 50x and a 10x cache discount, 1 trimmed one run 12 steps before its end at a loss, while every

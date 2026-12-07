@@ -17,10 +17,17 @@ namespace Vise.Core.Agent;
 /// Whether an answer is the report the task asks for; one that is not goes back to the model a few times before it is
 /// taken as the answer (a reply that is half a call or a thought aloud is no end of the work). Null takes any answer.
 /// </param>
+/// <param name="compactor">
+/// Compacts the conversation near the model's window; the loop shows it every message the run gains, and the caller the
+/// messages of earlier runs (the whole log, across their compactions). Without it the trimmer alone keeps the window.
+/// </param>
 public sealed class AgentLoop(
     IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false,
-    ContextTrimmer? trimmer = null, BatchNudge? nudge = null, Func<string, bool>? reported = null)
+    ContextTrimmer? trimmer = null, BatchNudge? nudge = null, Func<string, bool>? reported = null, Compactor? compactor = null)
 {
+    // Failed compactions before the run stops trying: each costs a request for notes.
+    public const int CompactionFailures = 2;
+
     public const int EmptyReplyNudges = 2;
 
     private const string EmptyReplyNudge =
@@ -49,18 +56,25 @@ public sealed class AgentLoop(
     /// <param name="history">An earlier conversation of the same work, which the task continues.</param>
     /// <param name="record">Receives every message the conversation gains, the task first, to keep it for a later run.</param>
     /// <param name="shown">Numbered lines the task already shows (read for the agent before its first step).</param>
+    /// <param name="compacted">Receives the conversation a compaction made, which replaces the one recorded so far.</param>
     public async Task<AgentResult> RunAsync(
         string system, string task, CancellationToken cancellationToken, IReadOnlyList<ChatMessage>? history = null, Action<ChatMessage>? record = null,
-        IReadOnlyList<ShownLines>? shown = null)
+        IReadOnlyList<ShownLines>? shown = null, Action<IReadOnlyList<ChatMessage>>? compacted = null)
     {
         var messages = new List<ChatMessage>(history ?? []);
+        void Remember(ChatMessage message)
+        {
+            record?.Invoke(message);
+            compactor?.Seen(message);
+        }
+
         void Keep(ChatMessage message)
         {
             messages.Add(message);
-            record?.Invoke(message);
+            Remember(message);
         }
 
-        AppendTask(messages, task, record);
+        AppendTask(messages, task, Remember);
         var fixedChars = system.Length + tools.Schemas.Sum(s => s.Name.Length + s.Description.Length + s.InputSchema.ToJsonString().Length);
         var promptTokens = history is { Count: > 0 } ? ContextTrimmer.Estimate(messages, fixedChars) : 0;
         var usage = new TokenUsage(0, 0, 0, 0, 0);
@@ -91,8 +105,57 @@ public sealed class AgentLoop(
             return null;
         }
 
+        var compactionFailures = 0;
+        var compactionOff = false;
+        var justCompacted = false;
+
+        // The task texts a compacted conversation opens with: the first message's, and this run's when it continues one.
+        List<string> Tasks()
+        {
+            var tasks = Compaction.Tasks(messages).ToList();
+            if (!tasks.Contains(task, StringComparer.Ordinal))
+            {
+                tasks.Add(task);
+            }
+
+            return tasks;
+        }
+
+        // The model writes its notes and the conversation starts again from them; a failure leaves it as it was.
+        async Task CompactAsync(int step)
+        {
+            var before = promptTokens;
+            var outcome = await compactor!.CompactAsync(model, system, tools.Schemas, messages, Tasks(), step, cancellationToken);
+            usage = Add(usage, outcome.Usage);
+            cost += outcome.CostUsd;
+            Progress = Progress with { Usage = usage, CostUsd = cost };
+            if (outcome.Conversation is not { } conversation)
+            {
+                compactionOff = ++compactionFailures >= CompactionFailures;
+                events.Write(new RunWarning(time.GetUtcNow(), $"step {step}: compaction failed after {outcome.Attempts} request(s): "
+                    + string.Join("; ", outcome.Problems) + (compactionOff ? "; no more compactions in this run" : "")));
+                return;
+            }
+
+            messages.Clear();
+            messages.AddRange(conversation);
+            // The old results are gone: a repeated call is answered in full again.
+            memory.Forget();
+            compacted?.Invoke(conversation);
+            promptTokens = ContextTrimmer.Estimate(messages, fixedChars);
+            justCompacted = true;
+            events.Write(new ContextCompacted(time.GetUtcNow(), step, before, promptTokens, outcome.TailTurns, Compaction.Words(outcome.Notes), outcome.NotesFrom,
+                outcome.Attempts, outcome.Usage.Output, outcome.CostUsd, outcome.Notes, outcome.State));
+        }
+
         for (var step = 1; ; step++)
         {
+            // Before the trimmer: near the window, notes keep what cutting the results would lose.
+            if (compactor is not null && !compactionOff && compactor.Due(promptTokens, model.WindowTokens, model.MaxOutputTokens))
+            {
+                await CompactAsync(step);
+            }
+
             if (trimmer?.Trim(messages, promptTokens, fixedChars) is { } trimmed)
             {
                 if (trimmed.Note is { } note)
@@ -122,6 +185,12 @@ public sealed class AgentLoop(
                     return new AgentResult(AgentStatus.Failed, refused, step, usage, cost);
                 }
 
+                // It fits again by cutting results; notes keep what the cut lost, when the notes request fits too.
+                if (compactor is not null && !compactionOff)
+                {
+                    await CompactAsync(step);
+                }
+
                 try
                 {
                     reply = await model.SendAsync(new ModelRequest(system, tools.Schemas, messages), cancellationToken);
@@ -137,6 +206,19 @@ public sealed class AgentLoop(
             Progress = new LoopProgress(step, usage, cost);
             var u = reply.Usage;
             promptTokens = u.Input + u.CacheRead + u.CacheWrite;
+            if (justCompacted)
+            {
+                justCompacted = false;
+                // A compacted prompt still near the start of the next compaction would compact again within a few steps.
+                var start = model.WindowTokens - model.MaxOutputTokens - compactor!.Settings.ReserveTokens;
+                if (start > 0 && promptTokens >= start * 4 / 5)
+                {
+                    compactionOff = true;
+                    events.Write(new RunWarning(time.GetUtcNow(), $"step {step}: the compacted prompt is still {promptTokens} tokens, near the {start} "
+                        + "that start a compaction; no more compactions in this run"));
+                }
+            }
+
             trimmer?.Priced(u, reply.CostUsd);
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
                 reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
@@ -221,13 +303,13 @@ public sealed class AgentLoop(
         return (null, null);
     }
 
-    private static void AppendTask(List<ChatMessage> messages, string task, Action<ChatMessage>? record)
+    private static void AppendTask(List<ChatMessage> messages, string task, Action<ChatMessage> record)
     {
         if (messages.Count > 0 && messages[^1].Role == ChatRole.User)
         {
             var addition = ChatMessage.UserText(task);
             messages[^1] = new ChatMessage(ChatRole.User, [.. messages[^1].Content, .. addition.Content]);
-            record?.Invoke(addition);
+            record(addition);
             return;
         }
 
@@ -243,7 +325,7 @@ public sealed class AgentLoop(
         blocks.Add(new TextBlock(task));
         var opening = new ChatMessage(ChatRole.User, blocks);
         messages.Add(opening);
-        record?.Invoke(opening);
+        record(opening);
     }
 
     private async Task<List<ContentBlock>> RunToolsAsync(int step, List<ToolUseBlock> calls, CancellationToken cancellationToken)
