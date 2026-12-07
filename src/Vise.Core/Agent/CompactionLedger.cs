@@ -223,7 +223,8 @@ public sealed class CompactionLedger(Func<string, CallKind> kind)
         var merged = new List<(long Start, long End)>();
         foreach (var (start, end) in ranges.OrderBy(r => r.Start))
         {
-            if (merged.Count > 0 && start <= merged[^1].End + 1)
+            // start - 1, not End + 1: an open end is long.MaxValue, and + 1 would wrap.
+            if (merged.Count > 0 && start - 1 <= merged[^1].End)
             {
                 merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
             }

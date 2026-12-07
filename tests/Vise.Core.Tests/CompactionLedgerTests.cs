@@ -94,6 +94,18 @@ public sealed class CompactionLedgerTests
     }
 
     [Fact]
+    public void A_file_read_whole_and_in_parts_is_whole_and_an_open_end_takes_the_ranges_after_it()
+    {
+        var block = Block(
+            Step("read", """{"path":"a.cs"}""", "text"),
+            Step("read", """{"path":"a.cs","start_line":10,"end_line":20}""", "text"),
+            Step("read", """{"path":"b.cs","start_line":100}""", "text"),
+            Step("read", """{"path":"b.cs","start_line":150,"end_line":160}""", "text"));
+
+        Assert.Equal("files read (2): a.cs whole, b.cs 100-end", Line(block, "files read"));
+    }
+
+    [Fact]
     public void An_empty_run_says_none_everywhere()
     {
         var block = Block();
