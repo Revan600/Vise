@@ -1,0 +1,10 @@
+{
+  // The checks a report of done passes, in order; the first that refuses sends the agent back. Cheap ones first: a
+  // report the test-changes gate would refuse does not pay for a full run of the suite first.
+  //   red-tests     the agent's own last test run on the work as it is now was red (no run)
+  //   test-changes  an assertion changed, removed or turned off without TESTS CHANGED: in the report (no run)
+  //   do-not-touch  what the brief's "Do not touch" section names changed without TOUCHED: (no run)
+  //   full-run      the work merged onto the current workspace builds and passes the whole suite
+  //   review        an independent reviewer model reads the work (needs review.provider)
+  "gates": ["red-tests", "test-changes", "do-not-touch", "full-run", "review"]
+}
