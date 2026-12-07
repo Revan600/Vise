@@ -71,23 +71,24 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null) =>
+        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null) =>
         RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim,
-            nudge: nudge, shown: shown);
+            nudge: nudge, shown: shown, reported: reported);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
+    /// <param name="reported">Whether an answer is the report the mode asks for; null takes any answer.</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null)
+        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null)
     {
         try
         {
             model ??= await OpenAsync(zone, mode, cancellationToken);
             var seatFree = gates?.Select(IDoneGate (g) => new SeatFreeGate(g, model)).ToList();
             var trimmer = trim is null ? null : new ContextTrimmer(trim, name => tools.Find(name)?.Access == ToolAccess.Read);
-            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge);
+            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge, reported);
             return await loop.RunAsync(system, task, cancellationToken, history, message =>
                 {
                     conversation?.Append(message);

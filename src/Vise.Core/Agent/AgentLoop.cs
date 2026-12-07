@@ -13,14 +13,25 @@ namespace Vise.Core.Agent;
 /// done (or, with <paramref name="gateEveryAnswer"/>, is any answer) and a gate refuses it: then the refusal goes back to
 /// the model and the work goes on. A gate that stops the run ends it blocked.
 /// </summary>
+/// <param name="reported">
+/// Whether an answer is the report the task asks for; one that is not goes back to the model a few times before it is
+/// taken as the answer (a reply that is half a call or a thought aloud is no end of the work). Null takes any answer.
+/// </param>
 public sealed class AgentLoop(
     IModelClient model, IToolSet tools, IEventSink events, TimeProvider time, IReadOnlyList<IDoneGate>? gates = null, bool gateEveryAnswer = false,
-    ContextTrimmer? trimmer = null, BatchNudge? nudge = null)
+    ContextTrimmer? trimmer = null, BatchNudge? nudge = null, Func<string, bool>? reported = null)
 {
     public const int EmptyReplyNudges = 2;
 
     private const string EmptyReplyNudge =
         "Your reply had neither text nor tool calls. Continue the work with your tools, or give the final document.";
+
+    // As many as an empty reply gets: either is a reply that ends nothing yet.
+    public const int UnreportedNudges = EmptyReplyNudges;
+
+    private const string UnreportedNudge =
+        "Your reply had no tool calls and no report (no STATUS line), so it is not taken as your answer. Continue the work "
+        + "with your tools, or give the final report.";
 
     public const int CutReplyNudges = 3;
 
@@ -54,6 +65,7 @@ public sealed class AgentLoop(
         var cost = 0d;
         var nudges = 0;
         var cutReplies = 0;
+        var unreported = 0;
         memory.Forget();
         memory.Keep(shown ?? []);
         for (var step = 1; ; step++)
@@ -107,6 +119,13 @@ public sealed class AgentLoop(
 
             if (text.Length > 0)
             {
+                if (reported is not null && !gateEveryAnswer && !reported(text) && ++unreported <= UnreportedNudges)
+                {
+                    events.Write(new RunWarning(time.GetUtcNow(), $"reply without tool calls or a report ({unreported} of {UnreportedNudges}), sent back"));
+                    Keep(ChatMessage.UserText(UnreportedNudge));
+                    continue;
+                }
+
                 events.Write(new FinalAnswer(time.GetUtcNow(), text));
                 if (gateEveryAnswer || FinalReport.Status(text) == ReportStatus.Done)
                 {

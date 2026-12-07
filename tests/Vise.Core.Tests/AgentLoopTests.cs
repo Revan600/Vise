@@ -80,6 +80,36 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task An_answer_without_a_report_goes_back_until_the_report_comes()
+    {
+        var model = new ScriptedModel(Says("let me edit the trip"), Calls(new ToolUseBlock("c1", "echo", [])), Says("STATUS: done"));
+        var journal = new Journal();
+
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), journal, TimeProvider.System, reported: t => t.Contains("STATUS"))
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal("STATUS: done", result.Text);
+        Assert.Equal(3, result.Steps);
+        Assert.StartsWith("Your reply had no tool calls and no report", Assert.IsType<TextBlock>(model.Requests[1].Messages[^1].Content.Single()).Text);
+        Assert.Single(journal.Events.OfType<FinalAnswer>());
+    }
+
+    [Fact]
+    public async Task An_answer_still_without_a_report_after_the_nudges_is_taken_and_without_the_rule_at_once()
+    {
+        var held = new ScriptedModel(Says("thinking aloud"));
+        var free = new ScriptedModel(Says("thinking aloud"));
+
+        var nudged = await new AgentLoop(held, new Tools(new EchoTool()), new Journal(), TimeProvider.System, reported: _ => false)
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+        var plain = await new AgentLoop(free, new Tools(new EchoTool()), new Journal(), TimeProvider.System)
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal((AgentStatus.Ok, "thinking aloud", AgentLoop.UnreportedNudges + 1), (nudged.Status, nudged.Text, nudged.Steps));
+        Assert.Equal(1, plain.Steps);
+    }
+
+    [Fact]
     public async Task An_unknown_tool_and_bad_input_come_back_as_tool_errors()
     {
         var model = new ScriptedModel(
