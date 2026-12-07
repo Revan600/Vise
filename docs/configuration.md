@@ -28,7 +28,7 @@ to validate everything before a run.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `environment` | `local` | Which of `environments` builds and tests the work. |
+| `environment` | `local` | Which of `environments` builds and tests the work; `vise run` and `vise continue` take another with `--environment <name>` (a CI job, say). |
 | `environments.<name>.kind` | `local` | `local` (a folder of this machine), `script` (a script you provide) or `ssh` (a folder of another machine). |
 | `environments.<name>.buildArea` | `.` | The folder the work is applied to while it builds and tests; relative to the project root, or a folder on the ssh host. |
 | `environments.<name>.buildAreas` | `[]` | For `local`, instead of `buildArea`: several build folders, each a copy of the project with its own build output (a worktree each). Every build takes a free one, the one the run built in last when it is free, so parallel runs build side by side and wait only when all are busy. |

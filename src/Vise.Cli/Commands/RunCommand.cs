@@ -17,10 +17,14 @@ internal static class RunCommand
         var workspace = CommonOptions.Workspace();
         var baseReference = new Option<string>("--base") { Description = "Revision the workspace stands on.", DefaultValueFactory = _ => "HEAD" };
         var reviewProvider = CommonOptions.ReviewProvider();
-        var command = new Command("run", "Carry out a task; publish the result with vise publish.") { zone, brief, provider, workspace, baseReference, reviewProvider };
+        var environment = CommonOptions.Environment();
+        var command = new Command("run", "Carry out a task; publish the result with vise publish.")
+        {
+            zone, brief, provider, workspace, baseReference, reviewProvider, environment,
+        };
         command.SetAction((result, cancellationToken) => CommandErrors.GuardAsync(() => ImplementRun.RunAsync(
             new ImplementRequest(result.GetValue(zone)!, result.GetValue(brief)!, result.GetValue(provider)!, result.WorkspaceOrCurrent(workspace),
-                result.GetValue(baseReference)!, result.GetValue(reviewProvider)),
+                result.GetValue(baseReference)!, result.GetValue(reviewProvider), Environment: result.GetValue(environment)),
             cancellationToken)));
         return command;
     }
@@ -40,13 +44,14 @@ internal static class ContinueCommand
         var workspace = CommonOptions.Workspace();
         var reviewProvider = CommonOptions.ReviewProvider();
         var fresh = new Option<bool>("--fresh") { Description = "Start a new conversation on the work instead of taking up the saved one." };
+        var environment = CommonOptions.Environment();
         var command = new Command("continue", "Go on with a session's work: resume an interrupted run, rework, or another implementer taking over.")
         {
-            zone, brief, provider, workspace, reviewProvider, fresh,
+            zone, brief, provider, workspace, reviewProvider, fresh, environment,
         };
         command.SetAction((result, cancellationToken) => CommandErrors.GuardAsync(() => ImplementRun.RunAsync(
             new ImplementRequest(result.GetValue(zone)!, result.GetValue(brief), result.GetValue(provider)!, result.WorkspaceOrCurrent(workspace),
-                "HEAD", result.GetValue(reviewProvider), Continuing: true, Fresh: result.GetValue(fresh)),
+                "HEAD", result.GetValue(reviewProvider), Continuing: true, Fresh: result.GetValue(fresh), Environment: result.GetValue(environment)),
             cancellationToken)));
         return command;
     }

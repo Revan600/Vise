@@ -23,6 +23,19 @@ internal static class Environments
     private const string SshKind = "ssh";
     private static readonly string[] DefaultKeys = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
+    /// <summary>Makes the environment named on the command line (a CI job's, say) the one a run builds in; null keeps the configured one.</summary>
+    public static void Choose(ProjectConfig config, string? chosen)
+    {
+        if (chosen is null)
+        {
+            return;
+        }
+
+        config.Environment = config.Environments.ContainsKey(chosen)
+            ? chosen
+            : throw new ConfigException($"--environment {chosen}: no such environment in .vise/vise.json; known: {string.Join(", ", config.Environments.Keys)}");
+    }
+
     public static AppliedChanges Journal(ProjectPaths project, ProjectConfig config) => Journal(project, StateDirectory(project, config));
 
     /// <summary>

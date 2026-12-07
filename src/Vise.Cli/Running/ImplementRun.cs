@@ -18,7 +18,8 @@ namespace Vise.Cli.Running;
 /// <param name="Continuing">The session exists and holds earlier work: go on with it instead of starting one.</param>
 /// <param name="Fresh">When continuing, start a new conversation instead of taking up the saved one.</param>
 internal sealed record ImplementRequest(
-    string Zone, FileInfo? Brief, string Provider, DirectoryInfo Workspace, string BaseReference, string? ReviewProvider, bool Continuing = false, bool Fresh = false);
+    string Zone, FileInfo? Brief, string Provider, DirectoryInfo Workspace, string BaseReference, string? ReviewProvider, bool Continuing = false, bool Fresh = false,
+    string? Environment = null);
 
 /// <summary>
 /// An implementer's run, new (<c>vise run</c>) or going on with a session's work (<c>vise continue</c>): the work lives in
@@ -72,6 +73,7 @@ internal static class ImplementRun
         var localChanges = await vcs.LocalChangesAsync(cancellationToken);
 
         var config = ProjectConfigLoader.Load(project.ViseDir);
+        Environments.Choose(config, request.Environment);
         using var control = RunControls.Start(request.Zone, project.Root, config, cancellationToken);
         var token = control.Token;
         using var runner = new AgentRunner(request.Provider, sessionDir, control: control);

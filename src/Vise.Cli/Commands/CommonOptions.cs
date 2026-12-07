@@ -18,8 +18,13 @@ internal static class CommonOptions
 
     public static Option<string?> ReviewProvider() => new("--review-provider") { Description = "The reviewer's provider; default review.provider of .vise/vise.json." };
 
+    public static Option<string?> Environment() => new("--environment")
+    {
+        Description = "Which of the environments in .vise/vise.json builds and tests the work; default its 'environment'.",
+    };
+
     public static Option<DirectoryInfo> Workspace() => new("--workspace") { Description = "Project root; default the current folder." };
 
     public static DirectoryInfo WorkspaceOrCurrent(this ParseResult result, Option<DirectoryInfo> option) =>
-        result.GetValue(option) ?? new DirectoryInfo(Environment.CurrentDirectory);
+        result.GetValue(option) ?? new DirectoryInfo(System.Environment.CurrentDirectory);
 }

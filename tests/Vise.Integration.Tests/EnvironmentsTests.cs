@@ -15,6 +15,19 @@ public sealed class EnvironmentsTests : IDisposable
     private ProjectPaths Project => new(dir.Root);
 
     [Fact]
+    public void The_command_line_chooses_another_environment_and_names_the_known_ones_when_it_has_none()
+    {
+        var config = new ProjectConfig { Environments = { ["ci"] = new() { BuildArea = "b1" } } };
+
+        Environments.Choose(config, null);
+        Assert.Equal("local", config.Environment);
+        Environments.Choose(config, "ci");
+        Assert.Equal("ci", config.Environment);
+        var refused = Assert.Throws<ConfigException>(() => Environments.Choose(config, "nightly"));
+        Assert.Contains("known: local, ci", refused.Message);
+    }
+
+    [Fact]
     public void Readers_of_the_project_folder_use_the_journal_of_whichever_area_is_that_folder()
     {
         var pooled = new ProjectConfig
