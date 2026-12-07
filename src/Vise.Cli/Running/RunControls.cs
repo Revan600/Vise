@@ -38,7 +38,7 @@ internal static class RunControls
 
         // A window no larger than the kept tokens would trim at every step.
         return h.WindowTokens <= 0 || h.WindowTokens > h.KeepTokens
-            ? new TrimSettings(h.TriggerTokens, h.KeepTokens, h.MinTokens, h.WindowTokens, Price: h.Trim == HistoryTrim.Price)
+            ? new TrimSettings(h.KeepTokens, h.WindowTokens)
             : throw new ConfigException($"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})");
     }
 

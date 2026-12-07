@@ -267,6 +267,13 @@ public static class ConfigValidator
                 $"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})."));
         }
 
+        if (h.TriggerTokens is not null || h.MinTokens is not null)
+        {
+            issues.Add(new ValidationIssue(Warning, "unused_history_keys", "history",
+                "history.triggerTokens and history.minTokens no longer do anything: trims are made only near the model's window.",
+                "Remove them from the file."));
+        }
+
         var c = h.Compact;
         if (c.TailTurns < 1 || c.TailTokens < 1 || c.ReserveTokens < 0)
         {

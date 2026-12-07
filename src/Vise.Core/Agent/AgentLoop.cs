@@ -233,7 +233,6 @@ public sealed class AgentLoop(
                 }
             }
 
-            trimmer?.Priced(u, reply.CostUsd);
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
                 reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
             Keep(new ChatMessage(ChatRole.Assistant, reply.Content));

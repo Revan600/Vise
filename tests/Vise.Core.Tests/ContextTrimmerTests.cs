@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Conversation;
-using Vise.Abstractions.Models;
 using Vise.Core.Agent;
 
 namespace Vise.Core.Tests;
@@ -10,8 +9,8 @@ public sealed class ContextTrimmerTests
     private static readonly HashSet<string> ReadOnly = ["read", "grep"];
     private static readonly string Big = new('x', 4000);
 
-    // Trigger 1000 tokens, keep 1000 tokens of results; at about one token per char of the conversation.
-    private static ContextTrimmer Trimmer(long min = 1) => new(new TrimSettings(1000, 1000, min, Price: true), ReadOnly.Contains);
+    // Keep 1000 tokens of results and a window of 21,000: trims start at 20,000 and must free 500.
+    private static ContextTrimmer Trimmer() => new(new TrimSettings(KeepTokens: 1000, WindowTokens: 21_000), ReadOnly.Contains);
 
     private static ToolUseBlock Call(string id, string tool, string path) => new(id, tool, new JsonObject { ["path"] = path });
 
@@ -31,11 +30,12 @@ public sealed class ContextTrimmerTests
         messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().Single(r => r.ToolUseId == id).Content;
 
     [Fact]
-    public void Below_the_trigger_nothing_changes()
+    public void Away_from_the_window_nothing_changes()
     {
         var messages = Conversation((Call("1", "read", "a.cs"), Big), (Call("2", "read", "b.cs"), Big));
 
-        Assert.Null(Trimmer().Trim(messages, 999, 0));
+        Assert.Null(Trimmer().Trim(messages, 19_999, 0));
+        Assert.Null(new ContextTrimmer(new TrimSettings(KeepTokens: 1000), ReadOnly.Contains).Trim(messages, 900_000, 0));
         Assert.Equal(Big, Result(messages, "1"));
     }
 
@@ -54,7 +54,7 @@ public sealed class ContextTrimmerTests
 
         Assert.Equal(2, outcome.Results);
         Assert.True(outcome.FreedTokens > 0);
-        Assert.StartsWith("trimmed 2 old tool result(s)", outcome.Text, StringComparison.Ordinal);
+        Assert.Equal("trimmed near the window: 20000 of 21000 tokens; trimmed 2 old tool result(s) at 20000 prompt tokens, about " + outcome.FreedTokens + " tokens freed", outcome.Text);
         Assert.StartsWith("[result elided to save context: read {\"path\":\"a.cs\"}; it was 4000 chars.", Result(messages, "1"), StringComparison.Ordinal);
         Assert.Equal(Big, Result(messages, "2"));
         Assert.Equal("[run_tests output shortened to save context; it was 4063 chars; its verdict lines:]\nRESULT: fail - 1 failed\n[FAIL] DiscountTests.Ten: expected 0.1",
@@ -81,29 +81,6 @@ public sealed class ContextTrimmerTests
         Assert.StartsWith("[result elided", Result(messages, "2"), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void When_much_of_a_trim_comes_back_the_trigger_doubles()
-    {
-        var trimmer = Trimmer();
-        var messages = Conversation((Call("1", "read", "a.cs"), Big), (Call("2", "read", "b.cs"), Big));
-        trimmer.Trim(messages, 20_000, 0);
-        trimmer.Called(Call("3", "read", "a.cs"));
-
-        var outcome = trimmer.Trim(messages, 1500, 0)!;
-
-        Assert.Equal(0, outcome.Results);
-        Assert.Equal("trim trigger raised from 1000 to 2000 tokens: 1 of 1 trimmed results were fetched again", outcome.Note);
-    }
-
-    [Fact]
-    public void A_trim_that_frees_less_than_the_least_is_not_made()
-    {
-        var messages = Conversation((Call("1", "read", "a.cs"), Big), (Call("2", "read", "b.cs"), Big));
-
-        Assert.Null(Trimmer(min: 50_000).Trim(messages, 60_000, 0));
-        Assert.Equal(Big, Result(messages, "1"));
-    }
-
     // Like a long run before its first trim: 100k chars of old reads would go, 140k after them (an edit result and the
     // newest read) would be sent anew; at about one token per char.
     private static List<ChatMessage> OldReadsBeforeAnEdit() => Conversation(
@@ -114,73 +91,23 @@ public sealed class ContextTrimmerTests
         (Call("5", "edit", "a.cs"), new string('e', 35_000)),
         (Call("6", "read", "e.cs"), new string('f', 105_000)));
 
-    // Three replies billed at these USD per million: new input, cache read, output.
-    private static ContextTrimmer Priced(double miss, double cache, long window = 0, Func<long>? modelWindow = null)
-    {
-        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1, window, Price: true), ReadOnly.Contains, modelWindow);
-        foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
-        {
-            trimmer.Priced(u, (u.Input * miss + u.CacheRead * cache + u.Output * 0.3) / 1e6);
-        }
-
-        return trimmer;
-    }
-
-    // The step of the first trim over 60 looks at the same prompt, or 0.
-    private static int FirstTrim(ContextTrimmer trimmer, List<ChatMessage> messages)
-    {
-        for (var step = 1; step <= 60; step++)
-        {
-            if (trimmer.Trim(messages, 240_000, 0) is { Results: > 0 })
-            {
-                return step;
-            }
-        }
-
-        return 0;
-    }
-
     [Fact]
-    public void With_cache_reads_fifty_times_cheaper_old_results_stay_while_the_cache_carries_them_for_less_than_a_resend()
+    public void Near_the_window_old_reads_go_and_edits_and_the_newest_read_stay()
     {
         var messages = OldReadsBeforeAnEdit();
 
-        Assert.Equal(0, FirstTrim(Priced(0.075, 0.0015), messages));
-        Assert.Equal(new string('a', 25_000), Result(messages, "1"));
-    }
-
-    [Fact]
-    public void With_cache_reads_ten_times_cheaper_old_results_go_once_the_cache_has_cost_more_than_a_resend()
-    {
-        var messages = OldReadsBeforeAnEdit();
-
-        // Each look the cache carries about 100k trimmable tokens; the resend is 140k tokens at 9 cached prices.
-        var step = FirstTrim(Priced(0.015, 0.0015), messages);
-
-        Assert.InRange(step, 15, 25);
-        Assert.StartsWith("[result elided", Result(messages, "1"), StringComparison.Ordinal);
-        Assert.Equal(new string('e', 35_000), Result(messages, "5"));
-    }
-
-    [Fact]
-    public void Near_the_window_old_results_go_whatever_the_price()
-    {
-        var messages = OldReadsBeforeAnEdit();
-
-        var outcome = Priced(0.075, 0.0015, window: 241_000).Trim(messages, 240_000, 0)!;
+        var outcome = new ContextTrimmer(new TrimSettings(KeepTokens: 1000, WindowTokens: 241_000), ReadOnly.Contains).Trim(messages, 240_000, 0)!;
 
         Assert.Equal(4, outcome.Results);
         Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
+        Assert.Equal(new string('e', 35_000), Result(messages, "5"));
+        Assert.Equal(new string('f', 105_000), Result(messages, "6"));
     }
 
     [Fact]
-    public void Without_price_trimming_only_the_window_trims_whatever_the_prices_and_the_trigger_say()
+    public void Only_the_window_starts_a_trim_however_long_the_prompt_stays_below_it()
     {
-        var trimmer = new ContextTrimmer(new TrimSettings(1000, 1000, 1), ReadOnly.Contains, () => 300_000);
-        foreach (var u in new[] { new TokenUsage(1000, 0, 0, 100, 0), new TokenUsage(100, 20_000, 0, 200, 0), new TokenUsage(300, 50_000, 0, 50, 0) })
-        {
-            trimmer.Priced(u, (u.Input * 0.015 + u.CacheRead * 0.0015 + u.Output * 0.3) / 1e6);
-        }
+        var trimmer = new ContextTrimmer(new TrimSettings(KeepTokens: 1000), ReadOnly.Contains, () => 300_000);
 
         var messages = OldReadsBeforeAnEdit();
         for (var look = 0; look < 60; look++)
@@ -251,7 +178,7 @@ public sealed class ContextTrimmerTests
     public void A_refused_prompt_loses_old_results_then_the_end_of_the_newest_and_the_named_window_stays()
     {
         // 240,000 characters at 60,000 tokens: the old reads free 25,000, the edit stays, the newest read gives the rest.
-        var trimmer = Trimmer();
+        var trimmer = new ContextTrimmer(new TrimSettings(KeepTokens: 1000), ReadOnly.Contains);
         var messages = OldReadsBeforeAnEdit();
 
         var outcome = trimmer.Fit(messages, 60_000, 0, 20_000, 30_000)!;
@@ -278,7 +205,7 @@ public sealed class ContextTrimmerTests
     public void The_model_window_is_asked_at_every_look_and_the_smaller_of_it_and_the_project_limit_holds()
     {
         long model = 0;
-        var trimmer = Priced(0.075, 0.0015, window: 500_000, modelWindow: () => model);
+        var trimmer = new ContextTrimmer(new TrimSettings(KeepTokens: 1000, WindowTokens: 500_000), ReadOnly.Contains, () => model);
         Assert.Equal(500_000, trimmer.Window());
 
         model = 241_000;
@@ -287,7 +214,7 @@ public sealed class ContextTrimmerTests
 
         Assert.Equal(241_000, trimmer.Window());
         Assert.Contains("trimmed near the window: 240000 of 241000 tokens", outcome.Note, StringComparison.Ordinal);
-        Assert.Equal(241_000, Priced(0.075, 0.0015, modelWindow: () => 241_000).Window());
+        Assert.Equal(241_000, new ContextTrimmer(new TrimSettings(KeepTokens: 1000), ReadOnly.Contains, () => 241_000).Window());
     }
 
     [Fact]
@@ -301,24 +228,5 @@ public sealed class ContextTrimmerTests
             small.WindowProblem("local"));
         Assert.Null(enough.WindowProblem("local"));
         Assert.Null(unknown.WindowProblem("local"));
-    }
-
-    [Fact]
-    public void The_first_look_with_known_prices_says_what_a_cached_token_costs()
-    {
-        var outcome = Priced(0.075, 0.0015).Trim(Conversation((Call("1", "read", "a.cs"), "short")), 10, 0)!;
-
-        Assert.Equal(0, outcome.Results);
-        Assert.Equal("trimming by price: a cached prompt token costs 1/50 of a new one, fitted from 3 replies", outcome.Note);
-    }
-
-    [Fact]
-    public void Replies_without_a_cost_leave_trimming_to_the_trigger()
-    {
-        var trimmer = Trimmer();
-        trimmer.Priced(new TokenUsage(100, 20_000, 0, 200, 0), null);
-        var messages = OldReadsBeforeAnEdit();
-
-        Assert.Equal(4, trimmer.Trim(messages, 240_000, 0)!.Results);
     }
 }

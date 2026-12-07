@@ -231,7 +231,8 @@ public class AgentLoopTests
             Calls(new ToolUseBlock("3", "look", new JsonObject { ["path"] = "a" })),
             Says("done"));
         var journal = new Journal();
-        var trimmer = trims ? new ContextTrimmer(new TrimSettings(1000, 1000, Price: true), _ => true) : null;
+        // The second reply's 5000 prompt tokens reach a 6000 window less the 1000 kept.
+        var trimmer = trims ? new ContextTrimmer(new TrimSettings(KeepTokens: 1000, WindowTokens: 6000), _ => true) : null;
 
         await new AgentLoop(model, new Tools(read), journal, TimeProvider.System, trimmer: trimmer).RunAsync("sys", "task", TestContext.Current.CancellationToken);
 

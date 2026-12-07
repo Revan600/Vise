@@ -45,19 +45,19 @@ public sealed record ToolsConfig
     public List<string> Disable { get; set; } = [];
 }
 
-/// <summary>How a long run keeps its prompt in bounds: old results of read-only calls become stubs.</summary>
+/// <summary>How a long run keeps its prompt within the model's window: compaction, and old results of read-only calls made stubs.</summary>
 public sealed record HistoryConfig
 {
-    /// <summary>When old tool results become stubs: only to fit the model's window (the default), also to save money, or off.</summary>
+    /// <summary>When old tool results become stubs: only to fit the model's window (the default), or off.</summary>
     public HistoryTrim Trim { get; set; } = HistoryTrim.Window;
 
-    /// <summary>The prompt size that starts a trim while the replies carry no prices; with prices, a trim is made when it pays.</summary>
-    public long TriggerTokens { get; set; } = 180_000;
+    /// <summary>No longer used (trimming at a prompt size was removed); read so that older files still load.</summary>
+    public long? TriggerTokens { get; set; }
 
     public long KeepTokens { get; set; } = 40_000;
 
-    /// <summary>The least a trim must free while trimming by the trigger; 0 is half the trigger.</summary>
-    public long MinTokens { get; set; }
+    /// <summary>No longer used (trimming at a prompt size was removed); read so that older files still load.</summary>
+    public long? MinTokens { get; set; }
 
     /// <summary>The model's context window in tokens: within <see cref="KeepTokens"/> of it a trim is made whatever it costs; 0 unknown.</summary>
     public long WindowTokens { get; set; }

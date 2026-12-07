@@ -25,12 +25,11 @@ public sealed class RunControlsTests
     }
 
     [Theory]
-    [InlineData("\"window\"", false, false)]
-    [InlineData("\"Price\"", false, true)]
-    [InlineData("\"off\"", true, false)]
-    [InlineData("true", false, false)]
-    [InlineData("false", true, false)]
-    public void Each_trim_mode_reads_from_the_file_and_gives_its_settings(string value, bool none, bool price)
+    [InlineData("\"window\"", false)]
+    [InlineData("\"Off\"", true)]
+    [InlineData("true", false)]
+    [InlineData("false", true)]
+    public void Each_trim_mode_reads_from_the_file_and_gives_its_settings(string value, bool none)
     {
         using var project = new TempWorkspace();
         var vise = Path.Combine(project.Root, ".vise");
@@ -40,7 +39,6 @@ public sealed class RunControlsTests
         var trim = RunControls.Trim(ProjectConfigLoader.Load(vise));
 
         Assert.Equal(none, trim is null);
-        Assert.Equal(price, trim?.Price ?? false);
     }
 
     [Fact]
@@ -55,15 +53,30 @@ public sealed class RunControlsTests
         Assert.Equal(new Vise.Core.Agent.CompactionSettings(2, 30_000, 30_000, true), RunControls.Compact(ProjectConfigLoader.Load(vise)));
     }
 
-    [Fact]
-    public void Trimming_is_by_the_window_unless_the_file_says_otherwise_and_an_unknown_mode_is_refused()
+    [Theory]
+    [InlineData("sometimes")]
+    [InlineData("price")]
+    public void Trimming_is_by_the_window_unless_the_file_says_otherwise_and_an_unknown_mode_is_refused(string mode)
     {
         using var project = new TempWorkspace();
         var vise = Path.Combine(project.Root, ".vise");
         Directory.CreateDirectory(vise);
-        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "trim": "sometimes" } }""");
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), $$"""{ "history": { "trim": "{{mode}}" } }""");
 
         Assert.Equal(HistoryTrim.Window, new ProjectConfig().History.Trim);
-        Assert.Contains("history.trim is 'sometimes'; it is one of window, price, off", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(vise)).Message);
+        Assert.Contains($"history.trim is '{mode}'; it is one of window, off", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(vise)).Message);
+    }
+
+    [Fact]
+    public void Keys_of_the_removed_trims_still_load_and_do_nothing()
+    {
+        using var project = new TempWorkspace();
+        var vise = Path.Combine(project.Root, ".vise");
+        Directory.CreateDirectory(vise);
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "triggerTokens": 180000, "minTokens": 0, "keepTokens": 30000 } }""");
+
+        var trim = RunControls.Trim(ProjectConfigLoader.Load(vise));
+
+        Assert.Equal(new Vise.Core.Agent.TrimSettings(30_000, 0), trim);
     }
 }
