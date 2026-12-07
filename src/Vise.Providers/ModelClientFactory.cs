@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Vise.Abstractions.Models;
 using Vise.Config.Providers;
 using Vise.Providers.Http;
@@ -8,7 +9,11 @@ using Vise.Providers.Wire;
 namespace Vise.Providers;
 
 /// <param name="rateDir">Where the rate ledgers of providers with limits live; null leaves requests unpaced.</param>
-public sealed class ModelClientFactory(HttpClient http, RetryPolicy policy, Action<string> warn, string? rateDir = null, TimeProvider? time = null)
+/// <param name="pool">Its <c>switchAfter</c> is also how many failures in a row end a conversation's hold on one upstream.</param>
+/// <param name="note">Where a conversation's moves between upstreams are told; null tells them as warnings.</param>
+public sealed class ModelClientFactory(
+    HttpClient http, RetryPolicy policy, Action<string> warn, string? rateDir = null, TimeProvider? time = null, PoolSettings? pool = null,
+    Action<string>? note = null)
 {
     public IModelClient Create(ProviderSettings settings, string apiKey)
     {
@@ -18,7 +23,14 @@ public sealed class ModelClientFactory(HttpClient http, RetryPolicy policy, Acti
             ProviderApi.OpenAi => new OpenAiWireFormat(),
             _ => throw new NotSupportedException(settings.Api.ToString()),
         };
-        IModelClient client = new ProviderModelClient(settings, apiKey, wire, new ProviderHttp(http, policy, Task.Delay, warn), new PriceTableCost(settings.Price));
+        var held = policy with { GiveUpAfter = (pool ?? new PoolSettings()).SwitchAfter };
+        IModelClient Client(ProviderSettings s, bool single) =>
+            new ProviderModelClient(s, apiKey, wire, new ProviderHttp(http, single ? held : policy, Task.Delay, warn), new PriceTableCost(s.Price));
+
+        // An order of several upstreams is where a fallback can lose the prompt cache.
+        IModelClient client = settings.Routing?["order"] is JsonArray { Count: > 1 }
+            ? new StickyUpstream(settings, Client, note ?? warn)
+            : Client(settings, false);
         if (rateDir is null)
         {
             return client;
