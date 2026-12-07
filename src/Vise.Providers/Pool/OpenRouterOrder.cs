@@ -14,7 +14,8 @@ namespace Vise.Providers.Pool;
 /// <c>profile.cacheRead</c> x cache-read price + <c>profile.input</c> x input price + <c>profile.output</c> x output price
 /// (the millions of tokens of a typical run, which only the user knows), and the first <c>take</c> become
 /// <c>routing.order</c>. OpenRouter's own price sort weighs input and output only, while most of an agent's prompt is
-/// cache reads. Without the network the cached order, else the written one, stays.
+/// cache reads. With <c>by</c> throughput or latency, the fastest of those within <c>priceSlack</c> of the cheapest run
+/// lead, by OpenRouter's median of the last 30 minutes. Without the network the cached order, else the written one, stays.
 /// </summary>
 public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvider time, Action<string> note)
 {
@@ -22,6 +23,12 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
     private const byte Version = 1;
     private const double PerMillion = 1_000_000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    private const string Cost = "cost";
+    private const string Throughput = "throughput";
+    private const string Latency = "latency";
+
+    // An upstream's run cost by the profile and its median speed over the last 30 minutes, where OpenRouter tells it.
+    private readonly record struct Ranked(double Run, string Tag, double? Throughput, double? Latency);
 
     /// <param name="apiKey">The provider's key: OpenRouter tells the endpoints' speed (throughput, latency) only to a caller with one.</param>
     public async Task<ProviderSettings> ApplyAsync(ProviderSettings settings, CancellationToken cancellationToken, string? apiKey = null)
@@ -39,6 +46,15 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         // run reads them; the saved order serves when the network does not.
         var refresh = TimeSpan.FromHours(Number(auto["refreshHours"]) ?? 0);
         var take = (int)(Number(auto["take"]) ?? 10);
+        var by = auto["by"]?.ToString() ?? Cost;
+        if (by is not (Cost or Throughput or Latency))
+        {
+            throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder.by is '{by}'; known: {Cost}, {Throughput}, {Latency}");
+        }
+
+        // What price a faster upstream may ask is the user's to say: a fraction over the cheapest run.
+        var slack = by == Cost ? 0d : Number(auto["priceSlack"]) is double given && given >= 0 ? given
+            : throw new Config.ConfigException($"provider '{settings.Name}': routing.autoOrder.by {by} needs priceSlack, how much more than the cheapest run a faster upstream may cost (0.2: a fifth)");
         // One order per model and what ranks it: another profile, routing or take is another order.
         var inputs = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
             settings.Routing.ToJsonString())))[..12];
@@ -50,12 +66,13 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         {
             try
             {
-                var ranked = await RankAsync(settings, routing, profile, apiKey, cancellationToken);
+                var ranked = Prefer(await RankAsync(settings, routing, profile, apiKey, cancellationToken), by, slack);
                 if (ranked.Count > 0)
                 {
                     order = [.. ranked.Take(take).Select(r => r.Tag)];
                     Write(file, order);
-                    note($"openrouter order for {settings.Model}: {string.Join(" > ", ranked.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Tag} ${r.Run:0.####}")))}");
+                    var how = by == Cost ? "" : string.Create(CultureInfo.InvariantCulture, $" by {by} within {slack:0.##} over the cheapest run");
+                    note($"openrouter order for {settings.Model}{how}: {string.Join(" > ", ranked.Take(5).Select(r => Describe(r, by)))}");
                 }
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException
@@ -74,7 +91,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         return settings with { Routing = routing };
     }
 
-    private async Task<List<(double Run, string Tag)>> RankAsync(
+    private async Task<List<Ranked>> RankAsync(
         ProviderSettings settings, JsonObject routing, JsonObject profile, string? apiKey, CancellationToken cancellationToken)
     {
         var origin = new Uri(settings.Url).GetLeftPart(UriPartial.Authority);
@@ -97,7 +114,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         // OpenRouter's own blacklist: an upstream by its slug ("tenstorrent") or one variant of it ("tenstorrent/fp8").
         var ignored = (routing["ignore"] as JsonArray)?.Select(i => i?.ToString() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
-        var ranked = new List<(double, string)>();
+        var ranked = new List<Ranked>();
         foreach (var endpoint in endpoints.OfType<JsonObject>())
         {
             var tag = endpoint["tag"]?.ToString();
@@ -118,10 +135,39 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             }
 
             // Without a cache price every read costs the full input price.
-            ranked.Add((cacheWeight * (cacheRead > 0 ? cacheRead : input) + inputWeight * input + outputWeight * output, tag));
+            ranked.Add(new Ranked(cacheWeight * (cacheRead > 0 ? cacheRead : input) + inputWeight * input + outputWeight * output, tag,
+                Number(endpoint["throughput_last_30m"]?["p50"]), Number(endpoint["latency_last_30m"]?["p50"])));
         }
 
-        return [.. ranked.OrderBy(r => r.Item1)];
+        return [.. ranked.OrderBy(r => r.Run)];
+    }
+
+    // The fastest of the upstreams within the slack of the cheapest run, then the rest by price; one whose speed OpenRouter
+    // does not tell comes after those whose speed it does.
+    private static List<Ranked> Prefer(List<Ranked> byCost, string by, double slack)
+    {
+        if (by == Cost || byCost.Count == 0)
+        {
+            return byCost;
+        }
+
+        var limit = byCost[0].Run * (1 + slack);
+        var within = byCost.Where(r => r.Run <= limit);
+        var fastest = by == Throughput
+            ? within.OrderBy(r => r.Throughput is null).ThenByDescending(r => r.Throughput ?? 0).ThenBy(r => r.Run)
+            : within.OrderBy(r => r.Latency is null).ThenBy(r => r.Latency ?? 0).ThenBy(r => r.Run);
+        return [.. fastest, .. byCost.Where(r => r.Run > limit)];
+    }
+
+    private static string Describe(Ranked r, string by)
+    {
+        var price = string.Create(CultureInfo.InvariantCulture, $"{r.Tag} ${r.Run:0.####}");
+        return by switch
+        {
+            Throughput => price + (r.Throughput is { } t ? string.Create(CultureInfo.InvariantCulture, $" {t:0} tok/s") : " speed unknown"),
+            Latency => price + (r.Latency is { } l ? string.Create(CultureInfo.InvariantCulture, $" {l:0} ms") : " latency unknown"),
+            _ => price,
+        };
     }
 
     // A number written either way (10 or 10.0), as JSON from a file or built in code.
