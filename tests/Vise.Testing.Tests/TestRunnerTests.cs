@@ -57,6 +57,21 @@ public sealed class TestRunnerTests : IDisposable
     private TestRunner Runner(ProjectConfig config, IEnvironment environment) => new(config, environment, Path.Combine(logs.Root, "results"));
 
     [Fact]
+    public async Task A_command_that_fails_before_any_test_gives_its_own_last_line_as_the_reason()
+    {
+        var environment = new FakeEnvironment(logs, (1, CommandEnd.Exited, "sending the work\r\nRESULT: error (no test class Plan.Probe under tests/)\r\n\r\n"));
+        var silent = new FakeEnvironment(logs, (1, CommandEnd.Exited, ""));
+
+        var run = await Runner(Config(withBuild: false), environment).RunAsync(new Dictionary<string, byte[]?>(), ["Plan.Probe"], build: true, Token);
+        var bare = await Runner(Config(withBuild: false), silent).RunAsync(new Dictionary<string, byte[]?>(), ["A"], build: true, Token);
+
+        Assert.Equal(TestRunState.Error, run.State);
+        Assert.Equal("the test command exited with 1 and its results name no failing test; its last line: RESULT: error (no test class Plan.Probe under tests/)",
+            run.Reason);
+        Assert.Equal("the test command exited with 1 and its results name no failing test", bare.Reason);
+    }
+
+    [Fact]
     public async Task Selected_tests_become_the_project_selection()
     {
         var environment = new FakeEnvironment(logs, (0, CommandEnd.Exited, ""), (0, CommandEnd.Exited, "PASS A\nPASS B\n"));

@@ -101,7 +101,8 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
 
         if (last.ExitCode != 0)
         {
-            return new TestRun(TestRunState.Error, outcomes, last, $"the test command exited with {last.ExitCode} and its results name no failing test");
+            return new TestRun(TestRunState.Error, outcomes, last,
+                $"the test command exited with {last.ExitCode} and its results name no failing test{LastWord(last)}");
         }
 
         // Results read from files or lines that name no test at all are no proof of a pass: the path, the format or the selection is wrong.
@@ -122,6 +123,14 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
 
         var items = string.Join(selection.Separator, names.Select(n => selection.Item.Replace("{name}", n, StringComparison.Ordinal)));
         return selection.Format.Replace("{items}", items, StringComparison.Ordinal);
+    }
+
+    // A command that fails before any test usually says why in its last line ("no test class X"): it leads the answer, so
+    // the agent need not read the output to learn it.
+    private static string LastWord(CommandResult command)
+    {
+        var line = command.Tail.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+        return line is null ? "" : $"; its last line: {(line.Length <= TestRunText.MaxMessageChars ? line : line[..TestRunText.MaxMessageChars] + "...")}";
     }
 
     private static string Ended(CommandResult command, string what) => command.End switch
