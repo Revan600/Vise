@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** The fixed "now" of the fixture: local noon, so "today" never crosses midnight. */
-export const NOW = new Date(2026, 11, 6, 12, 0, 0);
+/** Tomorrow's local noon: "today" never crosses midnight, and fixture runs always start after the test process. */
+const tomorrow = new Date(Date.now() + 86_400_000);
+export const NOW = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 12, 0, 0);
 
 export const close = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
