@@ -11,6 +11,7 @@ using Vise.Prompts;
 using Vise.Review;
 using Vise.Tools.Files;
 using Vise.Testing;
+using Vise.Testing.Gates;
 
 namespace Vise.Cli.Running;
 
@@ -95,7 +96,8 @@ internal static class ImplementRun
         var code = opened.Code;
         var testRuns = new TestRunMemory();
         var classes = new TestClassNames(code, [.. (config.Tests?.Files ?? []).Select(Glob.ToRegex)]);
-        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns, classes.Refusal));
+        var assertions = config.Gates.Contains(TestChangesGate.GateName) && config.Tests is { } testConfig ? new AssertionChanges(session, testConfig) : null;
+        var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns, classes.Refusal), assertions);
         var prompts = new ProjectPrompts(project, config, runner);
         var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
 
@@ -118,7 +120,7 @@ internal static class ImplementRun
         var brief = request.Brief is null ? null : prompts.Brief(request.Brief);
         var doNotTouchBrief = brief ?? history[0].Content.OfType<TextBlock>().FirstOrDefault()?.Text ?? "";
         var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
-            new DoNotTouchGate(doNotTouchBrief, session, code), testRuns);
+            new DoNotTouchGate(doNotTouchBrief, session, code), testRuns, assertions);
         var task = !request.Continuing ? brief!
             : brief is null ? Resume()
             : history.Count > 0 ? Rework(brief)

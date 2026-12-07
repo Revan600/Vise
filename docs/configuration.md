@@ -41,7 +41,7 @@ to validate everything before a run.
 | `tests.results.format` | `exit-code` | `exit-code`, `lines` (with `passPattern`, `failPattern`), `junit`, `trx` or `xunit` (with `files`, a glob of the result files). |
 | `tests.files` | `[]` | Globs of test files: changes to them go through the `test-changes` gate. |
 | `tests.baseCheck` | `true` | Before the first step, run the tests the brief names on the base, so failures that were there before are known. |
-| `tests.assertionPattern`, `skipPattern`, `oppositePairs` | | What an assertion, a turned-off test and an inverted expectation look like. |
+| `tests.assertionPattern`, `skipPattern`, `oppositePairs` | | What an assertion, a turned-off test and an inverted expectation look like. With the `test-changes` gate, a write that inverts an expectation says so in its answer at once; the gate then needs only the explanation. |
 | `gates` | `red-tests`, `full-run`, `test-changes`, `do-not-touch`, `review` | What a done report must pass, in order. |
 | `review.provider` | | The reviewer's provider; none means the work ends unreviewed. `rounds` (3): rounds before it ends blocked. `pack` (`true`): facts the harness collects for the reviewer. |
 | `trees` | `{}` | Reference trees, name to folder (`~` and relative folders allowed): sources the agent may search and read but not change. |

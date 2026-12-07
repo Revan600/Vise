@@ -6,6 +6,7 @@ using Vise.CodeIntel.Text;
 using Vise.Config.Project;
 using Vise.Core.Agent;
 using Vise.Testing;
+using Vise.Testing.Gates;
 using Vise.Tools.Edit;
 using Vise.Tools.Files;
 using Vise.Tools.History;
@@ -40,8 +41,13 @@ internal static class ToolSets
         [.. Configured(c, [.. Reading(c), new ChangesTool(work)]), .. c.Project("review", BuiltIn(c))];
 
     /// <param name="runTests">The project's tests, when it has them.</param>
-    public static ITool[] Implement(ToolContext c, IWorkChanges work, ITool? runTests = null) =>
-        [.. Configured(c, [.. Implementing(c, work), .. runTests is null ? [] : new[] { runTests }]), .. c.Project("implement", BuiltIn(c))];
+    /// <param name="assertions">The test-changes check's view of the tests, when it runs: the tools that write files tell of inversions.</param>
+    public static ITool[] Implement(ToolContext c, IWorkChanges work, ITool? runTests = null, AssertionChanges? assertions = null) =>
+        [.. Configured(c, [.. Implementing(c, work).Select(t => Noticing(t, assertions)), .. runTests is null ? [] : new[] { runTests }]),
+            .. c.Project("implement", BuiltIn(c))];
+
+    private static ITool Noticing(ITool tool, AssertionChanges? assertions) =>
+        assertions is not null && tool.Access == ToolAccess.Write ? new FlipNoticeTool(tool, assertions) : tool;
 
     /// <summary>The reminder to batch calls of the tools that take several targets, when the project asks for it.</summary>
     public static BatchNudge? Nudge(ProjectConfig config) => config.Prompts.BatchNudge
