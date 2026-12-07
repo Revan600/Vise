@@ -108,6 +108,21 @@ public sealed class StickyUpstreamTests
     }
 
     [Fact]
+    public async Task An_order_written_in_capitals_still_names_the_answerer()
+    {
+        replies.Enqueue(Served("Pareto Inference"));
+        replies.Enqueue(Served("Pareto Inference"));
+        var settings = Provider();
+        settings.Routing!["order"] = new JsonArray("Tenstorrent/fp8", "Pareto-Inference/fp8");
+        var client = new StickyUpstream(settings, (s, single) => new Upstream(this, s, single), notes.Add);
+
+        await client.SendAsync(Request, Token);
+        await client.SendAsync(Request, Token);
+
+        Assert.Equal("Pareto-Inference/fp8 | False | True", sent[1]);
+    }
+
+    [Fact]
     public async Task An_answerer_not_in_the_order_leaves_the_written_routing()
     {
         replies.Enqueue(Served("Elsewhere"));

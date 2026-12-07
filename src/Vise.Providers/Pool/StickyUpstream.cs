@@ -131,6 +131,6 @@ internal sealed class StickyUpstream(ProviderSettings settings, Func<ProviderSet
     {
         var slug = servedBy.Trim().ToLowerInvariant().Replace(' ', '-');
         return (settings.Routing?["order"] as JsonArray)?.Select(t => t?.ToString())
-            .FirstOrDefault(t => t is not null && t.Split('/')[0] == slug);
+            .FirstOrDefault(t => t is not null && string.Equals(t.Split('/')[0], slug, StringComparison.OrdinalIgnoreCase));
     }
 }
