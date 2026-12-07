@@ -21,6 +21,10 @@ public static partial class ProviderHeaders
                 ..Math.Clamp(m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 16, 1, 64)],
         });
 
+    /// <summary>Whether a header carries the key (<c>Authorization</c>, <c>x-api-key</c>): those come from the key, never from <c>headers</c>.</summary>
+    public static bool IsKey(string name) =>
+        name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A session's id: the same for every run of the session (it is made from the session's folder), unlike any other's.</summary>
     public static string SessionId(string sessionDirectory) =>
         "vise-" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(sessionDirectory))))[..12];

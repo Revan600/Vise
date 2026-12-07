@@ -27,7 +27,11 @@ internal sealed class ProviderModelClient(
             wire.Authenticate(message, apiKey, settings);
             foreach (var (name, value) in settings.Headers ?? [])
             {
-                message.Headers.TryAddWithoutValidation(name, ProviderHeaders.Expand(value, session));
+                // The key's headers are Vise's own: the file cannot replace them or send a second value.
+                if (!ProviderHeaders.IsKey(name))
+                {
+                    message.Headers.TryAddWithoutValidation(name, ProviderHeaders.Expand(value, session));
+                }
             }
 
             return message;

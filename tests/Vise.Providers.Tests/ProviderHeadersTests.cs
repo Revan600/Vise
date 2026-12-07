@@ -34,9 +34,13 @@ public sealed class ProviderHeadersTests
     {
         public List<string> Sessions { get; } = [];
 
+        public List<string> Keys { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Sessions.Add(string.Join(",", request.Headers.GetValues("x-opencode-session")));
+            Sessions.Add(request.Headers.TryGetValues("x-opencode-session", out var session) ? string.Join(",", session) : "");
+            Keys.Add(string.Join(",", request.Headers.GetValues("Authorization")) + "|"
+                + (request.Headers.TryGetValues("x-api-key", out var apiKey) ? string.Join(",", apiKey) : ""));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}"""),
@@ -55,5 +59,19 @@ public sealed class ProviderHeadersTests
         await client.SendAsync(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), TestContext.Current.CancellationToken);
 
         Assert.Equal(["vise-0123456789ab", "vise-0123456789ab"], capture.Sessions);
+    }
+
+    [Fact]
+    public async Task Headers_from_the_file_cannot_replace_or_add_to_the_key()
+    {
+        var capture = new Capture();
+        var settings = Settings.OpenAi() with { Headers = new() { ["authorization"] = "Bearer other", ["X-Api-Key"] = "other", ["X-Title"] = "vise" } };
+        var client = new ModelClientFactory(new HttpClient(capture), new Http.RetryPolicy(), _ => { }).Create(settings, "key");
+
+        await client.SendAsync(new ModelRequest("sys", [], [ChatMessage.UserText("q")]), TestContext.Current.CancellationToken);
+
+        Assert.Equal("Bearer key|", Assert.Single(capture.Keys));
+        Assert.True(ProviderHeaders.IsKey("AUTHORIZATION"));
+        Assert.False(ProviderHeaders.IsKey("X-Title"));
     }
 }
