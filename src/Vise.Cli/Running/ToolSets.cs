@@ -84,7 +84,7 @@ internal static class ToolSets
     [
         // What is at a place (lines, a definition, a section, an outline) and where things are (text, names, writes): read and grep do all of it.
         new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files, c.Trees),
-        new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision),
+        new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Vcs, c.Revision, WorkSessions.Diffs),
     ];
 
     private static ITool[] Implementing(ToolContext c, IWorkChanges work) =>

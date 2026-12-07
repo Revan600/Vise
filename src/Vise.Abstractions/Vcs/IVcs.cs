@@ -11,6 +11,11 @@ public sealed record LogEntry(string Revision, string Date, string Author, strin
 /// <param name="Files">Changed paths, each with its status letter (A, M, D, R) and, when known, lines added and removed.</param>
 public sealed record CommitInfo(string Revision, string Date, string Author, string Message, IReadOnlyList<string> Files);
 
+/// <summary>A file as a commit's first parent had it (under its old path when the commit renamed it) and as the commit left it.</summary>
+/// <param name="Before">Null when the parent did not have the file.</param>
+/// <param name="After">Null when the commit deleted it.</param>
+public sealed record CommitFile(byte[]? Before, byte[]? After);
+
 /// <summary>The version control system of a project, through the few operations Vise needs.</summary>
 public interface IVcs
 {
@@ -50,6 +55,9 @@ public interface IVcs
     Task<IReadOnlyList<LogEntry>> LogAsync(string revision, string? path, string? messagePattern, string? changedText, int limit, CancellationToken cancellationToken);
 
     Task<CommitInfo> CommitAsync(string revision, CancellationToken cancellationToken);
+
+    /// <summary>How a commit changed one file, against its first parent as <see cref="CommitAsync"/> lists it; null when it did not.</summary>
+    Task<CommitFile?> CommitFileAsync(string revision, string path, CancellationToken cancellationToken);
 
     /// <summary>Branches, remote ones included, whose history has the commit.</summary>
     Task<IReadOnlyList<string>> BranchesWithAsync(string revision, CancellationToken cancellationToken);

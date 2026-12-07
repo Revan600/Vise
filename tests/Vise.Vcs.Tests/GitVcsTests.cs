@@ -190,6 +190,37 @@ public sealed class GitVcsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_commit_file_comes_from_both_sides_of_a_rename_and_is_null_where_one_side_lacks_it()
+    {
+        var lines = string.Concat(Enumerable.Range(1, 10).Select(i => $"rate {i}\n"));
+        repo.Write("moved.txt", lines);
+        repo.Commit();
+        repo.Git("mv", "moved.txt", "renamed.txt");
+        repo.Write("renamed.txt", lines.Replace("rate 5\n", "rate 50\n", StringComparison.Ordinal));
+        repo.Write("added.txt", "new\n");
+        File.Delete(Path.Combine(repo.Root, "keep.txt"));
+        repo.Commit();
+        var vcs = new GitVcs(repo.Root);
+        var root = repo.Git("rev-list", "--max-parents=0", "HEAD").Trim();
+
+        var renamed = await vcs.CommitFileAsync("HEAD", "renamed.txt", Token);
+        var added = await vcs.CommitFileAsync("HEAD", "added.txt", Token);
+        var deleted = await vcs.CommitFileAsync("HEAD", "keep.txt", Token);
+        var first = await vcs.CommitFileAsync(root, "src/a.txt", Token);
+
+        Assert.Equal(lines, Encoding.UTF8.GetString(renamed!.Before!));
+        Assert.Contains("rate 50\n", Encoding.UTF8.GetString(renamed.After!), StringComparison.Ordinal);
+        Assert.Null(added!.Before);
+        Assert.Equal("new\n", Encoding.UTF8.GetString(added.After!));
+        Assert.Equal("keep\n", Encoding.UTF8.GetString(deleted!.Before!));
+        Assert.Null(deleted.After);
+        Assert.Null(first!.Before);
+        Assert.Equal("a\n", Encoding.UTF8.GetString(first.After!));
+        Assert.Null(await vcs.CommitFileAsync("HEAD", "src/a.txt", Token));
+        await Assert.ThrowsAsync<VcsException>(() => vcs.CommitFileAsync("HEAD", "a\nb", Token));
+    }
+
+    [Fact]
     public async Task Ignore_starts_a_new_line_after_a_last_line_without_one()
     {
         var folder = Path.Combine(repo.Root, ".vise");

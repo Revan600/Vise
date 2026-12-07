@@ -113,31 +113,79 @@ public sealed class GitVcs(string repository) : IVcs
             return changes;
         }
 
-        using var output = new MemoryStream();
-        await git.RunAsync(["cat-file", "--batch"], output, cancellationToken, Encoding.UTF8.GetBytes(string.Join('\n', wanted.Select(w => w.Blob)) + "\n"));
-        var bytes = output.GetBuffer().AsMemory(0, (int)output.Length);
-        var at = 0;
-        foreach (var (path, _) in wanted)
+        var contents = await ContentsAsync([.. wanted.Select(w => w.Blob)], cancellationToken);
+        for (var i = 0; i < wanted.Count; i++)
         {
-            // "<blob> blob <size>\n<content>\n"; an answer cut short is git's failure, not a crash here.
-            var newline = at < bytes.Length ? bytes.Span[at..].IndexOf((byte)'\n') : -1;
-            if (newline < 0)
-            {
-                throw new VcsException($"git cat-file: no answer for {path}");
-            }
-
-            var end = at + newline;
-            var header = Encoding.ASCII.GetString(bytes.Span[at..end]).Split(' ');
-            if (header.Length < 3 || !int.TryParse(header[2], CultureInfo.InvariantCulture, out var size) || size < 0 || end + 1 + size > bytes.Length)
-            {
-                throw new VcsException($"git cat-file: unexpected '{string.Join(' ', header)}' for {path}");
-            }
-
-            changes[path] = bytes.Span.Slice(end + 1, size).ToArray();
-            at = end + 1 + size + 1;
+            changes[wanted[i].Path] = contents[i] ?? throw new VcsException($"git cat-file: no blob {wanted[i].Blob} for {wanted[i].Path}");
         }
 
         return changes;
+    }
+
+    public async Task<CommitFile?> CommitFileAsync(string revision, string path, CancellationToken cancellationToken)
+    {
+        // cat-file reads one object name per line.
+        if (path.Length == 0 || path.Any(char.IsControl))
+        {
+            throw new VcsException($"'{path}' is not a path");
+        }
+
+        // The diff CommitAsync lists, "M\0path\0" or "R100\0old\0new\0", so a renamed file is read from its old path.
+        var commit = Revision(revision);
+        var parts = (await git.RunAsync(["show", "--format=", "-M", "-m", "--first-parent", "-z", "--name-status", commit], cancellationToken))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i + 1 < parts.Length; i++)
+        {
+            var paths = parts[i][0] is 'R' or 'C' && i + 2 < parts.Length ? 2 : 1;
+            var (old, now) = (parts[i + 1], parts[i + paths]);
+            i += paths;
+            if (now == path)
+            {
+                // A side the commit's parent or the commit itself lacks comes back missing: an added or deleted file.
+                var contents = await ContentsAsync([$"{commit}^1:{old}", $"{commit}:{now}"], cancellationToken);
+                return new CommitFile(contents[0], contents[1]);
+            }
+        }
+
+        return null;
+    }
+
+    // Objects ("<blob>", "<revision>:<path>") from one cat-file run; null for one git does not have.
+    private async Task<List<byte[]?>> ContentsAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        using var output = new MemoryStream();
+        await git.RunAsync(["cat-file", "--batch"], output, cancellationToken, Encoding.UTF8.GetBytes(string.Join('\n', names) + "\n"));
+        var bytes = output.GetBuffer().AsMemory(0, (int)output.Length);
+        var contents = new List<byte[]?>(names.Count);
+        var at = 0;
+        foreach (var name in names)
+        {
+            // "<object> <type> <size>\n<content>\n" or "<name> missing\n"; an answer cut short is git's failure, not a crash here.
+            var newline = at < bytes.Length ? bytes.Span[at..].IndexOf((byte)'\n') : -1;
+            if (newline < 0)
+            {
+                throw new VcsException($"git cat-file: no answer for {name}");
+            }
+
+            var line = Encoding.UTF8.GetString(bytes.Span[at..(at + newline)]);
+            at += newline + 1;
+            if (line.EndsWith(" missing", StringComparison.Ordinal))
+            {
+                contents.Add(null);
+                continue;
+            }
+
+            if (line.Split(' ') is not [_, _, var sizeText] || !int.TryParse(sizeText, CultureInfo.InvariantCulture, out var size) || size < 0
+                || at + size > bytes.Length)
+            {
+                throw new VcsException($"git cat-file: unexpected '{line}' for {name}");
+            }
+
+            contents.Add(bytes.Span.Slice(at, size).ToArray());
+            at += size + 1;
+        }
+
+        return contents;
     }
 
     // Builds the commits in a private index, so the user's working tree and index stay untouched.

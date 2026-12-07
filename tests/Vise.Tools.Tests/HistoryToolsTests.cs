@@ -1,4 +1,7 @@
 using System.Text.Json.Nodes;
+using Vise.Abstractions.Tools;
+using Vise.Abstractions.Work;
+using Vise.Snapshots.Diff;
 using Vise.TestSupport;
 using Vise.Tools.History;
 using Vise.Vcs.Git;
@@ -8,6 +11,8 @@ namespace Vise.Tools.Tests;
 
 public sealed class HistoryToolsTests : IDisposable
 {
+    private static readonly IDiffHandler[] Diffs = [new TextDiffHandler(), new BinaryDiffHandler()];
+
     private readonly GitRepo repo = new();
 
     public void Dispose() => repo.Dispose();
@@ -53,7 +58,7 @@ public sealed class HistoryToolsTests : IDisposable
 
         var found = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["pattern"] = "BULK" }, Token);
         var byPath = await new LogSearchTool(vcs, head).InvokeAsync(new JsonObject { ["path"] = "a.txt" }, Token);
-        var info = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
+        var info = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head }, Token);
 
         Assert.Contains("Fix the bulk discount at ten items", found.Content);
         Assert.DoesNotContain("Start", found.Content);
@@ -61,7 +66,7 @@ public sealed class HistoryToolsTests : IDisposable
         Assert.Contains("Orders of exactly ten paid full price.", info.Content);
         Assert.Contains("A b.txt +1 -0", info.Content);
         Assert.DoesNotContain("Latest", info.Content);
-        Assert.True((await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
+        Assert.True((await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "no-such" }, Token)).IsError);
     }
 
     [Fact]
@@ -90,8 +95,8 @@ public sealed class HistoryToolsTests : IDisposable
         repo.Git("branch", "feature");
         var vcs = new GitVcs(repo.Root);
 
-        var byBase = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["revision"] = "base" }, Token);
-        var byBranch = await new CommitInfoTool(vcs, head).InvokeAsync(new JsonObject { ["commit"] = "feature" }, Token);
+        var byBase = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = "base" }, Token);
+        var byBranch = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["commit"] = "feature" }, Token);
 
         Assert.StartsWith($"{head} ", byBase.Content);
         Assert.Contains("Branches: ", byBase.Content);
@@ -116,5 +121,39 @@ public sealed class HistoryToolsTests : IDisposable
 
         Assert.True(backward.IsError);
         Assert.Contains("Add a", dotted.Content);
+    }
+
+    [Fact]
+    public async Task Commit_info_with_a_path_shows_the_diff_of_that_file_or_says_the_commit_left_it_alone()
+    {
+        repo.Write("price.py", "RATE = 0.1\nLIMIT = 10\n");
+        repo.Write("other.txt", "x\n");
+        Commit("Add the bulk rate");
+        repo.Write("price.py", "RATE = 0.1\nLIMIT = 9\n");
+        var head = Commit("Lower the bulk limit");
+        var vcs = new GitVcs(repo.Root);
+
+        var diff = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = @".\price.py" }, Token);
+        var untouched = await new CommitInfoTool(vcs, head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "other.txt" }, Token);
+
+        Assert.Contains("Lower the bulk limit", diff.Content);
+        Assert.Contains("-LIMIT = 10\n+LIMIT = 9\n", diff.Content);
+        Assert.DoesNotContain("Files (", diff.Content);
+        Assert.Contains("The commit did not change other.txt.", untouched.Content);
+        Assert.Contains("M price.py +1 -1", untouched.Content);
+    }
+
+    [Fact]
+    public async Task A_diff_of_one_file_longer_than_an_answer_is_cut_at_a_line_end_with_a_note()
+    {
+        repo.Write("big.txt", "start\n");
+        Commit("Start");
+        repo.Write("big.txt", string.Concat(Enumerable.Range(0, 5000).Select(i => $"line {i} of the new text\n")));
+        var head = Commit("Grow");
+
+        var info = await new CommitInfoTool(new GitVcs(repo.Root), head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "big.txt" }, Token);
+
+        Assert.InRange(info.Content.Length, ToolOutcome.MaxChars - 100, ToolOutcome.MaxChars + 100);
+        Assert.Matches(@"\+line \d+ of the new text\n\[the diff is cut at \d+ of \d+ characters\]\n\z", info.Content);
     }
 }
