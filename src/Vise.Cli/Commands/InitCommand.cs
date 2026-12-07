@@ -28,11 +28,15 @@ internal static class InitCommand
         var testFiles = new Option<string[]>("--test-files") { Description = "Set tests.files globs (repeatable).", AllowMultipleArgumentsPerToken = true };
         var reviewProvider = new Option<string?>("--review-provider") { Description = "Set review.provider." };
         var windowTokens = new Option<long?>("--window-tokens") { Description = "Set history.windowTokens." };
+        var check = new Option<bool>("--check") { Description = "Validate project and provider readiness; exit 1 when errors remain." };
+        var checkTests = new Option<bool>("--check-tests") { Description = "Implies --check; also run build and tests with an empty overlay." };
+        var checkTestFilter = new Option<string[]>("--check-test-filter") { Description = "Optional test selection names for --check-tests.", AllowMultipleArgumentsPerToken = true };
 
         var command = new Command("init", "Prepare .vise, inspect readiness, print schemas, and configure the project.")
         {
             workspace, json, schema, preset, apply, local, replace,
             buildCmd, testCmd, testFormat, testResults, testFiles, reviewProvider, windowTokens,
+            check, checkTests, checkTestFilter,
         };
         command.Subcommands.Add(InitProviderCommand.Create());
 
@@ -76,9 +80,16 @@ internal static class InitCommand
             }
 
             var user = UserPaths.FromEnvironment();
-            var (report, _) = InitInspector.Inspect(project, vcs, user, Environment.GetEnvironmentVariable);
+            var (report, config) = InitInspector.Inspect(project, vcs, user, Environment.GetEnvironmentVariable);
+            var runTests = result.GetValue(checkTests);
+            if (runTests)
+            {
+                var filter = result.GetValue(checkTestFilter) ?? [];
+                report = await InitChecker.RunTestsAsync(report, project, config, vcs, filter, cancellationToken);
+            }
+
             Console.WriteLine(result.GetValue(json) ? InitInspector.FormatJson(report) : InitInspector.FormatText(report));
-            return 0;
+            return (result.GetValue(check) || runTests) && !report.Ready ? 1 : 0;
         }));
 
         return command;

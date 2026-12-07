@@ -107,7 +107,7 @@ internal static class InitInspector
 
         if (report.TestCheck is { } check)
         {
-            sb.AppendLine($"test check: {(check.Ok ? "ok" : "fail")} ({check.State}, passed={check.Passed}, failed={check.Failed}, skipped={check.Skipped}, {check.DurationMs}ms) - {check.Reason}");
+            sb.AppendLine($"test check: {(check.Ok ? "ok" : "fail")} ({check.State}, passed={check.Passed}, failed={check.Failed}, {check.DurationMs}ms) - {check.Reason}");
         }
 
         if (report.NextSteps.Count > 0)

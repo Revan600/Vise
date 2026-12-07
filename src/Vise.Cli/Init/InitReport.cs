@@ -18,7 +18,6 @@ internal sealed record TestCheckResult(
     string State,
     int Passed,
     int Failed,
-    int Skipped,
     long DurationMs,
     string Reason,
     string? OutputTail = null);
