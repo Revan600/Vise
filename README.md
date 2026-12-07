@@ -23,10 +23,12 @@ Or run without installing globally:
 npx vise-cli --help
 ```
 
-The optional local monitoring panel is a separate package:
+The optional local monitoring panel is a separate package (runs in the background):
 
 ```bash
-npx vise-dashboard
+npx vise-dashboard start
+npx vise-dashboard status
+npx vise-dashboard stop
 ```
 
 To build from source instead, see [docs/building.md](docs/building.md).

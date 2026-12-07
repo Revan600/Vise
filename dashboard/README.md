@@ -9,12 +9,20 @@ port other than its own on the loopback address.
 ## Use
 
 ```
-npx vise-dashboard [--port 8787] [--home <dir>] [--days 2]
+npx vise-dashboard start [--port 8787] [--home <dir>] [--days 2] [--foreground] [--json]
+npx vise-dashboard status [--home <dir>] [--json]
+npx vise-dashboard stop [--home <dir>] [--json]
+npx vise-dashboard restart [--port 8787] [--home <dir>] [--days 2] [--json]
 ```
+
+`npx vise-dashboard` with no subcommand runs `start` and detaches into the background (its state file and log live in
+the OS temp directory, never in a project or the Vise home). Pass `--foreground` to keep it attached to the terminal.
 
 - `--port` - the port on `127.0.0.1` (default `8787`).
 - `--home` - the Vise home (default: `VISE_HOME`, else `~/.vise`).
 - `--days` - the window the page opens with (default `2`); the page offers 1, 2, 7 and 14 days.
+- `--foreground` - stay attached to the current terminal instead of daemonizing.
+- `--json` - machine-readable status output.
 
 Open `http://127.0.0.1:8787/`. Sections:
 

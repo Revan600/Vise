@@ -12,9 +12,17 @@ const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
 // Pages polling with many projects keep at most this many answers.
 const MAX_REUSED = 64;
 
+export interface ServerMeta {
+  pid: number;
+  home: string;
+  days: number;
+  startedAt: string;
+}
+
 export interface ServerOptions {
   builder: StateBuilder;
   indexHtml: string;
+  meta?: ServerMeta;
 }
 
 function send(res: http.ServerResponse, status: number, type: string, body: string): void {
@@ -67,7 +75,7 @@ class Reuse {
   }
 }
 
-export function createServer({ builder, indexHtml }: ServerOptions): http.Server {
+export function createServer({ builder, indexHtml, meta }: ServerOptions): http.Server {
   const page = fs.readFileSync(indexHtml, 'utf8');
   const reuse = new Reuse();
 
@@ -83,6 +91,8 @@ export function createServer({ builder, indexHtml }: ServerOptions): http.Server
         case '/':
         case '/index.html':
           return send(res, 200, 'text/html; charset=utf-8', page);
+        case '/api/health':
+          return json(res, 200, { ok: true, ...(meta ?? { pid: process.pid }) });
         case '/api/state':
           return json(res, 200, reuse.get(`state|${key}`, () => builder.build(v)));
         case '/api/providers':
