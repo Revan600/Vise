@@ -30,21 +30,9 @@ public sealed class ChangesTool(IWorkChanges work) : ITool
         }
 
         // The list of files takes at most half an answer, the diff what is left.
-        var stat = Cut(Stat(diff), ToolOutcome.MaxChars / 2, "the list of files is cut; ask for one folder with path");
+        var stat = AnswerCut.Within(Stat(diff), ToolOutcome.MaxChars / 2, "the list of files is cut; ask for one folder with path");
         var room = ToolOutcome.MaxChars - stat.Length;
-        return Task.FromResult(ToolOutcome.Ok(stat + Cut(diff, room, $"the diff is cut at {room} of {diff.Length} characters; ask for one path")));
-    }
-
-    // At a line end when there is one in reach.
-    private static string Cut(string text, int room, string note)
-    {
-        if (text.Length <= room)
-        {
-            return text;
-        }
-
-        var end = text.LastIndexOf('\n', Math.Max(0, room - 1));
-        return text[..(end > 0 ? end : Math.Max(0, room))] + $"\n[{note}]\n";
+        return Task.FromResult(ToolOutcome.Ok(stat + AnswerCut.Within(diff, room, $"the diff is cut at {room} of {diff.Length} characters; ask for one path")));
     }
 
     // One line per file of the diff: its path and the lines it adds and removes.
