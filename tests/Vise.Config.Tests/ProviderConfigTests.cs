@@ -38,6 +38,14 @@ public sealed class ProviderConfigTests : IDisposable
     }
 
     [Fact]
+    public void An_effort_in_any_case_is_kept_in_lower_case()
+    {
+        var path = WriteProviders("""{"providers": [{"name": "a", "api": "openai", "url": "u", "model": "m", "effort": "Max"}]}""");
+
+        Assert.Equal("max", ProviderCatalog.Load(path).Get("a").Effort);
+    }
+
+    [Fact]
     public void Missing_settings_keep_their_defaults()
     {
         var path = WriteProviders("""{"providers": [{"name": "a", "api": "anthropic", "url": "u", "model": "m"}]}""");

@@ -47,8 +47,11 @@ public sealed record ProviderSettings
 
     public ThinkingStyle Thinking { get; set; } = ThinkingStyle.Auto;
 
-    /// <summary>off, low, medium, high or max; unset sends no reasoning field at all, whatever <see cref="Thinking"/> says.</summary>
-    public string? Effort { get; set; }
+    /// <summary>
+    /// off, low, medium, high or max, kept in lower case (the loader takes any case); unset sends no reasoning field at
+    /// all, whatever <see cref="Thinking"/> says.
+    /// </summary>
+    public string? Effort { get; set => field = value?.ToLowerInvariant(); }
 
     public int MaxTokens { get; set; } = 32_000;
 
