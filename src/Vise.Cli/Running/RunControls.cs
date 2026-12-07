@@ -1,3 +1,4 @@
+using Vise.Config;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Contracts.Host;
@@ -27,8 +28,19 @@ internal static class RunControls
     }
 
     /// <summary>The project's history trimming, or null when it is off.</summary>
-    public static TrimSettings? Trim(ProjectConfig config) =>
-        config.History.Trim ? new TrimSettings(config.History.TriggerTokens, config.History.KeepTokens, config.History.MinTokens, config.History.WindowTokens) : null;
+    public static TrimSettings? Trim(ProjectConfig config)
+    {
+        var h = config.History;
+        if (!h.Trim)
+        {
+            return null;
+        }
+
+        // A window no larger than the kept tokens would trim at every step.
+        return h.WindowTokens <= 0 || h.WindowTokens > h.KeepTokens
+            ? new TrimSettings(h.TriggerTokens, h.KeepTokens, h.MinTokens, h.WindowTokens)
+            : throw new ConfigException($"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})");
+    }
 
     public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
 
