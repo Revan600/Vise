@@ -1,0 +1,23 @@
+{
+  "tests": {
+    // dotnet test with a filter: FullyQualifiedName~Name matches a class and every test in it.
+    "command": "dotnet test {selection} --logger trx --results-directory {results}",
+    "selection": {
+      "format": "--filter \"{items}\"",
+      "item": "FullyQualifiedName~{name}",
+      "separator": "|",
+      // The runner is given whole test classes: run_tests says so, and a name that is no class in the test files
+      // (Class.Method, a method alone, a typo) is answered at once, before anything builds.
+      "names": "classes"
+    },
+    "results": { "format": "trx", "files": "*.trx" },
+    // Changes to these go through the test-changes gate; a class the work adds here counts as a test class at once.
+    // Test data written as checks counts as tests too.
+    "files": ["tests/**/*.cs", "data/**/*-checks.yaml"],
+    // Before the first step, the tests the brief names run on the base: failures that were there before are not the agent's.
+    "baseCheck": true,
+    // A suite that builds from cold and prints nothing until it ends: allow it the whole time in silence.
+    "timeoutMinutes": 45,
+    "silenceMinutes": 45
+  }
+}
