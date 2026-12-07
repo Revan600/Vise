@@ -38,11 +38,12 @@ public sealed class OpenRouterOrderTests : IDisposable
     }
 
     // Prices are USD a token. Per million: cheap-cache 1 in / 0.1 cache / 2 out; no-cache 0.5 / - / 2;
-    // fp4 is filtered by quantization, no-tools by parameters, pricey by max_price.
+    // fp4 is filtered by quantization, no-tools by parameters, pricey by max_price, down by its status.
     private const string Endpoints = """
         {"data":{"endpoints":[
-          {"tag":"no-cache","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"}},
+          {"tag":"no-cache","status":0,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000005","completion":"0.000002"}},
           {"tag":"cheap-cache","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"}},
+          {"tag":"down","status":-5,"quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001","input_cache_read":"0.00000001"}},
           {"tag":"fp4","quantization":"fp4","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
           {"tag":"no-tools","quantization":"fp8","supported_parameters":["reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
           {"tag":"pricey","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000009","completion":"0.000002"}}

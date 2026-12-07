@@ -8,8 +8,8 @@ namespace Vise.Providers.Pool;
 
 /// <summary>
 /// OpenRouter's upstream order by what a run costs there. With <c>autoOrder</c> in a provider's <c>routing</c>, the live
-/// endpoint prices of the model are read at most once per <c>refreshHours</c>; endpoints that pass the routing's own
-/// filters (quantizations, max_price, tools, reasoning when the provider thinks) are sorted by
+/// endpoint prices of the model are read at most once per <c>refreshHours</c>; endpoints that are up and pass the routing's
+/// own filters (quantizations, max_price, tools, reasoning when the provider thinks) are sorted by
 /// <c>profile.cacheRead</c> x cache-read price + <c>profile.input</c> x input price + <c>profile.output</c> x output price
 /// (the millions of tokens of a typical run, which only the user knows), and the first <c>take</c> become
 /// <c>routing.order</c>. OpenRouter's own price sort weighs input and output only, while most of an agent's prompt is
@@ -88,7 +88,9 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         {
             var tag = endpoint["tag"]?.ToString();
             var supported = (endpoint["supported_parameters"] as JsonArray)?.Select(p => p?.ToString()).ToHashSet() ?? [];
-            if (string.IsNullOrEmpty(tag) || (quantizations is not null && !quantizations.Contains(endpoint["quantization"]?.ToString() ?? "unknown"))
+            // OpenRouter marks an upstream that is down or failing below zero (-5 with no uptime in the last 30 minutes).
+            if (string.IsNullOrEmpty(tag) || Number(endpoint["status"]) < 0
+                || (quantizations is not null && !quantizations.Contains(endpoint["quantization"]?.ToString() ?? "unknown"))
                 || !supported.Contains("tools") || (settings.Thinking != ThinkingStyle.None && !supported.Contains("reasoning")))
             {
                 continue;
