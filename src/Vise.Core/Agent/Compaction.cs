@@ -74,8 +74,15 @@ public static partial class Compaction
         return problems;
     }
 
-    /// <summary>Whether a problem only says the notes are long: they are still usable.</summary>
-    public static bool Soft(string problem) => problem.EndsWith($"(limit {MaxWords})", StringComparison.Ordinal);
+    /// <summary>
+    /// Whether a problem leaves the notes usable: they are long, or the reply also called a tool (which is not run). A
+    /// call alone, with notes missing sections, is still no answer: their own problems say so.
+    /// </summary>
+    public static bool Soft(string problem) =>
+        problem.EndsWith($"(limit {MaxWords})", StringComparison.Ordinal) || problem.StartsWith(CalledPrefix, StringComparison.Ordinal);
+
+    /// <summary>The problem a reply that called tools has: <c>called read, grep</c>.</summary>
+    public const string CalledPrefix = "called ";
 
     public static int Words(string text) => WordPattern().Count(text);
 

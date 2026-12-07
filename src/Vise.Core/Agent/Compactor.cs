@@ -95,10 +95,11 @@ public sealed class Compactor(CompactionSettings settings, Func<string, CallKind
             (notes, source) = Compaction.PickNotes(
                 string.Concat(reply.Content.OfType<TextBlock>().Select(t => t.Text)), string.Concat(reply.Content.OfType<ThinkingBlock>().Select(t => t.Text)));
             List<string> found = [.. Compaction.Problems(notes)];
-            // A call is not run: the notes are the answer, and a reply that calls instead has none.
+            // A call is never run: the notes are the answer. Some servers call anyway, whatever tool_choice says (Z.ai's GLM
+            // wrote complete notes in its reasoning and then called read, 2026-12-07): complete notes still count.
             if (reply.Content.OfType<ToolUseBlock>().Select(u => u.Name).ToList() is { Count: > 0 } called)
             {
-                found.Add("called " + string.Join(", ", called));
+                found.Add(Compaction.CalledPrefix + string.Join(", ", called));
             }
 
             problems = found;

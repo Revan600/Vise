@@ -55,6 +55,7 @@ public sealed class CompactionTests
         var problem = Assert.Single(Compaction.Problems(over));
         Assert.True(Compaction.Soft(problem));
         Assert.False(Compaction.Soft("no section Plan"));
+        Assert.True(Compaction.Soft(Compaction.CalledPrefix + "read"));
     }
 
     [Fact]

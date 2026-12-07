@@ -168,6 +168,24 @@ public sealed class AgentLoopCompactionTests
     }
 
     [Fact]
+    public async Task Complete_notes_with_a_call_beside_them_are_taken_and_the_call_is_not_run_while_a_call_alone_is_no_notes()
+    {
+        var withCall = new ModelResponse([new ThinkingBlock(Notes), new ToolUseBlock("x", "look", [])], StopReason.ToolUse, new TokenUsage(1_000, 0, 0, 10, 0), 0.01, null, null);
+        var callAlone = new ModelResponse([new ToolUseBlock("y", "look", [])], StopReason.ToolUse, new TokenUsage(1_000, 0, 0, 10, 0), 0.01, null, null);
+        var model = new ScriptedModel(Window, Calls("c1", Start), callAlone, withCall, Says("STATUS: done", 10_000));
+        var look = new LookTool();
+        var journal = new Journal();
+
+        await new AgentLoop(model, new Tools(look), journal, TimeProvider.System, compactor: Compactor()).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var compacted = Assert.Single(journal.Events.OfType<ContextCompacted>());
+        Assert.Equal((2, "reasoning"), (compacted.Attempts, compacted.NotesFrom));
+        Assert.Equal("task|package", FirstTexts(model.Requests[3]));
+        // Only the run's own step 1 called the tool; neither notes reply did.
+        Assert.Single(journal.Events.OfType<ToolCalled>());
+    }
+
+    [Fact]
     public async Task Unusable_notes_are_asked_once_more_and_after_two_failed_compactions_the_run_stops_trying()
     {
         var model = new ScriptedModel(Window, Calls("c1", Start), Says("no notes"), Says("no notes"), Calls("c2", Start), Says("no notes"), Says("no notes"),
