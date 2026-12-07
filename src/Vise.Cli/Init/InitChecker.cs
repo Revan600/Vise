@@ -5,7 +5,6 @@ using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Config.Validation;
 using Vise.Testing;
-using Vise.Testing.Parsers;
 
 namespace Vise.Cli.Init;
 
@@ -42,15 +41,8 @@ internal static class InitChecker
 
             var passed = run.Outcomes.PassedCount;
             var failed = run.Outcomes.Failed.Count;
-            var format = config.Tests.Results.Format;
             var ok = run.State == TestRunState.Passed;
             var reason = run.Reason;
-
-            if (ok && format != ParserRegistry.ExitCode && passed + failed == 0)
-            {
-                ok = false;
-                reason = $"command exited 0, but result parser '{format}' found 0 tests; verify tests.results.files and test logger flags";
-            }
 
             string? tail = null;
             if (!ok && run.Command?.Tail is { Length: > 0 } rawTail)

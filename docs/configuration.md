@@ -7,6 +7,10 @@ Three files, all JSON with comments and trailing commas allowed; property names 
   An object in `local.json` goes into the same object of `vise.json` key by key; a value or a list replaces it.
 - `~/.vise/providers.json` - the models this machine may use. The Vise home is `VISE_HOME` when it is set.
 
+Run `vise init --schema project` or `vise init --schema providers` for the built-in JSON Schemas, `vise init --apply -`
+to merge validated JSON patches, `vise init provider` to manage providers, and `vise init --check --check-tests --json`
+to validate everything before a run.
+
 ## .vise/vise.json
 
 ```jsonc

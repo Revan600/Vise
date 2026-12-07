@@ -29,45 +29,23 @@ To build from source instead, see [docs/building.md](docs/building.md).
 
 ## Quick start
 
-1. Initialize Vise in your repository (creates `.vise/` and ignores local state in git):
+`vise init` is non-interactive and machine-readable (`--json`), so both humans and coding agents can configure and verify
+a repository without hand-editing JSON:
 
 ```bash
 cd my-project
-vise init
+vise init --json                                        # create .vise/, inspect readiness and detected stack
+vise init --preset dotnet                               # or: node, python, rust, go, or --apply - (stdin JSON)
+echo "$OPENROUTER_API_KEY" | vise init provider \
+  --name my-model --api openAi \
+  --url https://openrouter.ai/api/v1/chat/completions \
+  --model deepseek/deepseek-chat --thinking openRouter --key-stdin
+vise init --check --check-tests --json                  # verify config, keys, build and tests for $0
 ```
 
-2. Add a model provider in `~/.vise/providers.json` (keys are read from `keyEnv`, `keyFile`, or `~/.vise/keys/<name>`):
+Print the built-in JSON Schemas anytime with `vise init --schema project` or `vise init --schema providers`.
 
-```jsonc
-{
-  "providers": [
-    {
-      "name": "my-model",
-      "api": "openAi",
-      "url": "https://openrouter.ai/api/v1/chat/completions",
-      "model": "deepseek/deepseek-chat",
-      "thinking": "openRouter",
-      "keyEnv": "OPENROUTER_API_KEY"
-    }
-  ]
-}
-```
-
-3. Configure your project's build and test commands in `.vise/vise.json` (see [docs/configuration.md](docs/configuration.md) for all options):
-
-```jsonc
-{
-  "build": { "command": "dotnet build -c Release" },
-  "tests": {
-    "command": "dotnet test {selection}",
-    "selection": { "format": "--filter \"{items}\"", "item": "FullyQualifiedName~{name}", "separator": "|" },
-    "results": { "format": "trx", "files": "**/*.trx" },
-    "files": ["tests/**"]
-  }
-}
-```
-
-4. Run a task, review the result, and publish it to a branch:
+Then run a task, review the result, and publish it to a branch:
 
 ```bash
 vise run --zone fix-total --brief brief.md --provider my-model
@@ -93,7 +71,7 @@ A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost,
 
 | Command | Purpose |
 |---|---|
-| `vise init` | Create `.vise/` and add local/session paths to `.gitignore`. |
+| `vise init` | Prepare `.vise/`, inspect readiness (`--json`), print schemas (`--schema`), configure project/providers, and verify (`--check`, `--check-tests`). |
 | `vise run` | Run an implementation task from a brief in a named `--zone`. |
 | `vise continue` | Continue an existing session with follow-up instructions. |
 | `vise review` | Run an independent blind review on a zone's changes or a branch. |
