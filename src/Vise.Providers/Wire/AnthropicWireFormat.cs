@@ -34,6 +34,10 @@ internal sealed class AnthropicWireFormat : IWireFormat
                 ["description"] = t.Description,
                 ["input_schema"] = t.InputSchema.DeepClone(),
             }).ToArray());
+            if (request.NoToolCalls)
+            {
+                body["tool_choice"] = new JsonObject { ["type"] = "none" };
+            }
         }
 
         // The conversation up to the newest message is the prefix the next request repeats.

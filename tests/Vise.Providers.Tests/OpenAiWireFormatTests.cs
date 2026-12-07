@@ -55,6 +55,19 @@ public class OpenAiWireFormatTests
     }
 
     [Fact]
+    public void A_request_for_text_only_keeps_the_tools_and_sets_tool_choice_none()
+    {
+        var messages = new[] { ChatMessage.UserText("q") };
+
+        var textOnly = wire.BuildRequest(new ModelRequest("sys", [ReadSchema], messages, NoToolCalls: true), Settings.OpenAi());
+        var usual = wire.BuildRequest(new ModelRequest("sys", [ReadSchema], messages), Settings.OpenAi());
+
+        Assert.Equal("none", textOnly["tool_choice"]!.GetValue<string>());
+        Assert.Single(textOnly["tools"]!.AsArray());
+        Assert.Null(usual["tool_choice"]);
+    }
+
+    [Fact]
     public void OpenRouter_reasoning_details_go_back_as_they_came()
     {
         var details = JsonNode.Parse("""[{"type":"reasoning.encrypted","data":"xyz"}]""")!;

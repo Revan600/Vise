@@ -27,6 +27,20 @@ public class AnthropicWireFormatTests
     }
 
     [Fact]
+    public void A_request_for_text_only_keeps_the_tools_and_sets_tool_choice_none()
+    {
+        var schema = new Vise.Abstractions.Tools.ToolSchema("read", "Read a file.", new JsonObject { ["type"] = "object" });
+        var messages = new[] { ChatMessage.UserText("q") };
+
+        var textOnly = wire.BuildRequest(new ModelRequest("sys", [schema], messages, NoToolCalls: true), Settings.Anthropic(ThinkingStyle.Effort));
+        var usual = wire.BuildRequest(new ModelRequest("sys", [schema], messages), Settings.Anthropic(ThinkingStyle.Effort));
+
+        Assert.Equal("none", textOnly["tool_choice"]!["type"]!.GetValue<string>());
+        Assert.Single(textOnly["tools"]!.AsArray());
+        Assert.Null(usual["tool_choice"]);
+    }
+
+    [Fact]
     public void No_stand_in_when_thinking_is_off()
     {
         var assistant = wire.BuildRequest(WithForeignToolTurn(), Settings.Anthropic(ThinkingStyle.Effort, "off"))["messages"]![1]!["content"]!.AsArray();

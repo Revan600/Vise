@@ -53,6 +53,10 @@ internal sealed class OpenAiWireFormat : IWireFormat
                     ["parameters"] = t.InputSchema.DeepClone(),
                 },
             }).ToArray());
+            if (request.NoToolCalls)
+            {
+                body["tool_choice"] = "none";
+            }
         }
         ApplyReasoning(body, settings);
         return body;
