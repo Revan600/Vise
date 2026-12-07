@@ -42,6 +42,10 @@ internal static class RunControls
             : throw new ConfigException($"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})");
     }
 
+    /// <summary>The project's compaction near the window, or null when it is off.</summary>
+    public static CompactionSettings? Compact(ProjectConfig config) =>
+        config.History.Compact is { Enabled: true } c ? new CompactionSettings(c.TailTurns, c.TailTokens, c.ReserveTokens, c.KeepReasoning) : null;
+
     public static int ExitCode(string status) => status == RunControl.Stalled ? StalledExit : StoppedExit;
 
     public const string InterruptedReason = "interrupted (Ctrl+C)";

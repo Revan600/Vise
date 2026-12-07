@@ -115,6 +115,14 @@ public static class InitSchemas
                 ["keepTokens"] = Prop("integer", "Newest tool results kept whole, in tokens.", 40_000),
                 ["minTokens"] = Prop("integer", "Minimum tokens freed per trigger trim (0 means half trigger).", 0),
                 ["windowTokens"] = Prop("integer", "Model context window in tokens (0 unknown); forces trim within keepTokens of it.", 0),
+                ["compact"] = Obj("Compaction near the window: the model's notes replace the conversation instead of cut results.", [], new JsonObject
+                {
+                    ["enabled"] = Prop("boolean", "Compact near the model's window; when it fails, trimming keeps the window.", false),
+                    ["tailTurns"] = Prop("integer", "Model turns kept verbatim after the notes.", 4),
+                    ["tailTokens"] = Prop("integer", "Most tokens the kept turns may take; fewer turns are kept past it.", 30_000),
+                    ["reserveTokens"] = Prop("integer", "Room for one step's growth below the window less the answer's room.", 30_000),
+                    ["keepReasoning"] = Prop("boolean", "Carry the kept turns' reasoning.", false),
+                }),
             }),
             ["tools"] = Obj("Built-in tool customization.", [], new JsonObject
             {

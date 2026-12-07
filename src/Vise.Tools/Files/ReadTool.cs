@@ -18,6 +18,8 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     public const int MaxLines = 400;
     public const int MaxTargets = 8;
 
+    public const string Name = "read";
+
     /// <summary>What one target of a read may give: the top-level call and each item of <c>more</c>.</summary>
     public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section", "outline", "depth"];
     private const int MaxOutlineEntries = 300;
@@ -36,7 +38,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     private Dictionary<string, List<string>>? byName;
 
     public ToolSchema Schema { get; } = new(
-        "read",
+        Name,
         $"Read a text file of the workspace with line numbers. Give start_line/end_line (1-based, inclusive) for a range; at most {MaxLines} "
         + "lines per file."
         + ((options ?? new ReadOptions()).OutlineOverChars is > 0 and var over

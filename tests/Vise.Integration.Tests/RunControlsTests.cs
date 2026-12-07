@@ -44,6 +44,18 @@ public sealed class RunControlsTests
     }
 
     [Fact]
+    public void Compaction_is_off_unless_the_file_turns_it_on_and_then_takes_the_file_settings()
+    {
+        using var project = new TempWorkspace();
+        var vise = Path.Combine(project.Root, ".vise");
+        Directory.CreateDirectory(vise);
+        File.WriteAllText(Path.Combine(vise, ProjectConfigLoader.FileName), """{ "history": { "compact": { "enabled": true, "tailTurns": 2, "keepReasoning": true } } }""");
+
+        Assert.Null(RunControls.Compact(new ProjectConfig()));
+        Assert.Equal(new Vise.Core.Agent.CompactionSettings(2, 30_000, 30_000, true), RunControls.Compact(ProjectConfigLoader.Load(vise)));
+    }
+
+    [Fact]
     public void Trimming_is_by_the_window_unless_the_file_says_otherwise_and_an_unknown_mode_is_refused()
     {
         using var project = new TempWorkspace();

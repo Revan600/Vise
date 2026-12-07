@@ -12,6 +12,8 @@ using Vise.Events.Runs;
 using Vise.Providers;
 using Vise.Providers.Http;
 using Vise.Providers.Pool;
+using Vise.Testing;
+using Vise.Tools.Files;
 using Vise.Tools.Registry;
 
 namespace Vise.Cli.Running;
@@ -71,17 +73,18 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null) =>
+        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null, CompactionSettings? compact = null) =>
         RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim,
-            nudge: nudge, shown: shown, reported: reported);
+            nudge: nudge, shown: shown, reported: reported, compact: compact);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
     /// <param name="reported">Whether an answer is the report the mode asks for; null takes any answer.</param>
+    /// <param name="compact">Compaction near the window; null leaves the window to the trimmer.</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null)
+        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null, CompactionSettings? compact = null)
     {
         try
         {
@@ -94,12 +97,23 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
                 throw new ConfigException(problem);
             }
 
-            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge, reported);
+            var compactor = compact is null ? null : new Compactor(compact, name => Kind(tools, name));
+            if (compactor is not null && history is { Count: > 0 })
+            {
+                // Earlier runs' calls, also those their compactions dropped: the state block lists the whole work.
+                compactor.Seen(conversation?.Exists == true ? conversation.LoadAll() : history);
+            }
+
+            loop = new AgentLoop(model, tools, events, time, seatFree, gateEveryAnswer, trimmer, nudge, reported, compactor);
             return await loop.RunAsync(system, task, cancellationToken, history, message =>
                 {
                     conversation?.Append(message);
                     transcript.Append(message);
-                }, shown);
+                }, shown, compacted =>
+                {
+                    conversation?.AppendCompaction(compacted);
+                    transcript.AppendCompaction(compacted);
+                });
         }
         catch (ProviderException e)
         {
@@ -124,6 +138,15 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     }
 
     private void Note(string text) => events.Write(new RunNote(time.GetUtcNow(), text));
+
+    // What a call is to a compaction's state block: reads with their ranges, test runs with their verdicts, and every
+    // other call that may write as a change.
+    private static CallKind Kind(IToolSet tools, string name) => name switch
+    {
+        ReadTool.Name => CallKind.Read,
+        RunTestsTool.Name => CallKind.Test,
+        _ => tools.Find(name)?.Access == ToolAccess.Write ? CallKind.Change : CallKind.Other,
+    };
 
     private static string? TryKey(ApiKeyResolver keys, ProviderSettings provider)
     {

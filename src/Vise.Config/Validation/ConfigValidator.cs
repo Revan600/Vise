@@ -266,6 +266,13 @@ public static class ConfigValidator
             issues.Add(new ValidationIssue(Error, "invalid_window_tokens", "history.windowTokens",
                 $"history.windowTokens ({h.WindowTokens}) must be larger than history.keepTokens ({h.KeepTokens})."));
         }
+
+        var c = h.Compact;
+        if (c.TailTurns < 1 || c.TailTokens < 1 || c.ReserveTokens < 0)
+        {
+            issues.Add(new ValidationIssue(Error, "invalid_compact", "history.compact",
+                $"history.compact needs tailTurns and tailTokens of at least 1 and reserveTokens of at least 0 (it has {c.TailTurns}, {c.TailTokens} and {c.ReserveTokens})."));
+        }
     }
 
     // providers.json is the machine's and keepTokens the project's: a provider this project could not run on is a warning,

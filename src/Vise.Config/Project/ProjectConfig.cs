@@ -61,6 +61,30 @@ public sealed record HistoryConfig
 
     /// <summary>The model's context window in tokens: within <see cref="KeepTokens"/> of it a trim is made whatever it costs; 0 unknown.</summary>
     public long WindowTokens { get; set; }
+
+    /// <summary>Compaction near the window: the model's notes replace the conversation instead of cut results.</summary>
+    public CompactConfig Compact { get; set; } = new();
+}
+
+/// <summary>
+/// Near the model's window the model writes working notes once, and the conversation goes on from the task, a state
+/// block of its calls, the notes and its last turns. Off by default; when it fails, trimming keeps the window.
+/// </summary>
+public sealed record CompactConfig
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>The model turns kept verbatim after the notes.</summary>
+    public int TailTurns { get; set; } = 4;
+
+    /// <summary>The most the kept turns may take, in tokens; fewer turns are kept past it (at least one).</summary>
+    public long TailTokens { get; set; } = 30_000;
+
+    /// <summary>Room for one step's growth below the window less the answer's room; a compaction starts there.</summary>
+    public long ReserveTokens { get; set; } = 30_000;
+
+    /// <summary>Carry the kept turns' reasoning; without it they go on as text and calls.</summary>
+    public bool KeepReasoning { get; set; }
 }
 
 /// <summary>The blind review before "done" is accepted.</summary>
