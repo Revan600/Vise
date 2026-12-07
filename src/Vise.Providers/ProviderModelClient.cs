@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Vise.Abstractions.Models;
 using Vise.Config.Providers;
 using Vise.Providers.Http;
@@ -6,10 +7,15 @@ using Vise.Providers.Wire;
 
 namespace Vise.Providers;
 
-internal sealed class ProviderModelClient(
-    ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost, string? session = null)
+/// <param name="note">Told when the provider refuses the reasoning field and requests go on without it.</param>
+internal sealed partial class ProviderModelClient(
+    ProviderSettings settings, string apiKey, IWireFormat wire, ProviderHttp http, ICostCalculator cost, string? session = null, Action<string>? note = null)
     : IModelClient
 {
+    // The provider refused the reasoning field once: every later request goes without it (a server or model that takes
+    // none, where the style Vise picked by the server was wrong).
+    private ProviderSettings? withoutReasoning;
+
     public string Provider => settings.Name;
 
     public string Model => settings.Model;
@@ -20,12 +26,32 @@ internal sealed class ProviderModelClient(
 
     public async Task<ModelResponse> SendAsync(ModelRequest request, CancellationToken cancellationToken)
     {
-        var body = wire.BuildRequest(request, settings);
-        var reply = await http.PostAsync(settings.Name, () =>
+        if (withoutReasoning is { } plain)
         {
-            var message = new HttpRequestMessage(HttpMethod.Post, settings.Url) { Content = ProviderHttp.JsonContent(body) };
-            wire.Authenticate(message, apiKey, settings);
-            foreach (var (name, value) in settings.Headers ?? [])
+            return await SendAsync(request, plain, cancellationToken);
+        }
+
+        try
+        {
+            return await SendAsync(request, settings, cancellationToken);
+        }
+        catch (ProviderException e) when (e.Failure != ProviderFailure.ContextTooLong && ThinkingStyles.Of(settings) != ThinkingStyle.None
+            && ReasoningRefused().IsMatch(e.Message))
+        {
+            withoutReasoning = settings with { Thinking = ThinkingStyle.None };
+            note?.Invoke($"{settings.Name} refused the reasoning field; its requests go without it from now on ({e.Message})");
+            return await SendAsync(request, withoutReasoning, cancellationToken);
+        }
+    }
+
+    private async Task<ModelResponse> SendAsync(ModelRequest request, ProviderSettings used, CancellationToken cancellationToken)
+    {
+        var body = wire.BuildRequest(request, used);
+        var reply = await http.PostAsync(used.Name, () =>
+        {
+            var message = new HttpRequestMessage(HttpMethod.Post, used.Url) { Content = ProviderHttp.JsonContent(body) };
+            wire.Authenticate(message, apiKey, used);
+            foreach (var (name, value) in used.Headers ?? [])
             {
                 // The key's headers are Vise's own: the file cannot replace them or send a second value.
                 if (!ProviderHeaders.IsKey(name))
@@ -39,4 +65,10 @@ internal sealed class ProviderModelClient(
         var response = wire.ParseResponse(reply);
         return response with { CostUsd = cost.Cost(response) };
     }
+
+    // A 400 or 422 that names a reasoning field and says it is not taken: "Unrecognized request argument supplied:
+    // reasoning_effort", "'reasoning_effort' is not supported with this model", "thinking: Extra inputs are not permitted".
+    [GeneratedRegex(@"HTTP 4(00|22)\b(?=.*\b(reasoning\w*|thinking|output_config|budget_tokens|effort)\b)(?=.*(unrecogni[sz]ed|unknown|unsupported|not supported|not permitted|extra inputs|not allowed))",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex ReasoningRefused();
 }

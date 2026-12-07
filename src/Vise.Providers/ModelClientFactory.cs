@@ -26,7 +26,7 @@ public sealed class ModelClientFactory(
         };
         var held = policy with { GiveUpAfter = (pool ?? new PoolSettings()).SwitchAfter };
         IModelClient Client(ProviderSettings s, bool single) =>
-            new ProviderModelClient(s, apiKey, wire, new ProviderHttp(http, single ? held : policy, Task.Delay, warn), new PriceTableCost(s.Price, time), session);
+            new ProviderModelClient(s, apiKey, wire, new ProviderHttp(http, single ? held : policy, Task.Delay, warn), new PriceTableCost(s.Price, time), session, note ?? warn);
 
         // An order of several upstreams is where a fallback can lose the prompt cache.
         IModelClient client = settings.Routing?["order"] is JsonArray { Count: > 1 }
