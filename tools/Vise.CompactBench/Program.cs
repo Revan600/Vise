@@ -19,19 +19,20 @@ using Vise.Providers.Pool;
 // measured against what the recorded run did after the cut. Nothing is executed: the step's calls are only recorded.
 // usage: Vise.CompactBench --session <dir> --provider <name> --out <dir> (--steps 40,60 | --at-tokens 100000,150000)
 //   [--workspace <dir>: its .vise/rules.md joins the system prompt, its tracked files check the notes' references]
-//   [--label <name>] [--tail 4] [--tail-tokens 30000] [--reasoning keep,drop] [--no-follow]
+//   [--label <name>] [--tail 2,4,8] [--tail-tokens 30000] [--reasoning keep,drop] [--no-follow]
+//   [--notes-effort off: the effort of the notes request only; the step after keeps the provider's]
 var options = Options.Parse(args);
 if (options.Get("session") is not { } sessionDir || options.Get("provider") is not { } providerName || options.Get("out") is not { } outDir)
 {
     Console.Error.WriteLine("usage: Vise.CompactBench --session <dir> --provider <name> --out <dir> (--steps 40,60 | --at-tokens 100000,150000) "
-        + "[--workspace <dir>] [--label name] [--tail 4] [--tail-tokens 30000] [--reasoning keep,drop] [--no-follow]");
+        + "[--workspace <dir>] [--label name] [--tail 2,4,8] [--tail-tokens 30000] [--reasoning keep,drop] [--no-follow] [--notes-effort off]");
     return 2;
 }
 
 var conversation = new ConversationLog(Path.Combine(sessionDir, "conversation.jsonl")).Load();
 var label = options.Get("label") ?? Path.GetFileName(Path.GetFullPath(sessionDir).TrimEnd('\\', '/'));
 var workspace = options.Get("workspace");
-var tailTurns = int.Parse(options.Get("tail") ?? "4", CultureInfo.InvariantCulture);
+List<int> tails = [.. (options.Get("tail") ?? "4").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(t => int.Parse(t, CultureInfo.InvariantCulture))];
 var tailTokens = long.Parse(options.Get("tail-tokens") ?? "30000", CultureInfo.InvariantCulture);
 var reasoningModes = (options.Get("reasoning") ?? "drop").Split(',', StringSplitOptions.RemoveEmptyEntries);
 var follow = !options.Has("no-follow");
@@ -55,8 +56,10 @@ var key = new ApiKeyResolver(paths, Environment.GetEnvironmentVariable).Resolve(
 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
 void Note(string text) => Console.Error.WriteLine("note: " + text);
 var ordered = await new OpenRouterOrder(http, Path.Combine(paths.Home, "cache"), TimeProvider.System, Note).ApplyAsync(settings, CancellationToken.None, key);
-var model = new ModelClientFactory(http, new RetryPolicy(), w => Console.Error.WriteLine("warning: " + w), Path.Combine(paths.Home, "rate"), TimeProvider.System, null, Note)
-    .Create(ordered, key);
+var factory = new ModelClientFactory(http, new RetryPolicy(), w => Console.Error.WriteLine("warning: " + w), Path.Combine(paths.Home, "rate"), TimeProvider.System, null, Note);
+var model = factory.Create(ordered, key);
+var notesEffort = options.Get("notes-effort");
+var notesModel = notesEffort is null ? model : factory.Create(ordered with { Effort = notesEffort }, key);
 
 var steps = options.Get("steps") is { } given
     ? given.Split(',').Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToList()
@@ -66,7 +69,7 @@ foreach (var step in steps)
     var cut = Compaction.CutAtStep(conversation, step);
     var record = new JsonObject
     {
-        ["label"] = label, ["step"] = step, ["provider"] = settings.Name, ["model"] = settings.Model,
+        ["label"] = label, ["step"] = step, ["provider"] = settings.Name, ["model"] = settings.Model, ["notesEffort"] = notesEffort ?? settings.Effort,
         ["cutTokensEstimate"] = ContextTrimmer.Estimate(cut, system.Length),
     };
 
@@ -75,7 +78,7 @@ foreach (var step in steps)
     ModelResponse reply;
     try
     {
-        reply = await model.SendAsync(new ModelRequest(system, schemas, Compaction.WithInstruction(cut), NoToolCalls: true), CancellationToken.None);
+        reply = await notesModel.SendAsync(new ModelRequest(system, schemas, Compaction.WithInstruction(cut), NoToolCalls: true), CancellationToken.None);
     }
     catch (ProviderException e)
     {
@@ -115,22 +118,26 @@ foreach (var step in steps)
         File.WriteAllText(stem + ".reasoning.txt", reasoning);
     }
 
-    var tail = Compaction.TailStart(cut, tailTurns, tailTokens * 4);
-    if (!follow || tail < 0 || problems.Any(p => !Compaction.Soft(p)))
+    if (!follow || problems.Any(p => !Compaction.Soft(p)))
     {
         Write(record);
         continue;
     }
 
-    var turns = cut.Skip(tail).Count(m => m.Role == ChatRole.Assistant);
-    var package = Compaction.Package(step, 1, state, notes, turns);
-    record["tailTurns"] = turns;
     record["stateChars"] = state.Length;
-    foreach (var mode in reasoningModes)
+    foreach (var (tailTurns, mode) in tails.SelectMany(t => reasoningModes.Select(m => (t, m))))
     {
+        var tail = Compaction.TailStart(cut, tailTurns, tailTokens * 4);
+        if (tail < 0)
+        {
+            continue;
+        }
+
         // One step on the compacted conversation: does the provider take it, how big is it, and where does the model go.
+        var turns = cut.Skip(tail).Count(m => m.Role == ChatRole.Assistant);
+        var package = Compaction.Package(step, 1, state, notes, turns);
         var rebuilt = Compaction.Rebuild(Compaction.Tasks(cut), package, cut, tail, keepReasoning: mode == "keep");
-        var after = new JsonObject { ["estimate"] = ContextTrimmer.Estimate(rebuilt, system.Length) };
+        var after = new JsonObject { ["tailTurns"] = turns, ["estimate"] = ContextTrimmer.Estimate(rebuilt, system.Length) };
         try
         {
             var next = await model.SendAsync(new ModelRequest(system, schemas, rebuilt), CancellationToken.None);
@@ -147,7 +154,7 @@ foreach (var step in steps)
             after["error"] = e.Message;
         }
 
-        record["follow-" + mode] = after;
+        record[$"follow-t{tailTurns}-{mode}"] = after;
     }
 
     Write(record);
