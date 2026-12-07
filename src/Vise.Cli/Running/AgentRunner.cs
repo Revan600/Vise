@@ -39,6 +39,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
     private readonly PoolPick? named;
     private readonly long started;
     private PooledModelClient? model;
+    private Compactor? compactor;
 
     /// <param name="pooled">The run may move to another provider of the pool when its own fails (an implementer, not a reviewer).</param>
     /// <param name="control">The command's run, told of every event: for vise stop, vise watch and the silence watch.</param>
@@ -98,7 +99,7 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
                 throw new ConfigException(problem);
             }
 
-            var compactor = compact is null ? null : new Compactor(compact, name => Kind(tools, name), state);
+            compactor = compact is null ? null : new Compactor(compact, name => Kind(tools, name), state);
             if (compactor is not null && history is { Count: > 0 })
             {
                 // Earlier runs' calls and tasks, also those their compactions dropped: the state block lists the whole work,
@@ -223,6 +224,11 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         Console.WriteLine($"STEPS: {result.Steps}");
         Console.WriteLine($"TOKENS in/cache/out: {u.Input}/{u.CacheRead}/{u.Output}");
         Console.WriteLine($"COST: {result.CostUsd:0.0000} USD");
+        if (compactor is { Count: > 0 } compacted)
+        {
+            Console.WriteLine($"COMPACTED: {compacted.Count} time(s); the journal's context_compact events hold the notes");
+        }
+
         foreach (var line in extraLines)
         {
             Console.WriteLine(line);
