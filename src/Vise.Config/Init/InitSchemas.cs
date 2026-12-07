@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Vise.Config.Json;
+using Vise.Config.Project;
 using Vise.Config.Validation;
 
 namespace Vise.Config.Init;
@@ -47,6 +48,8 @@ public static class InitSchemas
                     ["item"] = Prop("string", "Per-test template using {name}.", "{name}"),
                     ["separator"] = Prop("string", "Separator between items.", " "),
                     ["namePattern"] = Prop("string", "Allowed regex for test names passed by the agent."),
+                    ["names"] = EnumProp(SelectionConfig.NameKinds, "What the runner selects by: any (tests or classes) or classes (whole classes only).",
+                        SelectionConfig.AnyNames),
                 }),
                 ["defaultSelection"] = ArrayProp("string", "Selection used when run_tests names no tests; empty runs the full suite."),
                 ["results"] = Obj("Test result parser.", [], new JsonObject

@@ -237,6 +237,18 @@ public sealed record SelectionConfig
 
     // \A and \z: $ would also match before a final line feed, and "A\n" would end one command and start another.
     public const string SafeName = @"\A[\p{L}\p{N}_][\p{L}\p{N}_.:/\-\[\]=,*+@#~]{0,299}\z";
+
+    /// <summary>
+    /// What the runner selects by: <see cref="AnyNames"/> (tests or classes, as the agent writes them) or
+    /// <see cref="ClassNames"/> (whole classes only, so one test runs by naming its class).
+    /// </summary>
+    public string Names { get; set; } = AnyNames;
+
+    public const string AnyNames = "any";
+
+    public const string ClassNames = "classes";
+
+    public static readonly IReadOnlyList<string> NameKinds = [AnyNames, ClassNames];
 }
 
 public sealed record ResultsConfig

@@ -30,6 +30,9 @@ public sealed class TestRunner(ProjectConfig config, IEnvironment environment, s
     /// <summary>What an agent's run with no names runs; empty for the whole suite.</summary>
     public IReadOnlyList<string> DefaultSelection => config.Tests?.DefaultSelection ?? [];
 
+    /// <summary>The project's runner selects whole classes only (<c>tests.selection.names</c>).</summary>
+    public bool WholeClasses => config.Tests?.Selection?.Names == SelectionConfig.ClassNames;
+
     /// <param name="selection">Tests or classes to run; empty for the whole suite.</param>
     /// <param name="build">Run the project's build command first.</param>
     public async Task<TestRun> RunAsync(IReadOnlyDictionary<string, byte[]?> changes, IReadOnlyList<string> selection, bool build, CancellationToken cancellationToken)

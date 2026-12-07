@@ -96,6 +96,7 @@ public sealed class ConfigInitTests
             ["tests"] = new JsonObject
             {
                 ["command"] = "test",
+                ["selection"] = new JsonObject { ["names"] = "methods" },
                 ["results"] = new JsonObject { ["format"] = "lines", ["passPattern"] = "no-group" },
                 ["files"] = new JsonArray("tests/**"),
             },
@@ -117,6 +118,7 @@ public sealed class ConfigInitTests
         var (_, issues2) = ConfigValidator.ValidateProject(project, catalog, new ApiKeyResolver(user, _ => "sk-ok"));
         Assert.Contains(issues2, i => i.Code == "missing_regex_group");
         Assert.Contains(issues2, i => i.Code == "invalid_window_tokens");
+        Assert.Contains(issues2, i => i.Code == "invalid_selection_names" && i.Path == "tests.selection.names");
     }
 
     [Fact]

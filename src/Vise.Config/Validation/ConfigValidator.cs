@@ -228,6 +228,11 @@ public static class ConfigValidator
         if (tests.Selection is { } selection)
         {
             CheckRegex(selection.NamePattern, "tests.selection.namePattern", issues);
+            if (!SelectionConfig.NameKinds.Contains(selection.Names))
+            {
+                issues.Add(new ValidationIssue(Error, "invalid_selection_names", "tests.selection.names",
+                    $"Unknown kind of test names '{selection.Names}'; known: {string.Join(", ", SelectionConfig.NameKinds)}."));
+            }
         }
 
         for (var i = 0; i < tests.OppositePairs.Count; i++)

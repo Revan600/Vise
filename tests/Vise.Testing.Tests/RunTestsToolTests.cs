@@ -29,9 +29,20 @@ public sealed class RunTestsToolTests : IDisposable
         }
     }
 
-    private TestRunner Runner(RecordingEnvironment environment, List<string> defaults) => new(
-        new ProjectConfig { Tests = new TestConfig { Command = "test {selection}", Selection = new SelectionConfig(), DefaultSelection = defaults } },
+    private TestRunner Runner(RecordingEnvironment environment, List<string> defaults, string names = SelectionConfig.AnyNames) => new(
+        new ProjectConfig { Tests = new TestConfig { Command = "test {selection}", Selection = new SelectionConfig { Names = names }, DefaultSelection = defaults } },
         environment, Path.Combine(temp.Root, "results"));
+
+    [Fact]
+    public void The_names_it_takes_are_described_as_the_project_runner_selects_them()
+    {
+        static string Described(RunTestsTool tool) => tool.Schema.InputSchema["properties"]!["tests"]!["description"]!.GetValue<string>();
+        var environment = new RecordingEnvironment(temp);
+
+        Assert.Equal("Test or class names, as the project's runner selects them.", Described(new RunTestsTool(Runner(environment, []), new FakeWorkChanges())));
+        Assert.Equal("Test class names: the project's runner runs whole classes, so to run one test name its class.",
+            Described(new RunTestsTool(Runner(environment, [], SelectionConfig.ClassNames), new FakeWorkChanges())));
+    }
 
     [Theory]
     [InlineData("{}", "default", "test smoke")]

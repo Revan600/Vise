@@ -37,7 +37,7 @@ to validate everything before a run.
 | `environments.<name>.host`, `port`, `user`, `keyFile`, `hostKey`, `sync` | `22`, ..., `none` | `ssh`: the machine; `hostKey` pins `SHA256:...`; `sync: manifest` brings the remote area to the project's base before each run. |
 | `build.command` | | Run before the tests; its failure is a failed build. `timeoutMinutes` (30) and `silenceMinutes` (10) stop it. |
 | `tests.command` | | The test command; `{selection}` becomes the names the agent asks for, or `defaultSelection`. |
-| `tests.selection` | | How names become a selection: `format` around `{items}`, each `item` with `{name}`, joined by `separator`; `namePattern` limits what a name may hold. |
+| `tests.selection` | | How names become a selection: `format` around `{items}`, each `item` with `{name}`, joined by `separator`; `namePattern` limits what a name may hold; `names` says what the runner selects by: `any` (tests or classes, the default) or `classes` (whole classes only). |
 | `tests.results.format` | `exit-code` | `exit-code`, `lines` (with `passPattern`, `failPattern`), `junit`, `trx` or `xunit` (with `files`, a glob of the result files). |
 | `tests.files` | `[]` | Globs of test files: changes to them go through the `test-changes` gate. |
 | `tests.baseCheck` | `true` | Before the first step, run the tests the brief names on the base, so failures that were there before are known. |
