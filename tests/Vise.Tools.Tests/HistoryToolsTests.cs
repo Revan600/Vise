@@ -175,4 +175,30 @@ public sealed class HistoryToolsTests : IDisposable
         Assert.Equal("no file brief.md", brief.Content);
         Assert.Contains("+LIMIT = 10\n", price.Content);
     }
+
+    [Fact]
+    public async Task A_message_longer_than_half_an_answer_is_cut_so_the_diff_keeps_its_room()
+    {
+        repo.Write("big.txt", string.Concat(Enumerable.Range(0, 1000).Select(i => $"line {i} of the new text\n")));
+        repo.Git("add", "-A");
+        var message = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(message, string.Concat(Enumerable.Range(0, 600).Select(i => $"Item {i:D4} of a squashed history, one line of sixty char\n")));
+            repo.Git("commit", "-q", "-F", message);
+        }
+        finally
+        {
+            File.Delete(message);
+        }
+
+        var head = repo.Git("rev-parse", "HEAD").Trim();
+
+        var info = await new CommitInfoTool(Files, new GitVcs(repo.Root), head, Diffs).InvokeAsync(new JsonObject { ["revision"] = head, ["path"] = "big.txt" }, Token);
+
+        Assert.Matches(@"\n\[the message is cut at 20000 of \d+ characters\]\n\n", info.Content);
+        Assert.Contains("+line 0 of the new text\n", info.Content);
+        Assert.Matches(@"\n\[the diff is cut at \d{5} of \d+ characters\]\n\z", info.Content);
+        Assert.InRange(info.Content.Length, ToolOutcome.MaxChars - 200, ToolOutcome.MaxChars + 200);
+    }
 }

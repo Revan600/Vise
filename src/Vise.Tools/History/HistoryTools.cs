@@ -135,6 +135,7 @@ public sealed partial class CommitInfoTool(IWorkspaceFiles files, IVcs vcs, stri
     public const int RecentCommits = 15;
     private const int MaxFiles = 100;
     private const int MaxBranches = 10;
+    private const int MaxMessageChars = ToolOutcome.MaxChars / 2;
 
     public ToolSchema Schema { get; } = new(
         "commit_info",
@@ -176,7 +177,9 @@ public sealed partial class CommitInfoTool(IWorkspaceFiles files, IVcs vcs, stri
                 .Append(branches.Count > MaxBranches ? $" and {branches.Count - MaxBranches} more" : "").Append('\n');
         }
 
-        text.Append('\n').Append(commit.Message).Append("\n\n");
+        // The message takes at most half an answer, so the files or the diff always have room.
+        var message = AnswerCut.Within(commit.Message, MaxMessageChars, $"the message is cut at {MaxMessageChars} of {commit.Message.Length} characters");
+        text.Append('\n').Append(message.TrimEnd('\n')).Append("\n\n");
         if (path is not null)
         {
             CommitFile? change;
