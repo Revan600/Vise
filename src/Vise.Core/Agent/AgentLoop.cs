@@ -239,7 +239,7 @@ public sealed class AgentLoop(
             }
 
             events.Write(new ModelResponded(time.GetUtcNow(), step, u.Input, u.CacheRead, u.CacheWrite, u.Output, u.Reasoning,
-                reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds));
+                reply.CostUsd, reply.ServedBy, reply.GenerationId, watch.ElapsedMilliseconds, reply.PlanUsedUsd));
             Keep(new ChatMessage(ChatRole.Assistant, reply.Content));
 
             var calls = reply.Content.OfType<ToolUseBlock>().ToList();

@@ -113,7 +113,10 @@ public class OpenAiWireFormatTests
              "usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.004,"opencode":{"allowance":0.004}}}
             """)!.AsObject();
 
-        Assert.Null(wire.ParseResponse(body).CostUsd);
+        var response = wire.ParseResponse(body);
+
+        Assert.Null(response.CostUsd);
+        Assert.Equal(0.004, response.PlanUsedUsd);
     }
 
     [Theory]

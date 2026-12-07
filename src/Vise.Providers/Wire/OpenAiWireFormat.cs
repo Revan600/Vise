@@ -137,7 +137,8 @@ internal sealed class OpenAiWireFormat : IWireFormat
             // OpenCode's plans count a request against the plan's allowance; its usage.cost is no money paid.
             usage?["opencode"] is null ? Json.Double(usage, "cost") : null,
             body["provider"]?.ToString(),
-            body["id"]?.ToString());
+            body["id"]?.ToString(),
+            Json.Double(usage?["opencode"], "allowance"));
     }
 
     private static IEnumerable<JsonObject> Messages(ChatMessage message, string? standIn)

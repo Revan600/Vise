@@ -518,4 +518,17 @@ public class AgentLoopTests
         Assert.Equal("body", Assert.IsType<ToolResultBlock>(sent[2].Content[0]).Content);
         Assert.Equal("keep going", Assert.IsType<TextBlock>(sent[2].Content[1]).Text);
     }
+
+    [Fact]
+    public async Task What_a_reply_took_from_a_plan_goes_into_the_journal_apart_from_money()
+    {
+        var model = new ScriptedModel(new ModelResponse([new TextBlock("answer")], StopReason.EndTurn, OneToken, null, null, null, PlanUsedUsd: 0.003));
+        var journal = new Journal();
+
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), journal, TimeProvider.System).RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        var response = Assert.Single(journal.Events.OfType<ModelResponded>());
+        Assert.Equal((0.003, null), (response.PlanUsedUsd, response.CostUsd));
+        Assert.Equal(0, result.CostUsd);
+    }
 }

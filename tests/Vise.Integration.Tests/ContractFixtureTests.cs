@@ -68,7 +68,7 @@ public sealed class ContractFixtureTests : IDisposable
         sink.Write(new SeatTaken(Now.AddSeconds(1), "p1", 0, 0));
         sink.Write(new ToolCalled(Now.AddSeconds(6), 1, "read", """{"path":"a.cs"}"""));
         sink.Write(new ProviderSwitched(Now.AddSeconds(7), 2, "p1", "p2", "m2", "HTTP 502"));
-        sink.Write(new ModelResponded(Now.AddSeconds(9), 2, 500, 0, 0, 20, 0, 0.002, null, null, 400));
+        sink.Write(new ModelResponded(Now.AddSeconds(9), 2, 500, 0, 0, 20, 0, 0.002, null, null, 400, PlanUsedUsd: 0.0015));
         sink.Write(new ContextCompacted(Now.AddSeconds(9), 3, 120_000, 30_000, 2, 1800, "text", 1, 4000, 0.0007, "## Plan\n1. done",
             "STATE (computed by the harness from your calls) after step 2"));
         sink.Write(new SeatReleased(Now.AddSeconds(9), "p2", 1));

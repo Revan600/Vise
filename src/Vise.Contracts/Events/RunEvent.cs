@@ -44,7 +44,8 @@ public sealed record ModelResponded(
     double? CostUsd,
     string? ServedBy,
     string? GenerationId,
-    long ModelMs) : RunEvent(Ts);
+    long ModelMs,
+    double? PlanUsedUsd = null) : RunEvent(Ts);
 
 public sealed record ToolCalled(DateTimeOffset Ts, int Step, string Tool, string Input) : RunEvent(Ts);
 

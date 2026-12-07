@@ -3,7 +3,7 @@
 {"type":"seat","provider":"p1","seat":0,"waitedMs":0,"ts":"2026-12-06T10:00:01+00:00"}
 {"type":"tool_call","step":1,"tool":"read","input":"{\u0022path\u0022:\u0022a.cs\u0022}","ts":"2026-12-06T10:00:06+00:00"}
 {"type":"provider_switch","step":2,"from":"p1","to":"p2","model":"m2","reason":"HTTP 502","ts":"2026-12-06T10:00:07+00:00"}
-{"type":"response","step":2,"inputTokens":500,"cacheReadTokens":0,"cacheWriteTokens":0,"outputTokens":20,"reasoningTokens":0,"costUsd":0.002,"modelMs":400,"ts":"2026-12-06T10:00:09+00:00"}
+{"type":"response","step":2,"inputTokens":500,"cacheReadTokens":0,"cacheWriteTokens":0,"outputTokens":20,"reasoningTokens":0,"costUsd":0.002,"modelMs":400,"planUsedUsd":0.0015,"ts":"2026-12-06T10:00:09+00:00"}
 {"type":"context_compact","step":3,"promptTokens":120000,"tokensAfter":30000,"tailTurns":2,"notesWords":1800,"notesFrom":"text","attempts":1,"outputTokens":4000,"costUsd":0.0007,"notes":"## Plan\n1. done","state":"STATE (computed by the harness from your calls) after step 2","ts":"2026-12-06T10:00:09+00:00"}
 {"type":"seat_free","provider":"p2","seat":1,"ts":"2026-12-06T10:00:09+00:00"}
 {"type":"gate","gate":"full-run","passed":true,"feedback":"","ts":"2026-12-06T10:00:10+00:00"}
