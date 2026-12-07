@@ -94,4 +94,44 @@ public sealed class FactPackTests
 
         Assert.Contains("The old line came with: abc1234 2026-11-30 Keep the bulk rule (tests/test_cart.py:7).", Assert.Single(built.Items));
     }
+
+    [Fact]
+    public async Task Multiple_changed_definitions_read_each_source_file_once_and_skip_other_languages()
+    {
+        var files = new (string Path, string Code)[]
+        {
+            ("src/box.cpp", "struct Box {\n    int Width() {\n        return 1;\n    }\n    int Height() {\n        return 2;\n    }\n};\n"),
+            ("src/layout.cpp", "int area(Box b) { return b.Width() * b.Height(); }\n"),
+            ("vendor/wpt.js", "function demo(b) { return b.Width() + b.Height(); }\n"),
+        };
+        var catalog = LanguageCatalog.BuiltIn();
+        var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([.. files.Select(f => builder.Parse(f.Path, "h", Encoding.UTF8.GetBytes(f.Code), catalog.ForFile(f.Path)!))]);
+        var texts = files.ToDictionary(f => f.Path, f => Encoding.UTF8.GetBytes(f.Code));
+        var reads = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        var code = new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p =>
+        {
+            reads.AddOrUpdate(p, 1, (_, n) => n + 1);
+            return texts.GetValueOrDefault(p);
+        }, builder);
+        var pack = new FactPack(code, [new Regex("^tests/")], new Regex("assert"));
+
+        var diff = new FileDiff("src/box.cpp", false, false,
+        [
+            new DiffLine(' ', 2, 2, "    int Width() {"),
+            new DiffLine('-', 3, 0, "        return 1;"),
+            new DiffLine('+', 0, 3, "        return 10;"),
+            new DiffLine(' ', 5, 5, "    int Height() {"),
+            new DiffLine('-', 6, 0, "        return 2;"),
+            new DiffLine('+', 0, 6, "        return 20;"),
+        ]);
+
+        var built = await pack.BuildAsync([diff], TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, built.Items.Count);
+        Assert.All(built.Items, item => Assert.Contains("src/layout.cpp:1", item));
+        Assert.All(built.Items, item => Assert.DoesNotContain("vendor/wpt.js", item));
+        Assert.False(reads.ContainsKey("vendor/wpt.js"));
+        Assert.Equal(1, reads["src/layout.cpp"]);
+    }
 }

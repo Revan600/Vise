@@ -115,4 +115,47 @@ public sealed class NarrowingTests
 
         Assert.Equal(count, Assert.Single(index.References("f", "", 50)).Arguments);
     }
+
+    [Fact]
+    public void ReferencesMany_reads_each_matching_file_once_and_filters_by_language()
+    {
+        var files = new (string Path, string Code)[]
+        {
+            ("src/a.cpp", "struct Box { int Width() { return 1; } int Height() { return 2; } };\n"),
+            ("src/use.cpp", "int f(Box b) { return b.Width() + b.Height(); }\n"),
+            ("vendor/wpt.js", "function run(b) { return b.Width() + b.Height(); }\n"),
+        };
+        var builder = new IndexBuilder(Catalog, SourceText.Utf8Only);
+        var tree = new TreeIndex([.. files.Select(f => builder.Parse(f.Path, "h", Encoding.UTF8.GetBytes(f.Code), Catalog.ForFile(f.Path)!))]);
+        var texts = files.ToDictionary(f => f.Path, f => Encoding.UTF8.GetBytes(f.Code));
+        var reads = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        var index = new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p =>
+        {
+            reads.AddOrUpdate(p, 1, (_, n) => n + 1);
+            return texts.GetValueOrDefault(p);
+        }, builder);
+
+        var results = index.ReferencesMany([
+            new ReferenceQuery("Box::Width", 10, Language: "cpp"),
+            new ReferenceQuery("Box::Height", 10, Language: "cpp"),
+        ], "", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, results.Count);
+        Assert.Contains(results[0], r => r.Path == "src/use.cpp" && r.Exact);
+        Assert.Contains(results[1], r => r.Path == "src/use.cpp" && r.Exact);
+        Assert.DoesNotContain(results[0], r => r.Path == "vendor/wpt.js");
+        Assert.False(reads.ContainsKey("vendor/wpt.js"));
+        Assert.Equal(1, reads["src/use.cpp"]);
+    }
+
+    [Fact]
+    public void ReferencesMany_honors_cancellation()
+    {
+        var index = Index(("a.cs", "class A { void F() {} }"));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            index.ReferencesMany([new ReferenceQuery("A.F", 10)], "", cts.Token));
+    }
 }

@@ -64,8 +64,22 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
         }
 
         var listed = new HashSet<string>(StringComparer.Ordinal);
-        items.AddRange(Twins(diff, Mark, listed, notes));
-        items.AddRange(Callers(diff, Mark, listed, notes));
+        var twinCandidates = TwinCandidates(diff);
+        var callerCandidates = Changed(diff).Where(c => !CommonMembers.Contains(c.Definition.Name)).ToList();
+        var queries = new List<ReferenceQuery>(twinCandidates.Count + callerCandidates.Count);
+        foreach (var (name, language) in twinCandidates)
+        {
+            queries.Add(new ReferenceQuery(name, Found, Language: language));
+        }
+
+        foreach (var (path, definition) in callerCandidates)
+        {
+            queries.Add(new ReferenceQuery(definition.Qualified, Found, Language: code.LanguageName(path)));
+        }
+
+        var references = code.ReferencesMany(queries, "", cancellationToken);
+        items.AddRange(Twins(twinCandidates, references, Mark, listed, notes));
+        items.AddRange(Callers(callerCandidates, references, twinCandidates.Count, Mark, listed, notes));
 
         var expectations = new List<string>();
         foreach (var file in diff.Where(f => IsTest(f.Path)))
@@ -172,11 +186,12 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     }
 
     // A call the work adds, and the other places that make the same call: one may carry a condition the other lacks.
-    private IEnumerable<string> Twins(IReadOnlyList<FileDiff> diff, Func<string, int, string> mark, HashSet<string> listed, List<string> notes)
+    private List<(string Name, string? Language)> TwinCandidates(IReadOnlyList<FileDiff> diff)
     {
-        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var byName = new SortedDictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var file in diff.Where(f => !IsTest(f.Path)))
         {
+            var fileLanguage = code.LanguageName(file.Path);
             var removed = string.Join('\n', file.Lines.Where(l => l.Kind == '-').Select(l => l.Text));
             foreach (var line in file.Lines.Where(l => l.Kind == '+'))
             {
@@ -185,14 +200,41 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
                     var name = call.Groups[1].Value;
                     if (!CommonMembers.Contains(name) && !Regex.IsMatch(removed, $@"\b{Regex.Escape(name)}\s*\("))
                     {
-                        names.Add(name);
+                        if (!byName.TryGetValue(name, out var languages))
+                        {
+                            byName[name] = languages = new HashSet<string>(StringComparer.Ordinal);
+                        }
+
+                        if (fileLanguage is not null)
+                        {
+                            languages.Add(fileLanguage);
+                        }
                     }
                 }
             }
         }
 
+        var candidates = new List<(string Name, string? Language)>();
+        foreach (var (name, languages) in byName)
+        {
+            // A name defined once or twice, called at a handful of places outside the tests: there a twin means something.
+            if (code.Find(name).Count is 0 or > MaxDeclarations)
+            {
+                continue;
+            }
+
+            candidates.Add((name, languages.Count == 1 ? languages.First() : null));
+        }
+
+        return candidates;
+    }
+
+    private IEnumerable<string> Twins(
+        List<(string Name, string? Language)> candidates, IReadOnlyList<IReadOnlyList<Reference>> references,
+        Func<string, int, string> mark, HashSet<string> listed, List<string> notes)
+    {
         var count = 0;
-        foreach (var name in names)
+        for (var i = 0; i < candidates.Count; i++)
         {
             if (count >= MaxTwins)
             {
@@ -200,13 +242,8 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
                 yield break;
             }
 
-            // A name defined once or twice, called at a handful of places outside the tests: there a twin means something.
-            if (code.Find(name).Count is 0 or > MaxDeclarations)
-            {
-                continue;
-            }
-
-            var calls = code.References(name, "", Found).Where(r => r.Arguments is not null && !IsTest(r.Path)).ToList();
+            var name = candidates[i].Name;
+            var calls = references[i].Where(r => r.Arguments is not null && !IsTest(r.Path)).ToList();
             var changedHere = calls.Count(c => mark(c.Path, c.Line).StartsWith("[changed", StringComparison.Ordinal));
             if (calls.Count is < MinTwinUses or > MaxTwinUses || changedHere == 0)
             {
@@ -222,19 +259,22 @@ public sealed partial class FactPack(CodeIndex code, IReadOnlyList<Regex> testFi
     }
 
     // The definitions the work changes (lines added, or only removed) and their uses the work did not touch.
-    private IEnumerable<string> Callers(IReadOnlyList<FileDiff> diff, Func<string, int, string> mark, HashSet<string> listed, List<string> notes)
+    private IEnumerable<string> Callers(
+        List<(string Path, Definition Definition)> candidates, IReadOnlyList<IReadOnlyList<Reference>> references, int offset,
+        Func<string, int, string> mark, HashSet<string> listed, List<string> notes)
     {
         var count = 0;
-        foreach (var (path, definition) in Changed(diff))
+        for (var i = 0; i < candidates.Count; i++)
         {
-            if (listed.Contains(definition.Name) || CommonMembers.Contains(definition.Name))
+            var (path, definition) = candidates[i];
+            if (listed.Contains(definition.Name))
             {
                 continue;
             }
 
             // By name the index finds every member so called: with others about, only uses of this one (qualified, in scope, by type) count.
             var several = code.Find(definition.Name).Count > 1;
-            var uses = code.References(definition.Qualified, "", Found)
+            var uses = references[offset + i]
                 .Where(r => !(r.Path == path && definition.Line <= r.Line && r.Line <= definition.EndLine))
                 .Where(r => definition.MinArguments < 0 || r.Arguments is not null)
                 .Where(r => !several || r.Exact || r.Path == path)

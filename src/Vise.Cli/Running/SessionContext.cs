@@ -20,8 +20,20 @@ internal sealed record SessionContext(WorkSession Session, CodeIndex Code, ToolC
         var files = ReferenceTrees.Mount(session.Files, project, config);
         var code = CodeIndexes.Create(project, config, text,
             () => session.Files.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : session.Files.Read(c.Key), StringComparer.Ordinal),
-            path => files.FileExists(path) ? files.Read(path) : null, readerJournal, runner, cancellationToken);
+            path => TryRead(files, path), readerJournal, runner, cancellationToken);
         return new SessionContext(session, code, ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn));
+    }
+
+    internal static byte[]? TryRead(Abstractions.Work.IWorkspaceFiles files, string path)
+    {
+        try
+        {
+            return files.Read(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The tool context of a run: what its tools see, and the project's tools and settings.</summary>

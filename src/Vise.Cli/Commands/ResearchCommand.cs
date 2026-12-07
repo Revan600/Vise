@@ -42,7 +42,7 @@ internal static class ResearchCommand
         using var runner = new AgentRunner(provider, project.SessionDir(zone), control: control);
         var files = ReferenceTrees.Mount(new DirectoryFiles(project.Root, WorkSessions.Paths), project, config);
         var text = new SourceText(config.Code.FallbackEncodings);
-        var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => files.FileExists(path) ? files.Read(path) : null,
+        var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => SessionContext.TryRead(files, path),
             journal: null, runner, control.Token);
         var prompts = new ProjectPrompts(project, config, runner);
         AgentResult result;
