@@ -57,4 +57,23 @@ public sealed class WorkingCopyTrackerTests : IDisposable
 
         Assert.Equal(["a.txt"], Reads(tracker, changedSince: started));
     }
+
+    [Fact]
+    public async Task Parallel_scans_sharing_one_cache_file_succeed_even_when_locked()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            File($"src/f{i}.cs", $"class C{i} {{ }}");
+        }
+
+        // Many concurrent runs starting at once must never fail on tracker.bin contention.
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(() => Tracker().Scan())));
+        Assert.All(results, r => Assert.Equal(20, r.Count));
+
+        // Even if another process holds tracker.bin without sharing, Scan still succeeds by falling back.
+        using (new FileStream(Path.Combine(root, "tracker.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(20, Tracker().Scan().Count);
+        }
+    }
 }

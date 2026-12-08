@@ -26,9 +26,22 @@ public sealed class ObjectStore(string directory)
         {
             File.Move(temp, path, overwrite: false);
         }
-        catch (IOException) when (File.Exists(path))
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && File.Exists(path))
         {
-            File.Delete(temp);
+            // Another run wrote the exact same content hash simultaneously.
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
 
         return hash;

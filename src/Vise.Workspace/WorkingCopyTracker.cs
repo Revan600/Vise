@@ -1,3 +1,5 @@
+using Vise.Abstractions.IO;
+
 namespace Vise.Workspace;
 
 /// <summary>
@@ -55,7 +57,9 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
 
         try
         {
-            using var reader = new BinaryReader(File.OpenRead(statePath));
+            // Delete sharing: another run may replace tracker.bin while this one reads it.
+            using var stream = new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);
+            using var reader = new BinaryReader(stream);
             if (!reader.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic) || reader.ReadInt32() != FormatVersion)
             {
                 return state;
@@ -67,7 +71,7 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
                 state[path] = new TrackedFile(reader.ReadString(), reader.ReadInt64(), new DateTime(reader.ReadInt64(), DateTimeKind.Utc));
             }
         }
-        catch (EndOfStreamException)
+        catch (Exception e) when (e is EndOfStreamException or FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
         {
             state.Clear();
         }
@@ -77,9 +81,8 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
 
     private void Save(Dictionary<string, TrackedFile> state)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-        var temporary = $"{statePath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
-        using (var writer = new BinaryWriter(File.Create(temporary)))
+        using var buffer = new MemoryStream();
+        using (var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))
         {
             writer.Write(Magic);
             writer.Write(FormatVersion);
@@ -93,6 +96,13 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
             }
         }
 
-        File.Move(temporary, statePath, overwrite: true);
+        try
+        {
+            AtomicFile.Write(statePath, buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // tracker.bin is a shared speed cache: if several runs replace it at the same instant, another run is writing it.
+        }
     }
 }

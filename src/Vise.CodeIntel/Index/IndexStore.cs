@@ -86,13 +86,59 @@ public sealed class IndexStore(string directory, long limitBytes)
 
     private static void Save(string path, TreeIndex index)
     {
-        var temporary = $"{path}.{Environment.ProcessId}.tmp";
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            IndexFormat.Write(stream, index);
-        }
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
+            {
+                IndexFormat.Write(stream, index);
+            }
 
-        File.Move(temporary, path, overwrite: true);
+            Replace(temporary, path);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    // On Windows a reader or scanner touching the target blocks the move briefly; retry, and accept an index already saved.
+    private static void Replace(string temporary, string path)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (true)
+        {
+            try
+            {
+                File.Move(temporary, path, overwrite: true);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (DateTime.UtcNow < deadline)
+                {
+                    Thread.Sleep(Random.Shared.Next(5, 25));
+                    continue;
+                }
+
+                // Content-addressed cache: if the same key is already readable on disk, keeping it is equivalent.
+                if (Load(path) is not null)
+                {
+                    return;
+                }
+
+                throw;
+            }
+        }
     }
 
     // The system drops the lock of a process that died, so a lease never outlives its holder. The file stays: deleted on
