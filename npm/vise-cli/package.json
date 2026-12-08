@@ -1,6 +1,6 @@
 {
   "name": "vise-cli",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Shell-less coding agent harness with isolated overlays, test and blind-review gates, and branch publishing.",
   "license": "MIT",
   "repository": {
@@ -28,8 +28,8 @@
     "node": ">=20"
   },
   "optionalDependencies": {
-    "@revan600/vise-win32-x64": "0.1.2",
-    "@revan600/vise-linux-x64": "0.1.2",
-    "@revan600/vise-darwin-arm64": "0.1.2"
+    "@revan600/vise-win32-x64": "0.1.3",
+    "@revan600/vise-linux-x64": "0.1.3",
+    "@revan600/vise-darwin-arm64": "0.1.3"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "vise-dashboard",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Local read-only web panel for the runs of every vise process on this machine.",
   "license": "MIT",
   "repository": {
