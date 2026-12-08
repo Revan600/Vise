@@ -14,7 +14,7 @@ from pathlib import Path
 
 REPLY = {
     "id": "gen-smoke",
-    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "The shop has one function, total.\nSTATUS: done"}}],
+    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "# The shop has one function, total\n\n## Answer\n`shop.py` defines `total(items)` returning `sum(items)`.\n"}}],
     "usage": {"prompt_tokens": 100, "completion_tokens": 10},
 }
 
