@@ -74,19 +74,19 @@ internal sealed class AgentRunner : IDisposable, IPoolObserver
         string zone, string mode, string system, string task, IEnumerable<ITool> tools, ToolAccess access, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null, CompactionSettings? compact = null, Func<string?>? state = null) =>
+        IReadOnlyList<ShownLines>? shown = null, ReportCheck? reported = null, CompactionSettings? compact = null, Func<string?>? state = null) =>
         RunAsync(zone, mode, system, task, new ToolRegistry(tools, access), cancellationToken, gates, conversation: conversation, history: history, trim: trim,
             nudge: nudge, shown: shown, reported: reported, compact: compact, state: state);
 
     /// <param name="gateEveryAnswer">Every final answer goes through the gates, not only a report of done (a reviewer's reply).</param>
-    /// <param name="reported">Whether an answer is the report the mode asks for; null takes any answer.</param>
+    /// <param name="reported">The answer the mode asks for, and the nudge for a reply that is not it; null takes any answer.</param>
     /// <param name="compact">Compaction near the window; null leaves the window to the trimmer.</param>
     /// <param name="state">What the harness knows of the work for a compaction's state block, besides the calls.</param>
     public async Task<AgentResult> RunAsync(
         string zone, string mode, string system, string task, IToolSet tools, CancellationToken cancellationToken,
         IReadOnlyList<Abstractions.Agent.IDoneGate>? gates = null, bool gateEveryAnswer = false, ConversationLog? conversation = null,
         IReadOnlyList<Abstractions.Conversation.ChatMessage>? history = null, TrimSettings? trim = null, BatchNudge? nudge = null,
-        IReadOnlyList<ShownLines>? shown = null, Func<string, bool>? reported = null, CompactionSettings? compact = null, Func<string?>? state = null)
+        IReadOnlyList<ShownLines>? shown = null, ReportCheck? reported = null, CompactionSettings? compact = null, Func<string?>? state = null)
     {
         try
         {

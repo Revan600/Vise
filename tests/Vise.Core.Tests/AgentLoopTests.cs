@@ -143,7 +143,7 @@ public class AgentLoopTests
         var model = new ScriptedModel(Says("let me edit the trip"), Calls(new ToolUseBlock("c1", "echo", [])), Says("STATUS: done"));
         var journal = new Journal();
 
-        var result = await new AgentLoop(model, new Tools(new EchoTool()), journal, TimeProvider.System, reported: t => t.Contains("STATUS"))
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), journal, TimeProvider.System, reported: FinalReport.Check)
             .RunAsync("sys", "task", TestContext.Current.CancellationToken);
 
         Assert.Equal("STATUS: done", result.Text);
@@ -158,7 +158,7 @@ public class AgentLoopTests
         var held = new ScriptedModel(Says("thinking aloud"));
         var free = new ScriptedModel(Says("thinking aloud"));
 
-        var nudged = await new AgentLoop(held, new Tools(new EchoTool()), new Journal(), TimeProvider.System, reported: _ => false)
+        var nudged = await new AgentLoop(held, new Tools(new EchoTool()), new Journal(), TimeProvider.System, reported: new ReportCheck(_ => false, "not yet"))
             .RunAsync("sys", "task", TestContext.Current.CancellationToken);
         var plain = await new AgentLoop(free, new Tools(new EchoTool()), new Journal(), TimeProvider.System)
             .RunAsync("sys", "task", TestContext.Current.CancellationToken);
