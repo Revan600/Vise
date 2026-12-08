@@ -8,7 +8,7 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
     <Authors>Vise contributors</Authors>
   </PropertyGroup>
 </Project>
