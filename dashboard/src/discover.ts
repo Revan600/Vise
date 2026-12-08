@@ -112,18 +112,23 @@ function sessionJournals(root: string, since: Date, out: JournalRef[]): void {
 export function discover(root: string, since: Date): JournalRef[] {
   const out: JournalRef[] = [];
   sessionJournals(root, since, out);
-  for (const clone of clonesIn(path.join(root, '.vise', 'cache'), CLONE_DEPTH)) sessionJournals(clone, since, out);
+  for (const clone of clonesIn(path.join(root, '.vise', 'cache'), CLONE_DEPTH, STORES)) sessionJournals(clone, since, out);
   return out;
 }
 
 const CLONE_DEPTH = 4;
 
+// Folders of the cache that hold no workspace: the snapshot store (ProjectPaths.ObjectsDir in Vise), hundreds of
+// folders of objects that every poll would list.
+const STORES: ReadonlySet<string> = new Set(['objects']);
+const NONE: ReadonlySet<string> = new Set();
+
 // A workspace is a folder with .vise/sessions; its own insides (.git, .vise) are not searched further.
-function clonesIn(dir: string, depth: number): string[] {
+function clonesIn(dir: string, depth: number, skip: ReadonlySet<string> = NONE): string[] {
   if (depth === 0) return [];
   const found: string[] = [];
   for (const d of names(dir)) {
-    if (!d.isDirectory() || d.name === '.git' || d.name === '.vise') continue;
+    if (!d.isDirectory() || d.name === '.git' || d.name === '.vise' || skip.has(d.name)) continue;
     const sub = path.join(dir, d.name);
     if (fs.existsSync(path.join(sub, '.vise', 'sessions'))) found.push(sub);
     else found.push(...clonesIn(sub, depth - 1));

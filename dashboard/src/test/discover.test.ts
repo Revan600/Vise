@@ -34,8 +34,11 @@ test('journals of workspaces in the project cache are found, a few folders down,
     journal(path.join(project, '.vise', 'cache', 'reviews', 'pushed'), 'pushed');
     journal(path.join(project, '.vise', 'cache', 'a', 'b', 'c', 'deep'), 'deep');
     journal(path.join(project, '.vise', 'cache', 'a', 'b', 'c', 'd', 'too-deep'), 'lost');
+    // The snapshot store is not searched: a workspace never lives there.
+    journal(path.join(project, '.vise', 'cache', 'objects', 'ab'), 'store');
+    journal(path.join(project, '.vise', 'cache', 'a', 'objects'), 'nested');
     const found = discover(project, new Date(2000, 0, 1));
-    assert.deepEqual(found.map((r) => r.zone).sort(), ['deep', 'own', 'pushed']);
+    assert.deepEqual(found.map((r) => r.zone).sort(), ['deep', 'nested', 'own', 'pushed']);
     assert.ok(found.every((r) => r.project === project));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
