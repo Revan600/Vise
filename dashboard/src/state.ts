@@ -235,7 +235,11 @@ export class StateBuilder {
   }
 
   build(view: View = {}): State {
-    const c = this.collect(view);
+    return this.state(this.collect(view));
+  }
+
+  /** The state of collected runs: what /api/state answers. */
+  state(c: Collected): State {
     const { now, snap } = c;
     const kpis: Kpis = { running: 0, waitingSeat: 0, endedTodayOk: 0, endedTodayNotOk: 0, costToday: 0, costWindow: 0, cacheHit: null };
     const tokens: Tokens = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };

@@ -13,13 +13,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let fx: Fixture;
 let server: http.Server;
 let base: string;
+let collects = 0;
 
 before(async () => {
   fx = makeFixture();
-  server = createServer({
-    builder: new StateBuilder({ home: fx.home, days: 2, now: () => NOW }),
-    indexHtml: path.join(here, '..', '..', 'static', 'index.html'),
-  });
+  const builder = new StateBuilder({ home: fx.home, days: 2, now: () => NOW });
+  const collect = builder.collect.bind(builder);
+  builder.collect = (view) => {
+    collects++;
+    return collect(view);
+  };
+  server = createServer({ builder, indexHtml: path.join(here, '..', '..', 'static', 'index.html') });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -48,6 +52,15 @@ test('/api/providers answers for the open section', async () => {
   const providers = await (await get('/api/providers')).json();
   assert.deepEqual(providers.map((p: { name: string }) => p.name), ['p1', 'p2', 'p3']);
   assert.equal((await get('/api/bench')).status, 404);
+});
+
+test('the state and the providers of one view share one reading of the journals', async () => {
+  const before = collects;
+  assert.equal((await get('/api/state?days=3')).status, 200);
+  assert.equal((await get('/api/providers?days=3')).status, 200);
+  assert.equal(collects - before, 1, 'the same view');
+  assert.equal((await get('/api/providers?days=4')).status, 200);
+  assert.equal(collects - before, 2, 'another view reads on its own');
 });
 
 test('the card of a running run: timeline, diff, reviewer rounds and the transcript', async () => {

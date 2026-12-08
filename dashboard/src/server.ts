@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { buildProviders } from './providers.js';
 import { allowedFile, allowedJournal, readCard } from './runcard.js';
-import type { StateBuilder, View } from './state.js';
+import type { Collected, StateBuilder, View } from './state.js';
 
 // Several open pages polling at once share one build.
 const REUSE_MS = 1000;
@@ -87,6 +87,8 @@ export function createServer({ builder, indexHtml, meta }: ServerOptions): http.
       const v = view(url);
       if (typeof v === 'string') return json(res, 400, { error: v });
       const key = `${v.days ?? ''}|${v.project ?? ''}`;
+      // The state and the providers of a view come from one reading of the home and the journals.
+      const collected = (): Collected => reuse.get(`collect|${key}`, () => builder.collect(v)) as Collected;
       switch (url.pathname) {
         case '/':
         case '/index.html':
@@ -94,9 +96,9 @@ export function createServer({ builder, indexHtml, meta }: ServerOptions): http.
         case '/api/health':
           return json(res, 200, { ok: true, ...(meta ?? { pid: process.pid }) });
         case '/api/state':
-          return json(res, 200, reuse.get(`state|${key}`, () => builder.build(v)));
+          return json(res, 200, reuse.get(`state|${key}`, () => builder.state(collected())));
         case '/api/providers':
-          return json(res, 200, reuse.get(`providers|${key}`, () => buildProviders(builder.collect(v), builder.isAlive)));
+          return json(res, 200, reuse.get(`providers|${key}`, () => buildProviders(collected(), builder.isAlive)));
         case '/api/run': {
           const roots = builder.projectRoots();
           const file = allowedJournal(url.searchParams.get('journal') ?? '', roots);
