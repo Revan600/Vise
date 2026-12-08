@@ -173,7 +173,7 @@ public sealed class TestTaskTests : IDisposable
                 ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = "third_party/lib/util/helper.py" }),
                 ScriptedModelServer.ToolCall("c3", "grep", new JsonObject { ["pattern"] = "def helper" }),
                 ScriptedModelServer.ToolCall("c4", "grep", new JsonObject { ["pattern"] = "def helper", ["path"] = "third_party/lib" }),
-                ScriptedModelServer.Text("helper doubles its argument."),
+                ScriptedModelServer.Text("# helper doubles its argument\n\n## Answer\nIt returns x * 2."),
             ]);
             Providers(model.Url);
 

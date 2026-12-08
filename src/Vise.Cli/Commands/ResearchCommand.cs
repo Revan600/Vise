@@ -27,6 +27,13 @@ internal static class ResearchCommand
         return command;
     }
 
+    /// <summary>
+    /// How a finished run ends: an answer that is still no document after the nudges is unreported, as an implementer's
+    /// answer without a STATUS line is, not ok.
+    /// </summary>
+    internal static string Status(AgentResult result) =>
+        result.Status != AgentStatus.Ok ? "fail" : ResearchDocument.Is(result.Text) ? "ok" : "unreported";
+
     private static async Task<int> RunAsync(string zone, FileInfo brief, string provider, DirectoryInfo workspace, CancellationToken cancellationToken)
     {
         if (!brief.Exists)
@@ -58,7 +65,7 @@ internal static class ResearchCommand
         }
 
         var interrupted = control.EndStatus is null && cancellationToken.IsCancellationRequested;
-        var status = control.EndStatus ?? (interrupted ? RunControl.Stopped : result.Status == AgentStatus.Ok ? "ok" : "fail");
+        var status = control.EndStatus ?? (interrupted ? RunControl.Stopped : Status(result));
         await runner.FinishAsync(status, result, [], interrupted ? CancellationToken.None : cancellationToken);
         return status switch { "ok" => 0, RunControl.Stalled or RunControl.Stopped => RunControls.ExitCode(status), _ => 1 };
     }
