@@ -1,6 +1,6 @@
 {
   "name": "vise-dashboard",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Local read-only web panel for the runs of every vise process on this machine.",
   "license": "MIT",
   "repository": {
@@ -24,11 +24,24 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "build:server": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "build:web": "tsc -p tsconfig.web.json && vite build",
+    "build": "npm run build:server && npm run build:web",
+    "dev:web": "vite",
     "test": "npm run build && node -e \"const fs=require('fs'),cp=require('child_process');const files=fs.readdirSync('dist/test').filter(f=>f.endsWith('.test.js')).map(f=>'dist/test/'+f);process.exit(cp.spawnSync(process.execPath,['--test',...files],{stdio:'inherit'}).status??1)\""
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^20.19.43",
-    "typescript": "^7.0.2"
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

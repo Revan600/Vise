@@ -26,20 +26,16 @@ the OS temp directory, never in a project or the Vise home). Pass `--foreground`
 
 Open `http://127.0.0.1:8787/`. Sections:
 
-- **Runs** - live runs: zone and project, the prompt of the last step (its peak when larger, and how often it was
-  trimmed), provider (upstream, seat n of m), cost and steps, what the run does now, how long it has been silent; a
-  seat wait is tagged; reviewers under their run.
-- **History** - every run of the window, filtered by status and provider, sortable.
-- **Providers** - seats taken of the limit, last-minute requests and input tokens against `rpm` and `tpm`, today's
-  requests against `rpd`, cooling with its reason, and runs, steps, cost and cache hit over the window.
-- **Projects** - runs, outcomes, cost and the last run of each known project.
+- **Runs** - master-detail split view with live runs pinned at top, recent runs below, instant search (`/`), status and
+  provider filters, nested review rounds, and keyboard navigation (`j` / `k`). Selecting a run opens its inspector with
+  tabs for **Overview** (interactive context & cost chart, review rounds, compactions, warnings, final report),
+  **Transcript** (filterable, searchable conversation with live follow and collapsible tool calls/results), **Diff**
+  (file-indexed unified diff viewer), and **Timeline & Gates**.
+- **Providers** - capacity gauges for seats, `rpm`, `tpm`, and `rpd`, cooling alerts, and window usage.
+- **Projects** - pass-rate summary, spend, and one-click drill-down into a project's runs.
 
-A click on a run opens its card: a chart of prompt tokens and cost by step (point at a step for its numbers and what
-happened there, click to find it in the timeline), provider path, key events, gates, review rounds, the work's diff,
-the final report and the transcript of the conversation (each tool call with its input and result).
-
-The page polls `/api/state` every 2 seconds and asks `/api/providers` and `/api/run` only for the open
-section or card. Requires Node.js 20 or newer; no runtime dependencies.
+The page polls `/api/state` every 2 seconds and asks `/api/providers` and `/api/run` only for the active view or when a
+selected run's events advance. Built as a single-file SPA with zero runtime dependencies; requires Node.js 20 or newer.
 
 ## What it reads
 
