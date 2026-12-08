@@ -16,10 +16,10 @@ const row = (name: string, s: State = state): RunRow => {
   return r;
 };
 
-before(() => {
+before(async () => {
   fx = makeFixture();
   builder = new StateBuilder({ home: fx.home, days: 2, now: () => NOW });
-  state = builder.build();
+  state = await builder.build();
 });
 after(() => fx.cleanup());
 
@@ -121,11 +121,11 @@ test('projects: runs, outcomes, cost and the last run in the window', () => {
   assert.equal(p.lastRun, row('running').start);
 });
 
-test('a project filter keeps that project; an unknown project shows all', () => {
-  const one = builder.build({ project: fx.repo });
+test('a project filter keeps that project; an unknown project shows all', async () => {
+  const one = await builder.build({ project: fx.repo });
   assert.equal(one.project, fx.repo.replace(/\\/g, '/'));
   assert.equal(one.runs.length, state.runs.length);
-  const other = builder.build({ project: path.join(fx.dir, 'elsewhere') });
+  const other = await builder.build({ project: path.join(fx.dir, 'elsewhere') });
   assert.equal(other.project, null);
 });
 
@@ -137,13 +137,13 @@ test('seats of live holders, unknown seat formats and cooling providers', () => 
   assert.deepEqual(state.cooling.map((c) => [c.provider, c.reason]), [['p2', 'rate limit']]);
 });
 
-test('a home file that cannot be read keeps its previous value', () => {
+test('a home file that cannot be read keeps its previous value', async () => {
   const health = path.join(fx.home, 'health.bin');
   const saved = fs.readFileSync(health);
   fs.rmSync(health);
   fs.mkdirSync(health);
   try {
-    const again = builder.build();
+    const again = await builder.build();
     assert.deepEqual(again.cooling.map((c) => c.provider), ['p2']);
   } finally {
     fs.rmdirSync(health);
@@ -151,14 +151,14 @@ test('a home file that cannot be read keeps its previous value', () => {
   }
 });
 
-test('the window narrows and widens without reading journals again', () => {
+test('the window narrows and widens without reading journals again', async () => {
   const read = builder.tracker.bytesRead;
-  const narrow = builder.build({ days: 1 });
+  const narrow = await builder.build({ days: 1 });
   assert.ok(!narrow.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals.yesterday)));
   close(narrow.kpis.costWindow, 0.219);
-  builder.build({ days: 2 });
+  await builder.build({ days: 2 });
   assert.equal(builder.tracker.bytesRead, read, 'summaries of the longer window stay in memory');
-  const wide = builder.build({ days: 7 });
+  const wide = await builder.build({ days: 7 });
   assert.ok(wide.runs.some((r) => pathKey(r.journal) === pathKey(fx.journals.old)));
   assert.ok(builder.tracker.bytesRead > read, 'a journal new to the window is read');
 });

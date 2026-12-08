@@ -70,12 +70,32 @@ function names(dir: string): fs.Dirent[] {
   }
 }
 
-function journalsIn(dir: string, since: Date, out: JournalRef[]): void {
-  for (const d of names(dir)) {
+// The walk for journals reads the disk without holding the event loop: a slow disk delays it, not the other requests.
+async function listing(dir: string): Promise<fs.Dirent[]> {
+  try {
+    return await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.promises.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function journalsIn(dir: string, since: Date): Promise<JournalRef[]> {
+  const out: JournalRef[] = [];
+  for (const d of await listing(dir)) {
     if (!d.isFile() || !STAMP.test(d.name)) continue;
     const ref = journalRef(path.join(dir, d.name));
     if (ref && ref.started >= since) out.push(ref);
   }
+  return out;
 }
 
 const CACHE = /[\\/]\.vise[\\/]cache[\\/]/;
@@ -91,29 +111,31 @@ export function ownRoots(roots: string[]): string[] {
   return roots.filter((r) => !CACHE.test(r + '/'));
 }
 
-function sessionJournals(root: string, since: Date, out: JournalRef[]): void {
+async function zoneJournals(zoneDir: string, since: Date): Promise<JournalRef[]> {
+  const review = path.join(zoneDir, 'review');
+  const rounds = (await listing(review)).filter((d) => d.isDirectory() && ROUND.test(d.name));
+  const found = await Promise.all([
+    journalsIn(zoneDir, since),
+    journalsIn(review, since),
+    ...rounds.map((d) => journalsIn(path.join(review, d.name), since)),
+  ]);
+  return found.flat();
+}
+
+async function sessionJournals(root: string, since: Date): Promise<JournalRef[]> {
   const sessions = sessionsDir(root);
-  for (const zone of names(sessions)) {
-    if (!zone.isDirectory()) continue;
-    const zoneDir = path.join(sessions, zone.name);
-    journalsIn(zoneDir, since, out);
-    const review = path.join(zoneDir, 'review');
-    journalsIn(review, since, out);
-    for (const round of names(review)) {
-      if (round.isDirectory() && ROUND.test(round.name)) journalsIn(path.join(review, round.name), since, out);
-    }
-  }
+  const zones = (await listing(sessions)).filter((d) => d.isDirectory());
+  return (await Promise.all(zones.map((zone) => zoneJournals(path.join(sessions, zone.name), since)))).flat();
 }
 
 /**
  * The journals of a project started at or after `since`, with those of every workspace Vise made in its cache (the
  * clone of a branch review, found a few folders down). Only directory listings; no journal is opened.
  */
-export function discover(root: string, since: Date): JournalRef[] {
-  const out: JournalRef[] = [];
-  sessionJournals(root, since, out);
-  for (const clone of clonesIn(path.join(root, '.vise', 'cache'), CLONE_DEPTH, STORES)) sessionJournals(clone, since, out);
-  return out;
+export async function discover(root: string, since: Date): Promise<JournalRef[]> {
+  const clones = await clonesIn(path.join(root, '.vise', 'cache'), CLONE_DEPTH, STORES);
+  const found = await Promise.all([sessionJournals(root, since), ...clones.map((clone) => sessionJournals(clone, since))]);
+  return found.flat();
 }
 
 const CLONE_DEPTH = 4;
@@ -124,16 +146,15 @@ const STORES: ReadonlySet<string> = new Set(['objects']);
 const NONE: ReadonlySet<string> = new Set();
 
 // A workspace is a folder with .vise/sessions; its own insides (.git, .vise) are not searched further.
-function clonesIn(dir: string, depth: number, skip: ReadonlySet<string> = NONE): string[] {
+async function clonesIn(dir: string, depth: number, skip: ReadonlySet<string> = NONE): Promise<string[]> {
   if (depth === 0) return [];
-  const found: string[] = [];
-  for (const d of names(dir)) {
-    if (!d.isDirectory() || d.name === '.git' || d.name === '.vise' || skip.has(d.name)) continue;
-    const sub = path.join(dir, d.name);
-    if (fs.existsSync(path.join(sub, '.vise', 'sessions'))) found.push(sub);
-    else found.push(...clonesIn(sub, depth - 1));
-  }
-  return found;
+  const subs = (await listing(dir))
+    .filter((d) => d.isDirectory() && d.name !== '.git' && d.name !== '.vise' && !skip.has(d.name))
+    .map((d) => path.join(dir, d.name));
+  const found = await Promise.all(
+    subs.map(async (sub) => ((await exists(path.join(sub, '.vise', 'sessions'))) ? [sub] : clonesIn(sub, depth - 1))),
+  );
+  return found.flat();
 }
 
 

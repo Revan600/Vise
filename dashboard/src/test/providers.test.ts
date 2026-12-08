@@ -13,10 +13,10 @@ const p = (name: string): ProviderRow => {
   return r;
 };
 
-before(() => {
+before(async () => {
   fx = makeFixture();
   const builder = new StateBuilder({ home: fx.home, days: 2, now: () => NOW });
-  rows = buildProviders(builder.collect(), builder.isAlive);
+  rows = buildProviders(await builder.collect(), builder.isAlive);
 });
 after(() => fx.cleanup());
 

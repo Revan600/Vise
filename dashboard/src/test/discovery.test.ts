@@ -9,14 +9,15 @@ import { type Fixture, NOW, deadPid, ev, lines, makeFixture, minutesAgo, stamp }
 let fx: Fixture;
 let builder: StateBuilder;
 
-before(() => {
+before(async () => {
   fx = makeFixture();
   builder = new StateBuilder({ home: fx.home, days: 2, now: () => NOW });
-  builder.build();
+  await builder.build();
 });
 after(() => fx.cleanup());
 
-const shown = (journal: string): boolean => builder.build().runs.some((r) => pathKey(r.journal) === pathKey(journal));
+const shown = async (journal: string): Promise<boolean> =>
+  (await builder.build()).runs.some((r) => pathKey(r.journal) === pathKey(journal));
 
 function journal(zone: string): string {
   const t = minutesAgo(3);
@@ -27,24 +28,24 @@ function journal(zone: string): string {
   return file;
 }
 
-test('the projects are walked again only when the run files or the projects change', () => {
+test('the projects are walked again only when the run files or the projects change', async () => {
   const quiet = journal('quiet');
-  assert.ok(!shown(quiet), 'the same run files and projects: no walk');
+  assert.ok(!(await shown(quiet)), 'the same run files and projects: no walk');
 
   const runs = path.join(fx.home, 'runs');
   fs.writeFileSync(path.join(runs, 'another.run'), ['vise-run 1', 'x-1', String(deadPid()), minutesAgo(1).toISOString(), 'z', fx.repo].join('\n') + '\n');
-  assert.ok(shown(quiet), 'a run file came: walked');
+  assert.ok(await shown(quiet), 'a run file came: walked');
 
   const after = journal('after');
-  assert.ok(!shown(after));
+  assert.ok(!(await shown(after)));
   fs.rmSync(path.join(runs, 'another.run'));
-  assert.ok(shown(after), 'a run file went: walked');
+  assert.ok(await shown(after), 'a run file went: walked');
 
   const later = journal('later');
-  assert.ok(!shown(later));
+  assert.ok(!(await shown(later)));
   const projects = path.join(fx.home, 'projects.json');
   const list = JSON.parse(fs.readFileSync(projects, 'utf8'));
   list.projects.push(path.join(fx.dir, 'other').replace(/\\/g, '/'));
   fs.writeFileSync(projects, JSON.stringify(list));
-  assert.ok(shown(later), 'the projects changed: walked');
+  assert.ok(await shown(later), 'the projects changed: walked');
 });

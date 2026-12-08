@@ -79,7 +79,7 @@ export function createServer({ builder, indexHtml, meta }: ServerOptions): http.
   const page = fs.readFileSync(indexHtml, 'utf8');
   const reuse = new Reuse();
 
-  return http.createServer((req, res) => {
+  return http.createServer(async (req, res) => {
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'only GET' });
       if (!localHost(req)) return json(res, 403, { error: 'only local host names' });
@@ -88,7 +88,7 @@ export function createServer({ builder, indexHtml, meta }: ServerOptions): http.
       if (typeof v === 'string') return json(res, 400, { error: v });
       const key = `${v.days ?? ''}|${v.project ?? ''}`;
       // The state and the providers of a view come from one reading of the home and the journals.
-      const collected = (): Collected => reuse.get(`collect|${key}`, () => builder.collect(v)) as Collected;
+      const collected = (): Promise<Collected> => reuse.get(`collect|${key}`, () => builder.collect(v)) as Promise<Collected>;
       switch (url.pathname) {
         case '/':
         case '/index.html':
@@ -96,9 +96,9 @@ export function createServer({ builder, indexHtml, meta }: ServerOptions): http.
         case '/api/health':
           return json(res, 200, { ok: true, ...(meta ?? { pid: process.pid }) });
         case '/api/state':
-          return json(res, 200, reuse.get(`state|${key}`, () => builder.state(collected())));
+          return json(res, 200, await reuse.get(`state|${key}`, async () => builder.state(await collected())));
         case '/api/providers':
-          return json(res, 200, reuse.get(`providers|${key}`, () => buildProviders(collected(), builder.isAlive)));
+          return json(res, 200, await reuse.get(`providers|${key}`, async () => buildProviders(await collected(), builder.isAlive)));
         case '/api/run': {
           const roots = builder.projectRoots();
           const file = allowedJournal(url.searchParams.get('journal') ?? '', roots);

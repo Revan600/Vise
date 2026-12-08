@@ -21,7 +21,7 @@ test('a reviewer journal in the clone of a branch review is a run of the project
   assert.equal(ref.round, 1);
 });
 
-test('journals of workspaces in the project cache are found, a few folders down, as the project runs', () => {
+test('journals of workspaces in the project cache are found, a few folders down, as the project runs', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vise-discover-'));
   try {
     const project = path.join(dir, 'shop');
@@ -37,7 +37,7 @@ test('journals of workspaces in the project cache are found, a few folders down,
     // The snapshot store is not searched: a workspace never lives there.
     journal(path.join(project, '.vise', 'cache', 'objects', 'ab'), 'store');
     journal(path.join(project, '.vise', 'cache', 'a', 'objects'), 'nested');
-    const found = discover(project, new Date(2000, 0, 1));
+    const found = await discover(project, new Date(2000, 0, 1));
     assert.deepEqual(found.map((r) => r.zone).sort(), ['deep', 'nested', 'own', 'pushed']);
     assert.ok(found.every((r) => r.project === project));
   } finally {

@@ -182,13 +182,14 @@ export class StateBuilder {
    * the journals every run file lists. Vise lists each journal a run opens (its reviewers' too) in the run's file and
    * deletes the file when the run ends, so the walk is made again only when that list or the projects changed.
    */
-  private readonly found = new Map<number, { key: string; refs: JournalRef[] }>();
+  private readonly found = new Map<number, { key: string; refs: Promise<JournalRef[]> }>();
 
-  private discovered(roots: string[], snap: HomeSnapshot, keepDays: number, keepSince: Date): JournalRef[] {
+  // A walk under way is shared: views that ask while it runs wait for the same one.
+  private discovered(roots: string[], snap: HomeSnapshot, keepDays: number, keepSince: Date): Promise<JournalRef[]> {
     const key = [...roots, ...snap.runs.flatMap((r) => [r.file, ...(r.value?.journals ?? [])])].join('\n');
     const last = this.found.get(keepDays);
     if (last && last.key === key) return last.refs;
-    const refs = roots.flatMap((root) => discover(root, keepSince));
+    const refs = Promise.all(roots.map((root) => discover(root, keepSince))).then((found) => found.flat());
     this.found.set(keepDays, { key, refs });
     return refs;
   }
@@ -210,7 +211,7 @@ export class StateBuilder {
     return ownRoots(this.homeReader.read().projects?.value ?? []);
   }
 
-  collect(view: View = {}): Collected {
+  async collect(view: View = {}): Promise<Collected> {
     const now = this.now();
     const days = view.days ?? this.options.days;
     const snap = this.homeReader.read();
@@ -233,7 +234,7 @@ export class StateBuilder {
     const since = new Date(now.getTime() - days * 86_400_000);
     const known = new Set<string>();
     const refs = new Map<string, JournalRef>();
-    for (const ref of this.discovered(roots, snap, keepDays, keepSince)) {
+    for (const ref of await this.discovered(roots, snap, keepDays, keepSince)) {
       if (ref.started < keepSince) continue;
       known.add(ref.path);
       if (ref.started >= since) refs.set(pathKey(ref.path), ref);
@@ -268,8 +269,8 @@ export class StateBuilder {
     return { now, days, project, snap, rows: shown, summaries, roots, problems };
   }
 
-  build(view: View = {}): State {
-    return this.state(this.collect(view));
+  async build(view: View = {}): Promise<State> {
+    return this.state(await this.collect(view));
   }
 
   /** The state of collected runs: what /api/state answers. */
