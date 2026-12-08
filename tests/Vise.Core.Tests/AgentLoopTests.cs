@@ -153,6 +153,24 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task A_thought_copied_into_the_text_is_no_research_document()
+    {
+        // An upstream that ended a turn with its reasoning repeated as the text and no call (finish_reason stop).
+        const string Thought = "Let me grep for where a computed property value is produced.";
+        const string Document = "# Fractions are cut at computed time\n\n## Answer\nThe value is an int.";
+        var model = new ScriptedModel(
+            new ModelResponse([new ThinkingBlock(Thought), new TextBlock(Thought)], StopReason.EndTurn, OneToken, 0.02, null, null),
+            Calls(new ToolUseBlock("c1", "echo", [])),
+            Says(Document));
+
+        var result = await new AgentLoop(model, new Tools(new EchoTool()), new Journal(), TimeProvider.System, reported: ResearchDocument.Check)
+            .RunAsync("sys", "task", TestContext.Current.CancellationToken);
+
+        Assert.Equal((AgentStatus.Ok, Document, 3), (result.Status, result.Text, result.Steps));
+        Assert.Equal(ResearchDocument.Check.Nudge, Assert.IsType<TextBlock>(model.Requests[1].Messages[^1].Content.Single()).Text);
+    }
+
+    [Fact]
     public async Task An_answer_still_without_a_report_after_the_nudges_is_taken_and_without_the_rule_at_once()
     {
         var held = new ScriptedModel(Says("thinking aloud"));

@@ -50,7 +50,7 @@ internal static class ResearchCommand
         {
             result = await runner.RunAsync(zone, "research", prompts.System("research", PromptLibrary.Research), prompts.Brief(brief),
                 ToolSets.Read(SessionContext.ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn)), ToolAccess.Read, control.Token, trim: RunControls.Trim(config), nudge: ToolSets.Nudge(config),
-                compact: RunControls.Compact(config));
+                reported: ResearchDocument.Check, compact: RunControls.Compact(config));
         }
         catch (OperationCanceledException) when (control.EndStatus is not null || cancellationToken.IsCancellationRequested)
         {
