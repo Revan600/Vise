@@ -220,7 +220,8 @@ internal static class Environments
 
         using var held = new FileLock(Path.Combine(state, "lock")).TryAcquire();
         using var heldEarlier = held is null ? null : new FileLock(Path.Combine(earlier, "lock")).TryAcquire();
-        if (heldEarlier is not null && !File.Exists(moved))
+        // Another run may have moved it, and its build used it up, between the first look and the locks.
+        if (heldEarlier is not null && File.Exists(journal) && !File.Exists(moved))
         {
             File.Move(journal, moved);
         }
