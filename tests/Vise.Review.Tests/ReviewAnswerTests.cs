@@ -128,4 +128,17 @@ public sealed class ReviewAnswerTests
     {
         Assert.Contains(ReviewAnswer.Parse("REVIEW: green", [], Lines).Problems, p => p.Contains("no SCENARIOS rows", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Missing_evidence_file_cited_several_times_is_reported_once()
+    {
+        var reply = Findings.Replace(
+            "EVIDENCE: shop/discount.py:7 - compares with >; shop/discount.py:1 - the rule says \"or more\"",
+            "EVIDENCE: third_party/blink/range.cc:10 - first; third_party/blink/range.cc:20 - second",
+            StringComparison.Ordinal);
+
+        var problems = ReviewAnswer.Parse(reply, [], Lines, packItems: 1).Problems;
+
+        Assert.Single(problems, p => p.Contains("third_party/blink/range.cc", StringComparison.Ordinal));
+    }
 }

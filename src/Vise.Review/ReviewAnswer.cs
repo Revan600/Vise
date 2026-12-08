@@ -207,6 +207,7 @@ public static partial class ReviewAnswer
 
         var evidence = f.GetValueOrDefault("EVIDENCE", "");
         var places = 0;
+        var missingFiles = new HashSet<string>(StringComparer.Ordinal);
         foreach (Match cited in EvidencePlace().Matches(evidence))
         {
             var (path, line) = (cited.Groups[1].Value.Replace('\\', '/'), Number(cited.Groups[2].Value));
@@ -220,7 +221,10 @@ public static partial class ReviewAnswer
             places++;
             if (lines is null)
             {
-                problems.Add($"FINDING {id}: EVIDENCE names {path}, which is not a file of the workspace");
+                if (missingFiles.Add(path))
+                {
+                    problems.Add($"FINDING {id}: EVIDENCE names {path}, which is not a file of the workspace");
+                }
             }
             else if (line < 1 || line > lines)
             {
