@@ -84,4 +84,17 @@ public sealed class EnvironmentsTests : IDisposable
         Assert.Equal(!held, File.Exists(moved));
         Assert.Equal(held, File.Exists(Path.Combine(earlier, "journal.json")));
     }
+
+    [Fact]
+    public void Readers_of_the_project_folder_take_over_a_journal_an_earlier_version_left_there()
+    {
+        var earlier = Path.Combine(Project.ViseDir, "cache", "build-areas", "local");
+        Directory.CreateDirectory(earlier);
+        File.WriteAllText(Path.Combine(earlier, "journal.json"), "[]");
+
+        var readers = Environments.ReaderJournal(Project, new ProjectConfig());
+
+        Assert.True(readers!.Active);
+        Assert.False(File.Exists(Path.Combine(earlier, "journal.json")));
+    }
 }

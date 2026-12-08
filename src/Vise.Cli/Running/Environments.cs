@@ -46,6 +46,7 @@ internal static class Environments
     public static AppliedChanges? ReaderJournal(ProjectPaths project, ProjectConfig config)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project.Root));
+        string? found = null;
         foreach (var (name, settings) in config.Environments)
         {
             if (settings.Kind != LocalKind || !ProjectPaths.FolderName(name))
@@ -53,16 +54,18 @@ internal static class Environments
                 continue;
             }
 
-            foreach (var (area, state, _) in LocalAreas(project, name, settings))
+            foreach (var (area, state, earlier) in LocalAreas(project, name, settings))
             {
                 if (string.Equals(area, root, StringComparison.OrdinalIgnoreCase))
                 {
-                    return Journal(project, state);
+                    // Readers may come before any build: an earlier version's journal of the folder must be theirs too.
+                    TakeOver(earlier, state);
+                    found = state;
                 }
             }
         }
 
-        return null;
+        return found is null ? null : Journal(project, found);
     }
 
     public static IEnvironment Create(ProjectPaths project, ProjectConfig config, IVcs vcs, string sessionDir, Action<string> notify)
