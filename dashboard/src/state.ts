@@ -177,6 +177,22 @@ export class StateBuilder {
     this.isAlive = options.isAlive ?? processAlive;
   }
 
+  /**
+   * The journals the last walk of the projects found, by the days it kept, with what it was made for: the projects and
+   * the journals every run file lists. Vise lists each journal a run opens (its reviewers' too) in the run's file and
+   * deletes the file when the run ends, so the walk is made again only when that list or the projects changed.
+   */
+  private readonly found = new Map<number, { key: string; refs: JournalRef[] }>();
+
+  private discovered(roots: string[], snap: HomeSnapshot, keepDays: number, keepSince: Date): JournalRef[] {
+    const key = [...roots, ...snap.runs.flatMap((r) => [r.file, ...(r.value?.journals ?? [])])].join('\n');
+    const last = this.found.get(keepDays);
+    if (last && last.key === key) return last.refs;
+    const refs = roots.flatMap((root) => discover(root, keepSince));
+    this.found.set(keepDays, { key, refs });
+    return refs;
+  }
+
   /** The known project roots; files may be read only below their .vise. */
   projectRoots(): string[] {
     return ownRoots(this.homeReader.read().projects?.value ?? []);
@@ -200,15 +216,15 @@ export class StateBuilder {
       for (const j of item.value.journals) live.set(pathKey(j), { run: item.value, alive });
     }
 
-    const keepSince = new Date(now.getTime() - Math.max(days, KEEP_DAYS) * 86_400_000);
+    const keepDays = Math.max(days, KEEP_DAYS);
+    const keepSince = new Date(now.getTime() - keepDays * 86_400_000);
     const since = new Date(now.getTime() - days * 86_400_000);
     const known = new Set<string>();
     const refs = new Map<string, JournalRef>();
-    for (const root of roots) {
-      for (const ref of discover(root, keepSince)) {
-        known.add(ref.path);
-        if (ref.started >= since) refs.set(pathKey(ref.path), ref);
-      }
+    for (const ref of this.discovered(roots, snap, keepDays, keepSince)) {
+      if (ref.started < keepSince) continue;
+      known.add(ref.path);
+      if (ref.started >= since) refs.set(pathKey(ref.path), ref);
     }
     for (const [key, entry] of live) {
       if (!entry.alive || refs.has(key)) continue;

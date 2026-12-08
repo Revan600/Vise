@@ -52,7 +52,9 @@ guessed. A file a writer holds for a moment keeps its last value.
   ([`src/Vise.Contracts/Host/HostFiles.cs`](../src/Vise.Contracts/Host/HostFiles.cs), `SessionFiles`).
 
 Journals are read incrementally: each poll reads only the bytes appended since the last one, and the summaries of the
-last 14 days stay in memory, so moving between windows does not read them again. Nothing is cached on disk.
+last 14 days stay in memory, so moving between windows does not read them again. Nothing is cached on disk. The
+projects are searched for journals again only when `projects.json` or the run files change: Vise lists each journal a
+run opens in the run's file and deletes the file when the run ends.
 
 A run is **running** while a live run file lists its journal and its process is alive, **ended** when its last event
 is `runner_end` (with that status), and **silent** otherwise: it stopped writing without an end.
