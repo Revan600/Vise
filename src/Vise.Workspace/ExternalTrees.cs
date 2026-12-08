@@ -4,42 +4,80 @@ using Vise.Abstractions.Work;
 namespace Vise.Workspace;
 
 /// <summary>
-/// The workspace with read-only reference trees mounted at <c>ext/&lt;name&gt;/</c>: other codebases the agent reads
-/// (a server's source, an engine) but never changes. Listing the whole workspace leaves them out; asking for
-/// <c>ext/&lt;name&gt;</c> reaches them.
+/// The workspace with read-only reference trees overlaid at workspace-relative mount points (for example
+/// <c>third_party/blink</c>): other codebases the agent reads (an upstream engine, a server) but never changes. Listing
+/// the whole workspace leaves them out; asking for a mount or a folder containing it reaches them.
 /// </summary>
-public sealed class ExternalTrees(IWorkspaceFiles work, IReadOnlyDictionary<string, IWorkspaceFiles> trees) : IWorkspaceFiles
+public sealed class ExternalTrees : IWorkspaceFiles
 {
-    public const string Prefix = "ext/";
+    private readonly IWorkspaceFiles work;
+    private readonly (string Mount, string Prefix, IWorkspaceFiles Tree)[] entries;
 
-    public IReadOnlyCollection<string> Names => [.. trees.Keys];
+    public ExternalTrees(IWorkspaceFiles work, IReadOnlyDictionary<string, IWorkspaceFiles> trees)
+    {
+        this.work = work;
+        entries = [.. trees
+            .Select(t => (Mount: t.Key.Replace('\\', '/').Trim('/'), Tree: t.Value))
+            .OrderBy(e => e.Mount, StringComparer.Ordinal)
+            .Select(e => (e.Mount, Prefix: e.Mount + "/", e.Tree))];
+    }
+
+    public IReadOnlyList<string> Mounts => [.. entries.Select(e => e.Mount)];
 
     public string DisplayRoot => work.DisplayRoot;
 
     public string Normalize(string? path) => work.Normalize(path);
 
-    public bool FileExists(string path) => Route(path) is var (tree, rest) ? tree is not null && tree.FileExists(rest) : work.FileExists(path);
+    public bool FileExists(string path)
+    {
+        var clean = work.Normalize(path);
+        return RouteClean(clean) is var (_, tree, rest) ? rest.Length > 0 && tree.FileExists(rest) : work.FileExists(clean);
+    }
 
-    public bool DirectoryExists(string path) =>
-        path.TrimEnd('/') == Prefix.TrimEnd('/') && trees.Count > 0
-        || (Route(path) is var (tree, rest) ? tree is not null && (rest.Length == 0 || tree.DirectoryExists(rest)) : work.DirectoryExists(path));
+    public bool DirectoryExists(string path)
+    {
+        var clean = work.Normalize(path);
+        if (RouteClean(clean) is var (_, tree, rest))
+        {
+            return rest.Length == 0 || tree.DirectoryExists(rest);
+        }
 
-    public bool Hidden(string path) => Route(path) is var (tree, rest) ? tree is not null && tree.Hidden(rest) : work.Hidden(path);
+        return HasMountUnder(clean) || work.DirectoryExists(clean);
+    }
 
-    public byte[] Read(string path) => Route(path) is var (tree, rest)
-        ? tree?.Read(rest) ?? throw new FileNotFoundException($"no file {path}")
-        : work.Read(path);
+    public bool Hidden(string path)
+    {
+        var clean = work.Normalize(path);
+        return RouteClean(clean) is var (_, tree, rest) ? rest.Length > 0 && tree.Hidden(rest) : work.Hidden(clean);
+    }
+
+    public byte[] Read(string path)
+    {
+        var clean = work.Normalize(path);
+        return RouteClean(clean) is var (_, tree, rest)
+            ? rest.Length > 0 ? tree.Read(rest) : throw new FileNotFoundException($"no file {clean}")
+            : work.Read(clean);
+    }
 
     public IEnumerable<string> Files(string directory)
     {
-        if (directory.TrimEnd('/') == Prefix.TrimEnd('/'))
+        var clean = work.Normalize(directory);
+        if (RouteClean(clean) is var (mount, tree, rest))
         {
-            return trees.SelectMany(t => t.Value.Files("").Select(f => $"{Prefix}{t.Key}/{f}"));
+            return tree.Files(rest).Select(f => $"{mount}/{f}");
         }
 
-        return Route(directory) is var (tree, rest)
-            ? tree?.Files(rest).Select(f => Mounted(directory, f)) ?? []
-            : work.Files(directory);
+        var local = work.Files(clean).Where(f => RouteClean(f) is null);
+        if (clean.Length == 0)
+        {
+            return local;
+        }
+
+        var under = clean + "/";
+        var mounted = entries
+            .Where(e => e.Mount.StartsWith(under, StringComparison.Ordinal))
+            .SelectMany(e => e.Tree.Files("").Select(f => $"{e.Mount}/{f}"));
+        return local.Concat(mounted);
     }
 
     public void Write(string path, byte[] content)
@@ -56,25 +94,58 @@ public sealed class ExternalTrees(IWorkspaceFiles work, IReadOnlyDictionary<stri
 
     private void ReadOnly(string path)
     {
-        if (Route(path) is not null)
+        var clean = work.Normalize(path);
+        if (RouteClean(clean) is var (mount, _, _))
         {
-            throw new ToolInputException($"{path} is in a reference tree, which is read-only");
+            throw new ToolInputException($"{clean} is in read-only mount '{mount}'");
         }
     }
 
-    // A tree and the path inside it; null for a workspace path. A missing tree gives a null tree.
-    private (IWorkspaceFiles? Tree, string Inner)? Route(string path)
+    // A mounted tree and the path inside it; null for a workspace path.
+    private (string Mount, IWorkspaceFiles Tree, string Inner)? RouteClean(string clean)
     {
-        if (!path.StartsWith(Prefix, StringComparison.Ordinal) || trees.Count == 0)
+        if (clean.Length == 0 || entries.Length == 0)
         {
             return null;
         }
 
-        var inner = path[Prefix.Length..];
-        var slash = inner.IndexOf('/', StringComparison.Ordinal);
-        var (name, rest) = slash < 0 ? (inner, "") : (inner[..slash], inner[(slash + 1)..]);
-        return (trees.GetValueOrDefault(name), rest);
+        foreach (var (mount, prefix, tree) in entries)
+        {
+            if (clean == mount)
+            {
+                return (mount, tree, "");
+            }
+
+            if (clean.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return (mount, tree, clean[prefix.Length..]);
+            }
+        }
+
+        return null;
     }
 
-    private static string Mounted(string directory, string inner) => $"{Prefix}{directory[Prefix.Length..].Split('/')[0]}/{inner}";
+    private bool HasMountUnder(string clean)
+    {
+        if (entries.Length == 0)
+        {
+            return false;
+        }
+
+        if (clean.Length == 0)
+        {
+            return true;
+        }
+
+        var under = clean + "/";
+        foreach (var (mount, _, _) in entries)
+        {
+            if (mount.StartsWith(under, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

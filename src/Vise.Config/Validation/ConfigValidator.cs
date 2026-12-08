@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Vise.Abstractions.Work;
 using Vise.Config.Json;
 using Vise.Config.Paths;
 using Vise.Config.Project;
@@ -324,13 +325,38 @@ public static class ConfigValidator
     private static void ValidateTrees(ProjectPaths project, ProjectConfig config, List<ValidationIssue> issues)
     {
         var user = UserPaths.FromEnvironment();
-        foreach (var (name, folder) in config.Trees)
+        var mounts = new List<string>();
+        foreach (var (raw, folder) in config.Trees)
         {
+            if (!TreeMount.TryNormalize(raw, out var mount, out var error))
+            {
+                issues.Add(new ValidationIssue(Error, "invalid_tree_mount", $"trees.{raw}",
+                    $"Reference tree mount '{raw}' is invalid: {error}."));
+                continue;
+            }
+
+            if (mounts.FirstOrDefault(m => TreeMount.Overlaps(m, mount)) is { } other)
+            {
+                issues.Add(new ValidationIssue(Error, "overlapping_tree_mount", $"trees.{raw}",
+                    $"Reference tree mount '{mount}' overlaps '{other}'."));
+            }
+            else
+            {
+                mounts.Add(mount);
+            }
+
             var resolved = Path.GetFullPath(Path.Combine(project.Root, user.Expand(folder)));
             if (!Directory.Exists(resolved))
             {
-                issues.Add(new ValidationIssue(Error, "missing_tree", $"trees.{name}",
-                    $"Reference tree '{name}' folder '{folder}' does not exist ({resolved})."));
+                issues.Add(new ValidationIssue(Error, "missing_tree", $"trees.{raw}",
+                    $"Reference tree '{mount}' folder '{folder}' does not exist ({resolved})."));
+            }
+
+            var target = Path.Combine(project.Root, mount.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(target) || (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any()))
+            {
+                issues.Add(new ValidationIssue(Warning, "shadowed_tree_mount", $"trees.{raw}",
+                    $"Reference tree mount '{mount}' overlays existing workspace path '{mount}' as read-only."));
             }
         }
     }

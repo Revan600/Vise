@@ -26,7 +26,7 @@ internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, Source
 
     public Action<string> Warn { get; init; } = _ => { };
 
-    /// <summary>Names of the reference trees under <c>ext/</c>.</summary>
+    /// <summary>Workspace-relative mount paths of the read-only reference trees.</summary>
     public IReadOnlyCollection<string> Trees { get; init; } = [];
 }
 

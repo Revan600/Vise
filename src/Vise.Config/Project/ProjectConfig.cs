@@ -21,7 +21,7 @@ public sealed record ProjectConfig
 
     public CodeConfig Code { get; set; } = new();
 
-    /// <summary>Read-only reference trees the agent sees under <c>ext/&lt;name&gt;/</c>: name to folder, relative to the project root.</summary>
+    /// <summary>Read-only reference trees overlaid into the workspace: workspace-relative mount path to external folder.</summary>
     public Dictionary<string, string> Trees { get; set; } = [];
 
     public PromptsConfig Prompts { get; set; } = new();

@@ -4,17 +4,20 @@ using Vise.Abstractions.Work;
 
 namespace Vise.Tools.Files;
 
-/// <param name="trees">Names of the read-only reference trees under <c>ext/</c>: a listing of the workspace says they are there.</param>
+/// <param name="trees">Workspace-relative mount paths of the read-only reference trees: a listing of the workspace says they are there.</param>
 public sealed class FilesTool(IWorkspaceFiles files, IReadOnlyCollection<string>? trees = null) : ITool
 {
     public const int MaxResults = 500;
-    private const string External = "ext";
-    private readonly IReadOnlyCollection<string> trees = trees ?? [];
+    private readonly IReadOnlyList<string> trees = [.. (trees ?? [])
+        .Select(t => t.Replace('\\', '/').Trim('/'))
+        .Where(t => t.Length > 0)
+        .Distinct(StringComparer.Ordinal)
+        .Order(StringComparer.Ordinal)];
 
     public ToolSchema Schema { get; } = new(
         "files",
         $"List files whose path matches a glob (for example src/**/*.cs, or *Tests.cs for that name in any folder); at most {MaxResults}. "
-        + "path limits it to a folder, also in a reference tree (ext/<tree>/...); a folder without a glob lists everything in it.",
+        + "path limits it to a folder, including read-only mounted trees; a folder without a glob lists everything in it.",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
               "glob":{"type":"string"},
@@ -32,10 +35,29 @@ public sealed class FilesTool(IWorkspaceFiles files, IReadOnlyCollection<string>
             throw new ToolInputException("glob or path is required");
         }
 
-        if (under == External && glob is null && trees.Count > 0)
+        var prefix = under.Length == 0 ? "" : under.TrimEnd('/') + "/";
+        var mountsUnder = under.Length == 0
+            ? []
+            : trees.Where(t => t.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        if (glob is null && mountsUnder.Count > 0)
         {
-            return Task.FromResult(ToolOutcome.Ok("Reference trees (read-only; read, grep and the code tools take ext/<tree>/... paths):\n"
-                + string.Join('\n', trees.Order(StringComparer.Ordinal).Select(t => $"{External}/{t}/"))));
+            var local = files.DirectoryExists(under)
+                ? files.Files(under).TakeWhile(p => !mountsUnder.Any(m => TreeMount.IsUnder(p, m))).Order(StringComparer.Ordinal).ToList()
+                : [];
+            if (local.Count == 0)
+            {
+                return Task.FromResult(ToolOutcome.Ok("Read-only reference trees (read, grep and the code tools take these paths):\n"
+                    + string.Join('\n', mountsUnder.Select(m => $"{m}/"))));
+            }
+
+            var listed = string.Join('\n', local.Take(MaxResults));
+            if (local.Count > MaxResults)
+            {
+                listed += $"\n[{local.Count - MaxResults} more; narrow the glob or the path]";
+            }
+
+            listed += $"\n[also readable, not listed above: read-only mounts {string.Join(", ", mountsUnder)} (files with path <mount>)]";
+            return Task.FromResult(ToolOutcome.Ok(listed));
         }
 
         if (under.Length > 0 && !files.DirectoryExists(under))
@@ -45,7 +67,6 @@ public sealed class FilesTool(IWorkspaceFiles files, IReadOnlyCollection<string>
 
         // A glob matches the path from the workspace root or from the folder asked for.
         var takes = glob is null ? null : Glob.Matcher(glob);
-        var prefix = under.Length == 0 ? "" : under.TrimEnd('/') + "/";
         var matches = files.Files(under)
             .Where(p => takes is null || takes(p) || (p.StartsWith(prefix, StringComparison.Ordinal) && takes(p[prefix.Length..])))
             .Order(StringComparer.Ordinal).ToList();
@@ -57,7 +78,7 @@ public sealed class FilesTool(IWorkspaceFiles files, IReadOnlyCollection<string>
 
         if (under.Length == 0 && trees.Count > 0)
         {
-            text += $"\n[also readable, not listed above: reference trees {string.Join(", ", trees.Order(StringComparer.Ordinal).Select(t => $"{External}/{t}"))} (files with path {External}/<tree>)]";
+            text += $"\n[also readable, not listed above: read-only mounts {string.Join(", ", trees)} (files with path <mount>)]";
         }
 
         return Task.FromResult(ToolOutcome.Ok(text));

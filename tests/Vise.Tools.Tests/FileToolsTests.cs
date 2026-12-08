@@ -136,17 +136,17 @@ public class FileToolsTests
     public async Task Files_takes_a_folder_a_name_glob_in_any_folder_and_names_the_reference_trees()
     {
         using var workspace = new TempWorkspace().With("src/b.cs", "").With("src/deep/a.cs", "").With("src/deep/n.md", "").With("readme.md", "");
-        var tool = new FilesTool(Sandbox(workspace), ["server"]);
+        var tool = new FilesTool(Sandbox(workspace), ["third_party/server"]);
 
         var folder = await tool.InvokeAsync(new JsonObject { ["path"] = "src/deep" }, TestContext.Current.CancellationToken);
         var named = await tool.InvokeAsync(new JsonObject { ["glob"] = "*.cs" }, TestContext.Current.CancellationToken);
         var relative = await tool.InvokeAsync(new JsonObject { ["glob"] = "deep/*.cs", ["path"] = "src" }, TestContext.Current.CancellationToken);
-        var trees = await tool.InvokeAsync(new JsonObject { ["path"] = "ext" }, TestContext.Current.CancellationToken);
+        var trees = await tool.InvokeAsync(new JsonObject { ["path"] = "third_party" }, TestContext.Current.CancellationToken);
 
         Assert.Equal("src/deep/a.cs\nsrc/deep/n.md", folder.Content);
-        Assert.Equal("src/b.cs\nsrc/deep/a.cs\n[also readable, not listed above: reference trees ext/server (files with path ext/<tree>)]", named.Content);
+        Assert.Equal("src/b.cs\nsrc/deep/a.cs\n[also readable, not listed above: read-only mounts third_party/server (files with path <mount>)]", named.Content);
         Assert.Equal("src/deep/a.cs", relative.Content);
-        Assert.EndsWith("ext/server/", trees.Content);
+        Assert.EndsWith("third_party/server/", trees.Content);
     }
 
     [Theory]

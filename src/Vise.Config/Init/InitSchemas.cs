@@ -87,7 +87,7 @@ public static class InitSchemas
             ["trees"] = new JsonObject
             {
                 ["type"] = "object",
-                ["description"] = "Read-only reference trees exposed under ext/<name>/.",
+                ["description"] = "Read-only reference trees overlaid into the workspace: mount path (relative to workspace root) to external folder.",
                 ["additionalProperties"] = new JsonObject { ["type"] = "string" },
             },
             ["prompts"] = Obj("Prompt preprocessing and preloading.", [], new JsonObject

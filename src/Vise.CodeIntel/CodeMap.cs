@@ -47,7 +47,7 @@ public static class CodeMap
         foreach (var (language, name) in names)
         {
             // The name's share goes to the project's definitions only: a copy in a reference tree does not thin it.
-            var found = code.Find(name).Where(a => !CodeIndex.External(a.File.Path) && code.Language(a.File.Path)?.Name == language).ToList();
+            var found = code.Find(name).Where(a => !code.IsExternal(a.File.Path) && code.Language(a.File.Path)?.Name == language).ToList();
             if (commonNames > 0 && found.Count > commonNames)
             {
                 continue;

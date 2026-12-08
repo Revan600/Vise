@@ -1,3 +1,4 @@
+using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Index;
 using Vise.CodeIntel.Languages;
@@ -10,7 +11,7 @@ using Vise.Workspace;
 namespace Vise.Cli.Running;
 
 /// <summary>
-/// The code index of a project: its base from the live folder and from each reference tree (under <c>ext/&lt;name&gt;/</c>),
+/// The code index of a project: its base from the live folder and from each mounted reference tree,
 /// each through the shared cache, and the work's changes on top.
 /// </summary>
 internal static class CodeIndexes
@@ -37,24 +38,27 @@ internal static class CodeIndexes
             return index;
         }
 
+        var mounts = ReferenceTrees.Roots(project, config);
+
         TreeIndex Base()
         {
             var workspace = Index(Workspace, new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "tracker.bin")), journal);
-            if (config.Trees.Count == 0)
+            if (mounts.Count == 0)
             {
                 return workspace;
             }
 
-            var files = workspace.Files.ToList();
-            foreach (var (name, root) in ReferenceTrees.Roots(project, config))
+            // Exclude workspace files shadowed by a mount so the index matches what ExternalTrees exposes.
+            var files = workspace.Files.Where(f => !mounts.Any(m => TreeMount.IsUnder(f.Path, m.Mount))).ToList();
+            foreach (var (mount, root) in mounts)
             {
-                var tracker = new WorkingCopyTracker(root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "trees", name, "tracker.bin"));
-                files.AddRange(Index(name, tracker, null).Files.Select(f => f with { Path = $"{ExternalTrees.Prefix}{name}/{f.Path}" }));
+                var tracker = new WorkingCopyTracker(root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "trees", ReferenceTrees.CacheKey(mount), "tracker.bin"));
+                files.AddRange(Index(mount, tracker, null).Files.Select(f => f with { Path = $"{mount}/{f.Path}" }));
             }
 
             return new TreeIndex(files);
         }
 
-        return new CodeIndex(Base, changes, read, builder);
+        return new CodeIndex(Base, changes, read, builder, [.. mounts.Select(m => m.Mount)]);
     }
 }

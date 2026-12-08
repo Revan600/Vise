@@ -42,13 +42,13 @@ internal sealed record SessionContext(WorkSession Session, CodeIndex Code, ToolC
         new(files, code, text, vcs, revision)
         {
             Project = ProjectToolsOf(project, config, warn), Settings = config.Tools, Warn = warn,
-            Trees = [.. ReferenceTrees.Roots(project, config).Select(t => t.Name)],
+            Trees = [.. ReferenceTrees.Roots(project, config).Select(t => t.Mount)],
         };
 
     /// <summary>The project's own tools (<c>.vise/tools</c>) of a mode.</summary>
     public static Func<string, IReadOnlySet<string>, IReadOnlyList<Abstractions.Tools.ITool>> ProjectToolsOf(ProjectPaths project, ProjectConfig config, Action<string> warn)
     {
-        var trees = ReferenceTrees.Roots(project, config).ToDictionary(t => t.Name, t => t.Root, StringComparer.Ordinal);
+        var trees = ReferenceTrees.Roots(project, config).ToDictionary(t => t.Mount, t => t.Root, StringComparer.Ordinal);
         return (mode, taken) => Vise.Tools.Project.ProjectTools.Load(project.ViseDir, project.Root, mode, trees, taken, warn);
     }
 }

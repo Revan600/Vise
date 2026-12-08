@@ -12,7 +12,7 @@ public sealed class CodeMapTests
         ("src/Cart.cs", "class Cart\n{\n    public int Total() => 0;\n}\n"),
         ("src/Util.cs", "class Util { public static int Get() => 1; }\n"),
         ("src/Other.cs", "class Other { public int Get() => 2; }\n"),
-        ("ext/lib/Cart.cs", "class Cart { }\n"),
+        ("third_party/lib/Cart.cs", "class Cart { }\n"),
         ("src/Box.cs", "class Box { int value; }\n"),
         ("tools/report.py", "def Total(rows):\n    return 0\n"),
     ];
@@ -26,7 +26,7 @@ public sealed class CodeMapTests
         var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
         var bytes = Tree.ToDictionary(f => f.Path, f => Encoding.UTF8.GetBytes(f.Text), StringComparer.Ordinal);
         var tree = new TreeIndex([.. Tree.Select(f => builder.Parse(f.Path, "h", bytes[f.Path], catalog.ForFile(f.Path)!))]);
-        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => bytes.GetValueOrDefault(p), builder);
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => bytes.GetValueOrDefault(p), builder, ["third_party/lib"]);
     }
 
     private static List<string> Map(params ShownRange[] shown) => Map(0, shown);
@@ -37,7 +37,7 @@ public sealed class CodeMapTests
     [Fact]
     public void Rare_names_and_types_weigh_most_and_reference_trees_stay_out()
     {
-        // Cart: a type holding Total, defined once outside ext/ (2) plus Total (1); Util (1) plus half of Get; the other half of Get.
+        // Cart: a type holding Total, defined once outside mounted trees (2) plus Total (1); Util (1) plus half of Get; the other half of Get.
         Assert.Equal(["src/Cart.cs 3 Cart,Total", "src/Util.cs 1.5 Util,Get", "src/Other.cs 0.5 Get"], Map());
     }
 

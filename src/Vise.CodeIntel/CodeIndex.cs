@@ -24,14 +24,23 @@ public sealed record ReferenceQuery(string Query, int Limit, int? Arguments = nu
 /// What the code tools ask: definitions of a file, definitions by name, occurrences of a name. The base index is built
 /// once, on first use; the work's changed files are parsed on the fly and override it.
 /// </summary>
-public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read, IndexBuilder builder)
+public sealed class CodeIndex(
+    Func<TreeIndex> baseIndex,
+    Func<IReadOnlyDictionary<string, byte[]?>> changes,
+    Func<string, byte[]?> read,
+    IndexBuilder builder,
+    IReadOnlyCollection<string>? externalMounts = null)
 {
-    private const string ExternalPrefix = "ext/";
     private const int ChunkSize = 256;
     private static readonly string[] Separators = ["::", "."];
     private static readonly string[] MemberAccess = [".", "->", "?."];
     private static readonly string[] Assignments = ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "??=", "||=", "&&=", ":=", "**=", "//=", ".="];
     private static readonly string[] Increments = ["++", "--"];
+    private readonly string[] externalPrefixes = [.. (externalMounts ?? [])
+        .Select(m => m.Replace('\\', '/').Trim('/'))
+        .Where(m => m.Length > 0)
+        .Distinct(StringComparer.Ordinal)
+        .Select(m => m + "/")];
     private readonly Lazy<TreeIndex> baseTree = new(baseIndex);
     private readonly Dictionary<string, IndexedFile> parsedChanges = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
@@ -85,8 +94,49 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
         return false;
     }
 
-    /// <summary>The path is in a reference tree: searched only when asked for by path.</summary>
-    internal static bool External(string path) => path.StartsWith(ExternalPrefix, StringComparison.Ordinal);
+    /// <summary>The path is in a mounted reference tree: searched only when asked for by path.</summary>
+    public bool IsExternal(string path) => ExternalMount(path) is not null;
+
+    /// <summary>The mount path that contains <paramref name="path"/> (or equals it), or null for a workspace path.</summary>
+    public string? ExternalMount(string path)
+    {
+        var clean = path.TrimEnd('/');
+        foreach (var prefix in externalPrefixes)
+        {
+            if (clean.StartsWith(prefix, StringComparison.Ordinal)
+                || (clean.Length == prefix.Length - 1 && prefix.StartsWith(clean, StringComparison.Ordinal)))
+            {
+                return prefix[..^1];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when a mounted reference tree sits strictly under <paramref name="directory"/>.</summary>
+    public bool HasExternalUnder(string directory)
+    {
+        if (externalPrefixes.Length == 0)
+        {
+            return false;
+        }
+
+        if (directory.Length == 0)
+        {
+            return true;
+        }
+
+        var under = directory.TrimEnd('/') + "/";
+        foreach (var prefix in externalPrefixes)
+        {
+            if (prefix.StartsWith(under, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The file's text as the index decoded it, or null when it does not exist.</summary>
     public string? Text(string path) => read(path) is { } bytes ? builder.Decode(bytes) : null;
@@ -171,7 +221,7 @@ public sealed class CodeIndex(Func<TreeIndex> baseIndex, Func<IReadOnlyDictionar
         var paths = baseFiles.Files.Select(f => f.Path).Where(p => !changed.ContainsKey(p))
             .Concat(changed.Where(c => c.Value is not null && builder.Catalog.ForFile(c.Key) is not null).Select(c => c.Key))
             .Where(p => under.Length == 0
-                ? !p.StartsWith(ExternalPrefix, StringComparison.Ordinal)
+                ? !IsExternal(p)
                 : p == under || p.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal)
             .ToArray();

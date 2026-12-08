@@ -41,7 +41,6 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     private const int MaxLineChars = 220;
     private const int MaxNamed = 8;
     private const int MaxBodiesPerName = 3;
-    private const string External = "ext/";
 
     /// <summary>Name, Type.Member or Type::Member.</summary>
     public static bool IsSymbol(string pattern) => Bare().IsMatch(pattern) || Qualified().IsMatch(pattern);
@@ -249,8 +248,16 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     }
 
     // Definitions are looked up in all the work's code: a path or glob that narrows the uses may miss where a name is defined.
-    // Reference trees take part only when the search is under them.
-    private static string Everywhere(string under) => under.StartsWith(External, StringComparison.Ordinal) ? under : "";
+    // Reference trees take part only when the search is under them (or under a folder containing them).
+    private string Everywhere(string under)
+    {
+        if (under.Length == 0)
+        {
+            return "";
+        }
+
+        return code.ExternalMount(under) ?? (code.HasExternalUnder(under) ? under : "");
+    }
 
     // What the tools may not read (a brief hidden from a reviewer, a file gone from the disk) no card shows.
     private List<DefinitionAt> Definitions(string pattern, string under) =>
@@ -332,8 +339,8 @@ internal sealed partial class SymbolCards(IWorkspaceFiles files, CodeIndex code,
     }
 
     // Reference trees take part only when the search is under them.
-    private static bool Under(string path, string under) => under.Length == 0
-        ? !path.StartsWith(External, StringComparison.Ordinal)
+    private bool Under(string path, string under) => under.Length == 0
+        ? !code.IsExternal(path)
         : path == under || path.StartsWith(under.TrimEnd('/') + "/", StringComparison.Ordinal);
 
     private static string LastSegment(string pattern) => (pattern.Split('.', ':').LastOrDefault(s => s.Length > 0) ?? "").TrimStart('~');

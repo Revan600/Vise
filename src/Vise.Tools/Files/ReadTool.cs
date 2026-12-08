@@ -30,7 +30,6 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     private const int MaxClosestNames = 10;
     // Names this many characters longer or shorter than the one asked are no slip of it.
     private const int MaxNameDistance = 3;
-    private const string ReferenceTrees = "ext/";
     private const int MaxHeadingsNamed = 40;
     private readonly SourceText text = decoder ?? SourceText.Utf8Only;
     private readonly int outlineOver = (options ?? new ReadOptions()).OutlineOverChars;
@@ -341,7 +340,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
         // The index may know files the tools may not read (a brief hidden from a reviewer) or that left the disk.
         var all = code.Find(symbol).Where(at => files.FileExists(at.File.Path)).ToList();
-        var found = all.Where(at => !at.File.Path.StartsWith(ReferenceTrees, StringComparison.Ordinal)).ToList();
+        var found = all.Where(at => !code.IsExternal(at.File.Path)).ToList();
         if (found.Count == 0)
         {
             found = [.. all];

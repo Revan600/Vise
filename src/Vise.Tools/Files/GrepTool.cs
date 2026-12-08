@@ -44,7 +44,7 @@ public sealed class GrepTool : ITool
                 + "returns a symbol card: where it is defined anywhere, then its uses (under path, in glob) with the member each stands in; with "
                 + "context, the definitions' lines too; writes true: where it is changed and who calls the functions that change it; "
                 + "arguments N: only calls with N arguments; raw true returns plain lines instead. ")
-            + "path limits the search to a file or folder (ext/<tree> for a reference tree); glob filters files (*.cs matches in any "
+            + "path limits the search to a file or folder (including read-only mounted trees); glob filters files (*.cs matches in any "
             + "folder); context adds lines around each match.",
             (JsonObject)JsonNode.Parse($$$"""
                 {"type":"object","properties":{

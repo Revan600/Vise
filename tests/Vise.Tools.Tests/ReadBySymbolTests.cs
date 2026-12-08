@@ -49,13 +49,13 @@ public sealed class ReadBySymbolTests : IDisposable
 
     private DirectoryFiles Files => new(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden));
 
-    private CodeIndex Index()
+    private CodeIndex Index(params string[] externalMounts)
     {
         var catalog = LanguageCatalog.BuiltIn();
         var builder = new IndexBuilder(catalog, SourceText.Utf8Only);
         var files = Files;
         var tree = new TreeIndex([.. files.Files("").Where(p => catalog.ForFile(p) is not null).Select(p => builder.Parse(p, "h", files.Read(p), catalog.ForFile(p)!))]);
-        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => files.FileExists(p) ? files.Read(p) : null, builder);
+        return new CodeIndex(() => tree, () => new Dictionary<string, byte[]?>(), p => files.FileExists(p) ? files.Read(p) : null, builder, externalMounts);
     }
 
     private Task<ToolOutcome> Read(JsonObject input, bool indexed = true) => new ReadTool(Files, code: indexed ? Index() : null).InvokeAsync(input, Token);
@@ -146,27 +146,28 @@ public sealed class ReadBySymbolTests : IDisposable
     [Fact]
     public async Task A_symbol_without_a_path_is_found_wherever_the_code_defines_it()
     {
-        workspace.With("ext/lib/Other.cs", "class Other\n{\n    int Total() => 1;\n}\n");
+        workspace.With("third_party/lib/Other.cs", "class Other\n{\n    int Total() => 1;\n}\n");
+        var tool = new ReadTool(Files, code: Index("third_party/lib"));
 
-        var one = await Read(new JsonObject { ["symbol"] = "Cart.Total" });
-        var both = await Read(new JsonObject { ["symbol"] = "Total" });
-        var missing = await Read(new JsonObject { ["symbol"] = "Totl" });
+        var one = await tool.InvokeAsync(new JsonObject { ["symbol"] = "Cart.Total" }, Token);
+        var both = await tool.InvokeAsync(new JsonObject { ["symbol"] = "Total" }, Token);
+        var missing = await tool.InvokeAsync(new JsonObject { ["symbol"] = "Totl" }, Token);
         var unindexed = await Read(new JsonObject { ["symbol"] = "Total" }, indexed: false);
 
         Assert.Equal("src/Cart.cs (23 lines)  method Shop.Cart.Total\n7\t    /// <summary>Sums the cart.</summary>\n8\t    [Pure]\n9\t    public decimal Total()\n"
             + "10\t    {\n11\t        var sum = 0m;\n12\t        return sum;\n13\t    }\n", one.Content);
         Assert.True(one.LinesOnly);
         Assert.Equal(["src/Cart.cs"], one.Shown);
-        // Reference trees are no part of the work's code: the copy under ext/ stays out.
+        // Reference trees are no part of the work's code: the copy under the mount stays out.
         Assert.Contains("src/Cart.cs (23 lines)  method Shop.Cart.Total\n7\t", both.Content, StringComparison.Ordinal);
         Assert.EndsWith("src/Cart.cs (23 lines)  method Shop.Shelf.Total\n22\t    public decimal Total() => 0;\n", both.Content, StringComparison.Ordinal);
-        Assert.DoesNotContain("ext/", both.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("third_party/lib/", both.Content, StringComparison.Ordinal);
         Assert.False(both.LinesOnly);
         Assert.True(missing.IsError);
         Assert.Contains("no definition Totl in the code; the closest names: Total", missing.Content, StringComparison.Ordinal);
         Assert.True(unindexed.IsError);
         // Defined only in a reference tree: the tree's definition is the answer.
-        Assert.StartsWith("ext/lib/Other.cs (4 lines)  method Other.Total\n3\t", (await Read(new JsonObject { ["symbol"] = "Other.Total" })).Content, StringComparison.Ordinal);
+        Assert.StartsWith("third_party/lib/Other.cs (4 lines)  method Other.Total\n3\t", (await tool.InvokeAsync(new JsonObject { ["symbol"] = "Other.Total" }, Token)).Content, StringComparison.Ordinal);
     }
 
     [Fact]

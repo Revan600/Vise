@@ -154,4 +154,30 @@ public sealed class ConfigInitTests
         var (_, projectIssues) = ConfigValidator.ValidateProject(project, catalog, new ApiKeyResolver(user, k => k == "OR_KEY" ? "sk-ok" : null));
         Assert.Empty(projectIssues);
     }
+
+    [Fact]
+    public void Validator_checks_tree_mount_paths_overlaps_and_shadowing()
+    {
+        using var projectDir = new TempWorkspace().With("third_party/existing/a.txt", "a");
+        using var external = new TempWorkspace();
+        Directory.CreateDirectory(Path.Combine(projectDir.Root, ".vise"));
+        var project = new ProjectPaths(projectDir.Root);
+
+        ProjectConfigWriter.Apply(project.ViseDir, new JsonObject
+        {
+            ["trees"] = new JsonObject
+            {
+                ["../escape"] = external.Root,
+                ["third_party/blink"] = external.Root,
+                ["third_party/blink/core"] = external.Root,
+                ["third_party/existing"] = external.Root,
+            },
+        });
+
+        var (_, issues) = ConfigValidator.ValidateProject(project);
+
+        Assert.Contains(issues, i => i.Code == "invalid_tree_mount" && i.Severity == ConfigValidator.Error);
+        Assert.Contains(issues, i => i.Code == "overlapping_tree_mount" && i.Severity == ConfigValidator.Error);
+        Assert.Contains(issues, i => i.Code == "shadowed_tree_mount" && i.Severity == ConfigValidator.Warning);
+    }
 }

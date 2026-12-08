@@ -153,7 +153,7 @@ public sealed class TestTaskTests : IDisposable
     }
 
     [Fact]
-    public async Task Reference_trees_are_found_and_read_under_ext()
+    public async Task Reference_trees_are_overlaid_at_their_workspace_mount_paths()
     {
         var library = Directory.CreateTempSubdirectory("vise-tree-").FullName;
         try
@@ -163,15 +163,16 @@ public sealed class TestTaskTests : IDisposable
             using var shop = ShopRepository.Create(new JsonObject
             {
                 ["tests"] = ShopRepository.Tests(Python),
-                ["trees"] = new JsonObject { ["lib"] = library },
+                ["trees"] = new JsonObject { ["third_party/lib"] = library },
             });
             Assert.Equal(0, await Vise(["init", "--workspace", shop.Root]));
             shop.Repo.Commit();
             using var model = new ScriptedModelServer(
             [
                 ScriptedModelServer.ToolCall("c1", "read", new JsonObject { ["symbol"] = "helper" }),
-                ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = "ext/lib/util/helper.py" }),
+                ScriptedModelServer.ToolCall("c2", "read", new JsonObject { ["path"] = "third_party/lib/util/helper.py" }),
                 ScriptedModelServer.ToolCall("c3", "grep", new JsonObject { ["pattern"] = "def helper" }),
+                ScriptedModelServer.ToolCall("c4", "grep", new JsonObject { ["pattern"] = "def helper", ["path"] = "third_party/lib" }),
                 ScriptedModelServer.Text("helper doubles its argument."),
             ]);
             Providers(model.Url);
@@ -180,11 +181,12 @@ public sealed class TestTaskTests : IDisposable
 
             var requests = model.Requests;
             Assert.Equal(0, exit);
-            Assert.Contains("ext/lib/", requests[0], StringComparison.Ordinal);
-            // The work defines no helper: the reference tree's definition is the answer.
-            Assert.Contains("ext/lib/util/helper.py (2 lines)  function helper", requests[1], StringComparison.Ordinal);
+            Assert.Contains("third_party/lib/", requests[0], StringComparison.Ordinal);
+            // The work defines no helper: the mounted reference tree's definition is the answer.
+            Assert.Contains("third_party/lib/util/helper.py (2 lines)  function helper", requests[1], StringComparison.Ordinal);
             Assert.Contains("return x * 2", requests[2], StringComparison.Ordinal);
             Assert.Contains("no matches", requests[3], StringComparison.Ordinal);
+            Assert.Contains("third_party/lib/util/helper.py:1", requests[4], StringComparison.Ordinal);
         }
         finally
         {

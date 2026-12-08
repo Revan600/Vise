@@ -27,7 +27,7 @@ public static class ProjectToolProtocol
     /// <summary><c>implement</c>, <c>research</c> or <c>review</c>.</summary>
     public const string Mode = "VISE_MODE";
 
-    /// <summary>The project's reference trees: <c>name=path</c>, separated by <c>;</c>.</summary>
+    /// <summary>The project's reference trees: <c>mount=path</c>, separated by <c>;</c>.</summary>
     public const string Trees = "VISE_TREES";
 
     /// <summary>The protocol's version, <see cref="Version"/>.</summary>
