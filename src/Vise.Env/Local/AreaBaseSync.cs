@@ -68,6 +68,8 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             candidates.UnionWith(await own.LocalChangesAsync(cancellationToken));
         }
 
+        // Until the area matches the base, no record says it does: a sync cut short is compared from the area's head next time.
+        File.Delete(statePath);
         var (written, deleted) = (0, 0);
         foreach (var path in candidates.Where(AreaPath.IsInside).Order(StringComparer.Ordinal))
         {

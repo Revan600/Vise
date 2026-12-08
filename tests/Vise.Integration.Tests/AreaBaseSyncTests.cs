@@ -113,6 +113,27 @@ public sealed class AreaBaseSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sync_cut_short_leaves_no_record_so_the_next_one_finds_what_it_wrote()
+    {
+        var first = workspace.Git("rev-parse", "HEAD").Trim();
+        await Sync().SyncAsync(Token);
+        workspace.Write("a.txt", "a2");
+        workspace.Write("z.txt", "z2");
+        workspace.Commit();
+        // A folder where the base has a file: a.txt is written, then z.txt cannot be.
+        Directory.CreateDirectory(Path.Combine(area, "z.txt"));
+        File.WriteAllText(Path.Combine(area, "z.txt", "inside"), "x");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Sync().SyncAsync(Token));
+        TempWorkspace.DeleteTree(Path.Combine(area, "z.txt"));
+        workspace.Git("reset", "-q", "--hard", first);
+        await Sync().SyncAsync(Token);
+
+        Assert.Equal("a1", AreaFile("a.txt"));
+        Assert.False(File.Exists(Path.Combine(area, "z.txt")));
+    }
+
+    [Fact]
     public async Task A_folder_that_is_no_checkout_is_built_as_it_is_and_said_so_once()
     {
         var plain = Directory.CreateDirectory(Path.Combine(state, "plain")).FullName;
