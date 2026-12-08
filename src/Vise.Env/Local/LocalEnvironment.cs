@@ -84,11 +84,21 @@ public sealed class LocalEnvironment(
                 if (before is not null)
                 {
                     written = await RemoveCreatedAsync(slot, written, before, changes, started);
-                    // A file the build changed stays so in the area: the next sync puts it back for whoever builds there.
-                    slot.Base?.Touched(written?.Kept);
                 }
 
                 area.Revert();
+                if (before is not null && slot.Base is { } baseSync)
+                {
+                    // A file the build changed stays so in the area: the next sync puts it back for whoever builds there.
+                    try
+                    {
+                        baseSync.Touched(written?.Kept);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        notify($"could not update build area base record for {area.Root}: {e.Message}");
+                    }
+                }
             }
         }
     }

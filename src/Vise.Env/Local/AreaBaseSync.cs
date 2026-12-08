@@ -69,10 +69,19 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             candidates.UnionWith(await own.LocalChangesAsync(cancellationToken));
         }
 
-        // Until the area matches the base, no record says it does: a sync cut short is compared from the area's head next time.
-        File.Delete(statePath);
         // Deletions first: where the base turned a folder into a file of its name, the folder is gone before the file comes.
         var (written, deleted) = (0, 0);
+        var stateDropped = false;
+        void BeforeMutation()
+        {
+            if (!stateDropped)
+            {
+                // Until the area matches the base, no record says it does: a sync cut short is compared from the area's head next time.
+                DropState();
+                stateDropped = true;
+            }
+        }
+
         var kept = new List<string>();
         foreach (var path in candidates.Where(AreaPath.IsInside).Order(StringComparer.Ordinal))
         {
@@ -82,6 +91,7 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             }
             else if (files.Exists(path))
             {
+                BeforeMutation();
                 Writable(path);
                 files.Delete(path);
                 RemoveEmptyFolders(Path.GetDirectoryName(path));
@@ -91,13 +101,28 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
 
         foreach (var path in kept)
         {
-            var wanted = live(path)!;
+            var wanted = live(path);
             var exists = files.Exists(path);
+            if (wanted is null)
+            {
+                if (exists)
+                {
+                    BeforeMutation();
+                    Writable(path);
+                    files.Delete(path);
+                    RemoveEmptyFolders(Path.GetDirectoryName(path));
+                    deleted++;
+                }
+
+                continue;
+            }
+
             if (exists && files.Read(path).AsSpan().SequenceEqual(wanted))
             {
                 continue;
             }
 
+            BeforeMutation();
             if (exists)
             {
                 Writable(path);
@@ -107,7 +132,11 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             written++;
         }
 
-        Write(new State(revision, areaHead, local));
+        if (stateDropped || !fromLast || last!.Revision != revision || !last.Local.SequenceEqual(local, StringComparer.Ordinal))
+        {
+            Write(new State(revision, areaHead, local));
+        }
+
         return written + deleted > 0
             ? $"brought build area {files.Root} to the base {revision[..Math.Min(ShortRevision, revision.Length)]}: {written} written, {deleted} deleted"
             : null;
@@ -121,11 +150,19 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
     {
         if (paths is null)
         {
-            File.Delete(statePath);
+            DropState();
         }
         else if (paths.Count > 0 && Read() is { } state)
         {
             Write(state with { Local = [.. state.Local.Union(paths, StringComparer.Ordinal)] });
+        }
+    }
+
+    private void DropState()
+    {
+        if (File.Exists(statePath))
+        {
+            File.Delete(statePath);
         }
     }
 
