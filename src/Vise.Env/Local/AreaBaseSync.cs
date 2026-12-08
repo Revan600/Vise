@@ -41,7 +41,7 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
         {
             if (last.Revision != revision)
             {
-                candidates.UnionWith((await workspace.ChangesAsync(last.Revision, revision, cancellationToken)).Keys);
+                candidates.UnionWith(await workspace.ChangedPathsAsync(last.Revision, revision, cancellationToken));
             }
 
             candidates.UnionWith(last.Local);
@@ -51,7 +51,7 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             // The first time, or the area's checkout moved since: start from what its own version control says it holds.
             if (areaHead != revision)
             {
-                candidates.UnionWith((await workspace.ChangesAsync(areaHead, revision, cancellationToken)).Keys);
+                candidates.UnionWith(await workspace.ChangedPathsAsync(areaHead, revision, cancellationToken));
             }
 
             candidates.UnionWith(await own.LocalChangesAsync(cancellationToken));

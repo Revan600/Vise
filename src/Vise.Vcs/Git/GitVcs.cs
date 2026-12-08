@@ -78,11 +78,45 @@ public sealed class GitVcs(string repository) : IVcs
 
     public async Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken)
     {
-        // ":old-mode new-mode old-blob new-blob status\0path\0" for each file; the blobs come in one cat-file run.
-        var listing = await git.RunAsync(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", Revision(source), Revision(target)], cancellationToken);
-        var parts = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
         var wanted = new List<(string Path, string Blob)>();
+        foreach (var (path, blob) in await DiffAsync(source, target, cancellationToken))
+        {
+            if (blob is null)
+            {
+                changes[path] = null;
+            }
+            else
+            {
+                wanted.Add((path, blob));
+            }
+        }
+
+        if (wanted.Count == 0)
+        {
+            return changes;
+        }
+
+        // The blobs come in one cat-file run.
+        var contents = await ContentsAsync([.. wanted.Select(w => w.Blob)], cancellationToken);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            changes[wanted[i].Path] = contents[i] ?? throw new VcsException($"git cat-file: no blob {wanted[i].Blob} for {wanted[i].Path}");
+        }
+
+        return changes;
+    }
+
+    public async Task<IReadOnlyList<string>> ChangedPathsAsync(string source, string target, CancellationToken cancellationToken) =>
+        [.. (await DiffAsync(source, target, cancellationToken)).Select(d => d.Path)];
+
+    // Each file that differs between the revisions with its blob at the target, null when the target has no such file.
+    private async Task<List<(string Path, string? Blob)>> DiffAsync(string source, string target, CancellationToken cancellationToken)
+    {
+        // ":old-mode new-mode old-blob new-blob status\0path\0" for each file.
+        var listing = await git.RunAsync(["diff", "--raw", "-z", "--no-renames", "--no-abbrev", Revision(source), Revision(target)], cancellationToken);
+        var parts = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var files = new List<(string Path, string? Blob)>();
         for (var i = 0; i + 1 < parts.Length; i += 2)
         {
             var fields = parts[i].TrimStart(':').Split(' ');
@@ -98,28 +132,10 @@ public sealed class GitVcs(string repository) : IVcs
                 continue;
             }
 
-            if (fields[4] == "D")
-            {
-                changes[path] = null;
-            }
-            else
-            {
-                wanted.Add((path, fields[3]));
-            }
+            files.Add((path, fields[4] == "D" ? null : fields[3]));
         }
 
-        if (wanted.Count == 0)
-        {
-            return changes;
-        }
-
-        var contents = await ContentsAsync([.. wanted.Select(w => w.Blob)], cancellationToken);
-        for (var i = 0; i < wanted.Count; i++)
-        {
-            changes[wanted[i].Path] = contents[i] ?? throw new VcsException($"git cat-file: no blob {wanted[i].Blob} for {wanted[i].Path}");
-        }
-
-        return changes;
+        return files;
     }
 
     public async Task<CommitFile?> CommitFileAsync(string revision, string path, CancellationToken cancellationToken)

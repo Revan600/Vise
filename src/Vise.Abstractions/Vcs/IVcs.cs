@@ -36,6 +36,9 @@ public interface IVcs
     /// <summary>The files that differ between two revisions, with their content at <paramref name="target"/>; null for a deleted file.</summary>
     Task<IReadOnlyDictionary<string, byte[]?>> ChangesAsync(string source, string target, CancellationToken cancellationToken);
 
+    /// <summary>The paths of the files that differ between two revisions, without reading their content.</summary>
+    Task<IReadOnlyList<string>> ChangedPathsAsync(string source, string target, CancellationToken cancellationToken);
+
     /// <summary>Creates a new branch on top of a revision, one commit per entry; returns the branch head.</summary>
     Task<string> PublishBranchAsync(string baseRevision, string branch, IReadOnlyList<PublishedCommit> commits, CancellationToken cancellationToken);
 

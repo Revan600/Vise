@@ -152,6 +152,7 @@ public sealed class GitVcsTests : IDisposable
         var changes = await vcs.ChangesAsync(before, "HEAD", Token);
 
         Assert.Equal(["new file.txt", "old.txt", "src/a.txt"], changes.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(changes.Keys.Order(StringComparer.Ordinal), (await vcs.ChangedPathsAsync(before, "HEAD", Token)).Order(StringComparer.Ordinal));
         Assert.Equal("A\n", Encoding.UTF8.GetString(changes["src/a.txt"]!));
         Assert.Equal("new\n", Encoding.UTF8.GetString(changes["new file.txt"]!));
         Assert.Null(changes["old.txt"]);
@@ -171,6 +172,7 @@ public sealed class GitVcsTests : IDisposable
         var changes = await vcs.ChangesAsync(with, "HEAD", Token);
 
         Assert.Empty(changes);
+        Assert.Empty(await vcs.ChangedPathsAsync(with, "HEAD", Token));
     }
 
     [Fact]
