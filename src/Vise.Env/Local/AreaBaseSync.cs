@@ -1,4 +1,5 @@
 using System.Text;
+using Vise.Abstractions.IO;
 using Vise.Abstractions.Vcs;
 using Vise.Env.Areas;
 
@@ -134,15 +135,12 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             return null;
         }
 
-        var lines = File.ReadAllText(statePath, Encoding.UTF8).Split('\n');
+        var lines = File.ReadAllText(statePath, Encoding.UTF8).Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         return lines.Length >= 2 ? new State(lines[0], lines[1], [.. lines.Skip(2).Where(l => l.Length > 0)]) : null;
     }
 
     private void Write(State state)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-        var temp = statePath + ".tmp";
-        File.WriteAllText(temp, string.Join('\n', [state.Revision, state.AreaHead, .. state.Local]) + "\n", new UTF8Encoding(false));
-        File.Move(temp, statePath, overwrite: true);
+        AtomicFile.WriteText(statePath, string.Join('\n', [state.Revision, state.AreaHead, .. state.Local]) + "\n");
     }
 }
