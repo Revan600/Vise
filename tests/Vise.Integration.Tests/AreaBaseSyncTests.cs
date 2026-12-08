@@ -99,6 +99,20 @@ public sealed class AreaBaseSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_revision_the_workspace_no_longer_has_starts_the_comparison_over_from_the_areas_head()
+    {
+        var areaHead = workspace.Git("rev-parse", "HEAD").Trim();
+        File.WriteAllText(Path.Combine(state, "base.txt"), $"{new string('0', 40)}\n{areaHead}\n");
+        workspace.Write("a.txt", "a2");
+        workspace.Commit();
+
+        var note = await Sync().SyncAsync(Token);
+
+        Assert.Equal("a2", AreaFile("a.txt"));
+        Assert.Contains("1 written, 0 deleted", note);
+    }
+
+    [Fact]
     public async Task A_folder_that_is_no_checkout_is_built_as_it_is_and_said_so_once()
     {
         var plain = Directory.CreateDirectory(Path.Combine(state, "plain")).FullName;

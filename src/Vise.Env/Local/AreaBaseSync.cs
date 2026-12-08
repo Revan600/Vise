@@ -37,16 +37,27 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
         var local = await workspace.LocalChangesAsync(cancellationToken);
         var areaHead = await own.ResolveAsync("HEAD", cancellationToken);
         var candidates = new HashSet<string>(local, StringComparer.Ordinal);
-        if (Read() is { } last && last.AreaHead == areaHead)
+        var last = Read();
+        var fromLast = last is not null && last.AreaHead == areaHead;
+        if (fromLast)
         {
-            if (last.Revision != revision)
+            try
             {
-                candidates.UnionWith(await workspace.ChangedPathsAsync(last.Revision, revision, cancellationToken));
-            }
+                if (last!.Revision != revision)
+                {
+                    candidates.UnionWith(await workspace.ChangedPathsAsync(last.Revision, revision, cancellationToken));
+                }
 
-            candidates.UnionWith(last.Local);
+                candidates.UnionWith(last.Local);
+            }
+            catch (VcsException)
+            {
+                // The revision it was brought to is gone (history rewritten and collected): start over from the area's head.
+                fromLast = false;
+            }
         }
-        else
+
+        if (!fromLast)
         {
             // The first time, or the area's checkout moved since: start from what its own version control says it holds.
             if (areaHead != revision)
