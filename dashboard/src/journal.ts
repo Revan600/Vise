@@ -280,6 +280,12 @@ export class JournalTracker {
     return t.summary;
   }
 
+  /** The summary of a journal read before whose last event is runner_end, without looking at the file; else null. */
+  ended(file: string): JournalSummary | null {
+    const s = this.files.get(file)?.summary;
+    return s?.end ? s : null;
+  }
+
   /** Forgets journals that are no longer shown. */
   keepOnly(files: Set<string>): void {
     for (const f of this.files.keys()) {

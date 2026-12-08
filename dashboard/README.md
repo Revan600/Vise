@@ -54,7 +54,8 @@ guessed. A file a writer holds for a moment keeps its last value.
 Journals are read incrementally: each poll reads only the bytes appended since the last one, and the summaries of the
 last 14 days stay in memory, so moving between windows does not read them again. Nothing is cached on disk. The
 projects are searched for journals again only when `projects.json` or the run files change: Vise lists each journal a
-run opens in the run's file and deletes the file when the run ends.
+run opens in the run's file and deletes the file when the run ends. A journal that ended and that no live run lists has
+no writer left and is not looked at again.
 
 A run is **running** while a live run file lists its journal and its process is alive, **ended** when its last event
 is `runner_end` (with that status), and **silent** otherwise: it stopped writing without an end.

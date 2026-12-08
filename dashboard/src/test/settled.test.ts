@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { pathKey } from '../paths.js';
+import { type RunRow, StateBuilder } from '../state.js';
+import { type Fixture, NOW, ev, lines, makeFixture, minutesAgo } from './fixture.js';
+
+let fx: Fixture;
+let builder: StateBuilder;
+
+before(() => {
+  fx = makeFixture();
+  builder = new StateBuilder({ home: fx.home, days: 2, now: () => NOW });
+  builder.build();
+});
+after(() => fx.cleanup());
+
+const row = (name: string): RunRow => builder.build().runs.find((r) => pathKey(r.journal) === pathKey(fx.journals[name]))!;
+
+test('a journal that ended and that no live run lists is not read again; one a live run lists is', () => {
+  fs.appendFileSync(fx.journals.ok, lines([ev.warning(minutesAgo(1), 'late')]));
+  const read = builder.tracker.bytesRead;
+  assert.equal(row('ok').status, 'ended');
+  assert.equal(builder.tracker.bytesRead, read, 'no writer: not looked at');
+
+  const runs = path.join(fx.home, 'runs');
+  fs.writeFileSync(path.join(runs, 'again.run'), ['vise-run 1', 'a-1', String(process.pid), minutesAgo(1).toISOString(), 'beta', fx.repo, fx.journals.ok].join('\n') + '\n');
+  fs.writeFileSync(path.join(runs, 'again.lock'), '');
+  assert.equal(row('ok').status, 'running', 'a live run writes it: read');
+  assert.ok(builder.tracker.bytesRead > read);
+});

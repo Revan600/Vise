@@ -240,9 +240,11 @@ export class StateBuilder {
     const rows: RunRow[] = [];
     const summaries = new Map<string, JournalSummary>();
     for (const [key, ref] of refs) {
-      const s = this.tracker.read(ref.path);
+      const entry = live.get(key);
+      // Only a live run writes its journals: one that ended and that no live run lists is not looked at again.
+      const s = (entry?.alive ? null : this.tracker.ended(ref.path)) ?? this.tracker.read(ref.path);
       if (s) summaries.set(ref.path, s);
-      rows.push(row(ref, s, live.get(key), now, maxConcurrent));
+      rows.push(row(ref, s, entry, now, maxConcurrent));
     }
     linkReviewers(rows, live);
     rows.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
