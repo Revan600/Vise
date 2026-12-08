@@ -30,3 +30,17 @@ test('a journal that ended and that no live run lists is not read again; one a l
   assert.equal(row('ok').status, 'running', 'a live run writes it: read');
   assert.ok(builder.tracker.bytesRead > read);
 });
+
+test('a missing report is looked for again only while a live run writes the journal', () => {
+  const report = (name: string) => fs.writeFileSync(fx.journals[name].replace(/\.jsonl$/, '.md'), 'STATUS: done\n');
+  assert.equal(row('switched').hasReport, false);
+  report('switched');
+  assert.equal(row('switched').hasReport, false, 'its run is gone: the answer stays');
+
+  const runs = path.join(fx.home, 'runs');
+  fs.writeFileSync(path.join(runs, 'ending.run'), ['vise-run 1', 'e-1', String(process.pid), minutesAgo(1).toISOString(), 'eps', fx.repo, fx.journals.yesterday].join('\n') + '\n');
+  fs.writeFileSync(path.join(runs, 'ending.lock'), '');
+  assert.equal(row('yesterday').hasReport, false);
+  report('yesterday');
+  assert.equal(row('yesterday').hasReport, true, 'written after runner_end while the run lives: found');
+});

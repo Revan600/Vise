@@ -193,6 +193,18 @@ export class StateBuilder {
     return refs;
   }
 
+  /** Whether an ended run's report is there, once the answer cannot change. */
+  private readonly reports = new Map<string, boolean>();
+
+  // Vise writes the report right after runner_end: a missing one is final only while no live run writes the journal.
+  private hasReport(journal: string, settled: boolean): boolean {
+    const known = this.reports.get(journal);
+    if (known !== undefined && (known || settled)) return known;
+    const found = fs.existsSync(reportPath(journal));
+    if (found || settled) this.reports.set(journal, found);
+    return found;
+  }
+
   /** The known project roots; files may be read only below their .vise. */
   projectRoots(): string[] {
     return ownRoots(this.homeReader.read().projects?.value ?? []);
@@ -244,7 +256,11 @@ export class StateBuilder {
       // Only a live run writes its journals: one that ended and that no live run lists is not looked at again.
       const s = (entry?.alive ? null : this.tracker.ended(ref.path)) ?? this.tracker.read(ref.path);
       if (s) summaries.set(ref.path, s);
-      rows.push(row(ref, s, entry, now, maxConcurrent));
+      const report = s?.end && !s.unsupported ? this.hasReport(ref.path, !entry?.alive) : false;
+      rows.push(row(ref, s, entry, now, maxConcurrent, report));
+    }
+    for (const f of this.reports.keys()) {
+      if (!known.has(f)) this.reports.delete(f);
     }
     linkReviewers(rows, live);
     rows.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
@@ -316,7 +332,9 @@ export class StateBuilder {
   }
 }
 
-function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefined, now: Date, maxConcurrent: Map<string, number>): RunRow {
+function row(
+  ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefined, now: Date, maxConcurrent: Map<string, number>, report: boolean,
+): RunRow {
   const start = s?.firstTs ?? ref.started.toISOString();
   const startMs = Date.parse(start);
   const lastMs = s?.lastTs ? Date.parse(s.lastTs) : null;
@@ -365,7 +383,7 @@ function row(ref: JournalRef, s: JournalSummary | null, live: LiveEntry | undefi
     switches: s?.switches ?? 0,
     trims: s?.trims.length ?? 0,
     compactions: s?.compactions.length ?? 0,
-    hasReport: status === 'ended' && fs.existsSync(reportPath(ref.path)),
+    hasReport: status === 'ended' && report,
     unsupported: s?.unsupported ?? null,
     context: s && s.prompts.length ? { now: s.prompts[s.prompts.length - 1], peak: Math.max(...s.prompts) } : null,
   };
