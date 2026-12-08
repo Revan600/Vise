@@ -204,4 +204,26 @@ public sealed class LocalEnvironmentTests : IDisposable
         Assert.Equal(roots[1], File.ReadAllText(remembered));
         Assert.Equal((1, 2), (Runs(roots[0]), Runs(roots[1])));
     }
+
+    [Fact]
+    public async Task A_lone_area_is_noted_for_the_session_and_a_note_that_cannot_be_kept_costs_nothing()
+    {
+        using var second = new TempWorkspace();
+        var notes = new List<string>();
+        var objects = new ObjectStore(Path.Combine(state, "objects"));
+        var only = new BuildArea(new LocalAreaFiles(area.Root), new FileLock(Path.Combine(state, "lone", "lock")),
+            new AppliedChanges(Path.Combine(state, "lone", "journal.json"), objects), objects);
+        var remembered = Path.Combine(state, "session", "build-area");
+        var alone = new LocalEnvironment("one", [new LocalArea(only)], new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), notes.Add, remembered);
+        // A folder where the note should be: it cannot be read or written.
+        var unreadable = Directory.CreateDirectory(Path.Combine(state, "unreadable")).FullName;
+        var (pool, roots, _) = Pool(notes, second, unreadable);
+
+        await Mark(alone);
+        await Mark(pool);
+
+        Assert.Equal(area.Root, File.ReadAllText(remembered));
+        Assert.Equal(2, Runs(roots[0]) + Runs(roots[1]));
+        Assert.Contains(notes, n => n.StartsWith("could not note the build area", StringComparison.Ordinal));
+    }
 }

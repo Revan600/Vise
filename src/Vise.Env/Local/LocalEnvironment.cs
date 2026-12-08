@@ -1,4 +1,5 @@
 using Vise.Abstractions.Env;
+using Vise.Abstractions.IO;
 using Vise.Abstractions.Vcs;
 using Vise.Env.Areas;
 using Vise.Env.Commands;
@@ -97,7 +98,10 @@ public sealed class LocalEnvironment(
         if (areas.Count <= 1)
         {
             var only = areas.Count == 1 ? areas[0] : throw new InvalidOperationException($"environment '{name}' has no build area");
-            return (only, await only.Area.AcquireAsync(notify, cancellationToken));
+            var held = await only.Area.AcquireAsync(notify, cancellationToken);
+            // Noted even alone: the session's later runs may build in a pool that holds this area too.
+            Remember(0);
+            return (only, held);
         }
 
         var announced = false;
@@ -146,12 +150,24 @@ public sealed class LocalEnvironment(
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(lastAreaFile)!);
-            File.WriteAllText(lastAreaFile, areas[index].Area.Root);
+            AtomicFile.WriteText(lastAreaFile, areas[index].Area.Root);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             notify($"could not note the build area {areas[index].Area.Root} for the session's next run: {e.Message}");
+        }
+    }
+
+    // A note that cannot be read is no note: the build takes any free area.
+    private string LastArea()
+    {
+        try
+        {
+            return lastAreaFile is not null && File.Exists(lastAreaFile) ? File.ReadAllText(lastAreaFile).Trim() : "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
         }
     }
 
@@ -161,7 +177,7 @@ public sealed class LocalEnvironment(
         if (!lastRead)
         {
             lastRead = true;
-            var root = lastAreaFile is not null && File.Exists(lastAreaFile) ? File.ReadAllText(lastAreaFile).Trim() : "";
+            var root = LastArea();
             last = root.Length == 0 ? -1 : IndexOf(root);
         }
 
