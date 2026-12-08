@@ -50,7 +50,7 @@ internal static class ResearchCommand
         var files = ReferenceTrees.Mount(new DirectoryFiles(project.Root, WorkSessions.Paths), project, config);
         var text = new SourceText(config.Code.FallbackEncodings);
         var code = CodeIndexes.Create(project, config, text, () => new Dictionary<string, byte[]?>(), path => SessionContext.TryRead(files, path),
-            journal: null, runner, control.Token);
+            journal: null, runner, control.Token, vcs);
         var prompts = new ProjectPrompts(project, config, runner);
         AgentResult result;
         try

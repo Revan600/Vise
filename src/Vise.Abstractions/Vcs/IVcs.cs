@@ -70,6 +70,9 @@ public interface IVcs
 
     /// <summary>The paths, relative to the repository root, that its ignore rules leave out, whether they exist or not.</summary>
     Task<IReadOnlySet<string>> IgnoredAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
+
+    /// <summary>Untracked files and folders (trailing slash) of the working tree that its ignore rules leave out.</summary>
+    Task<IReadOnlySet<string>> IgnoredEntriesAsync(CancellationToken cancellationToken);
 }
 
 public sealed class VcsException(string message) : Exception(message);

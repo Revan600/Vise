@@ -1,16 +1,26 @@
 namespace Vise.Workspace;
 
-/// <summary>Every file under a folder, skipping folders by name at any depth; links are not followed.</summary>
+/// <summary>Every file under a folder, skipping folders by name at any depth and optional ignored paths; links are not followed.</summary>
 public static class DirectoryWalker
 {
-    public static IEnumerable<string> Files(string directory, IReadOnlyCollection<string> skippedFolders)
+    public static IEnumerable<string> Files(string directory, IReadOnlyCollection<string> skippedFolders, Func<string, bool>? skipPath = null)
     {
         var pending = new Stack<string>();
         pending.Push(directory);
         while (pending.Count > 0)
         {
             var current = pending.Pop();
-            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos())
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = new DirectoryInfo(current).GetFileSystemInfos();
+            }
+            catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var entry in entries)
             {
                 // A link may lead out of the tree or back into it; cloud placeholders are reparse points without a target.
                 if (IsLink(entry))
@@ -20,13 +30,25 @@ public static class DirectoryWalker
 
                 if (entry is DirectoryInfo)
                 {
-                    if (!skippedFolders.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                    if (skippedFolders.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
                     {
-                        pending.Push(entry.FullName);
+                        continue;
                     }
+
+                    if (skipPath is not null && skipPath(Path.GetRelativePath(directory, entry.FullName).Replace('\\', '/') + "/"))
+                    {
+                        continue;
+                    }
+
+                    pending.Push(entry.FullName);
                 }
                 else
                 {
+                    if (skipPath is not null && skipPath(Path.GetRelativePath(directory, entry.FullName).Replace('\\', '/')))
+                    {
+                        continue;
+                    }
+
                     yield return entry.FullName;
                 }
             }

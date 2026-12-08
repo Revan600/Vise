@@ -1,3 +1,4 @@
+using Vise.Abstractions.Vcs;
 using Vise.Abstractions.Work;
 using Vise.CodeIntel;
 using Vise.CodeIntel.Index;
@@ -6,6 +7,7 @@ using Vise.CodeIntel.Text;
 using Vise.Config.Paths;
 using Vise.Config.Project;
 using Vise.Contracts.Events;
+using Vise.Vcs.Git;
 using Vise.Workspace;
 
 namespace Vise.Cli.Running;
@@ -23,7 +25,7 @@ internal static class CodeIndexes
     /// <param name="journal">Changes another run applied to the live folder for a build; the index reads the originals.</param>
     public static CodeIndex Create(
         ProjectPaths project, ProjectConfig config, SourceText text, Func<IReadOnlyDictionary<string, byte[]?>> changes, Func<string, byte[]?> read,
-        AppliedChanges? journal, AgentRunner runner, CancellationToken cancellationToken)
+        AppliedChanges? journal, AgentRunner runner, CancellationToken cancellationToken, IVcs? vcs = null)
     {
         var catalog = LanguageCatalog.Load(Path.Combine(project.ViseDir, "languages"));
         var builder = new IndexBuilder(catalog, text);
@@ -42,7 +44,8 @@ internal static class CodeIndexes
 
         TreeIndex Base()
         {
-            var workspace = Index(Workspace, new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "tracker.bin")), journal);
+            var workspaceSkip = Ignored(vcs, cancellationToken);
+            var workspace = Index(Workspace, new WorkingCopyTracker(project.Root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "tracker.bin"), workspaceSkip), journal);
             if (mounts.Count == 0)
             {
                 return workspace;
@@ -52,7 +55,8 @@ internal static class CodeIndexes
             var files = workspace.Files.Where(f => !mounts.Any(m => TreeMount.IsUnder(f.Path, m.Mount))).ToList();
             foreach (var (mount, root) in mounts)
             {
-                var tracker = new WorkingCopyTracker(root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "trees", ReferenceTrees.CacheKey(mount), "tracker.bin"));
+                var treeSkip = ProjectSetup.IsGitCheckout(root) ? Ignored(new GitVcs(root), cancellationToken) : null;
+                var tracker = new WorkingCopyTracker(root, WorkspacePaths.DefaultHidden, Path.Combine(project.ViseDir, "cache", "trees", ReferenceTrees.CacheKey(mount), "tracker.bin"), treeSkip);
                 files.AddRange(Index(mount, tracker, null).Files.Select(f => f with { Path = $"{mount}/{f.Path}" }));
             }
 
@@ -60,5 +64,23 @@ internal static class CodeIndexes
         }
 
         return new CodeIndex(Base, changes, read, builder, [.. mounts.Select(m => m.Mount)]);
+    }
+
+    private static Func<string, bool>? Ignored(IVcs? vcs, CancellationToken cancellationToken)
+    {
+        if (vcs is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var ignored = vcs.IgnoredEntriesAsync(cancellationToken).GetAwaiter().GetResult();
+            return ignored.Count > 0 ? ignored.Contains : null;
+        }
+        catch (VcsException)
+        {
+            return null;
+        }
     }
 }

@@ -76,4 +76,27 @@ public sealed class WorkingCopyTrackerTests : IDisposable
             Assert.Equal(20, Tracker().Scan().Count);
         }
     }
+
+    [Fact]
+    public void Skipped_folders_excluded_extensions_and_locked_files_do_not_break_scan()
+    {
+        File("src/app.cpp", "int main() { return 0; }");
+        var lockedSource = File("src/busy.cpp", "int busy() { return 1; }");
+        var lockedBinary = File("src/app.pdb", "pdb-data");
+        var ignoredDirFile = File("Build/gen.cpp", "int gen() { return 2; }");
+        var ignoredDirPdb = File("Build/app.pdb", "build-pdb");
+
+        var tracker = new WorkingCopyTracker(
+            Path.Combine(root, "work"), [], Path.Combine(root, "tracker.bin"),
+            skipPath: p => string.Equals(p, "Build/", StringComparison.OrdinalIgnoreCase));
+
+        using var lock1 = new FileStream(lockedSource, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var lock2 = new FileStream(lockedBinary, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var lock3 = new FileStream(ignoredDirFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var lock4 = new FileStream(ignoredDirPdb, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var scanned = tracker.Scan(include: p => p.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(["src/app.cpp"], scanned.Keys.Order().ToArray());
+    }
 }

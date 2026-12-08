@@ -264,4 +264,26 @@ public sealed class GitVcsTests : IDisposable
 
         Assert.Equal(["cache/", "sessions/", "local.json"], File.ReadAllLines(Path.Combine(folder, ".gitignore")));
     }
+
+    [Fact]
+    public async Task Ignored_entries_lists_untracked_ignored_folders_and_files_only()
+    {
+        Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
+        Directory.CreateDirectory(Path.Combine(repo.Root, "Build"));
+        repo.Write(".gitignore", "/Build/\n*.log\n");
+        repo.Write("src/app.cpp", "int main() {}");
+        repo.Commit();
+        repo.Write("Build/app.pdb", "pdb");
+        repo.Write("Build/gen.cpp", "int gen() {}");
+        repo.Write("notes.log", "log");
+        repo.Write("src/new.cpp", "int n() {}");
+
+        var ignored = await new GitVcs(repo.Root).IgnoredEntriesAsync(Token);
+
+        Assert.Contains("Build/", ignored);
+        Assert.Contains("notes.log", ignored);
+        Assert.DoesNotContain("src/app.cpp", ignored);
+        Assert.DoesNotContain("src/new.cpp", ignored);
+        Assert.DoesNotContain("Build/app.pdb", ignored);
+    }
 }

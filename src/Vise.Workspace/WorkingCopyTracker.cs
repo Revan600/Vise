@@ -6,7 +6,8 @@ namespace Vise.Workspace;
 /// The single source of truth for what changed in a working copy: files whose size or modification time moved since the
 /// last scan are hashed again, the rest keep their hash. Snapshots and the code index read it.
 /// </summary>
-public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> hiddenDirectories, string statePath)
+public sealed class WorkingCopyTracker(
+    string root, IReadOnlyCollection<string> hiddenDirectories, string statePath, Func<string, bool>? skipPath = null)
 {
     private Dictionary<string, TrackedFile>? known;
 
@@ -15,32 +16,77 @@ public sealed class WorkingCopyTracker(string root, IReadOnlyCollection<string> 
     /// <param name="changedSince">Files modified at or after this moment are hashed again even when size and time look unchanged.</param>
     /// <param name="hashAll">Hash every file, trusting nothing remembered.</param>
     /// <param name="onRead">Receives the content of every file that was read for hashing.</param>
-    public IReadOnlyDictionary<string, TrackedFile> Scan(DateTime? changedSince = null, bool hashAll = false, Action<string, byte[]>? onRead = null)
+    /// <param name="include">When set, only matching relative paths are inspected and hashed.</param>
+    public IReadOnlyDictionary<string, TrackedFile> Scan(
+        DateTime? changedSince = null, bool hashAll = false, Action<string, byte[]>? onRead = null, Func<string, bool>? include = null)
     {
         known ??= Load();
         var current = new Dictionary<string, TrackedFile>(StringComparer.Ordinal);
-        foreach (var file in DirectoryWalker.Files(Root, hiddenDirectories))
+        foreach (var file in DirectoryWalker.Files(Root, hiddenDirectories, skipPath))
         {
-            var info = new FileInfo(file);
             var relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
-            var modified = info.LastWriteTimeUtc;
+            if (include is not null && !include(relative))
+            {
+                continue;
+            }
+
+            long size;
+            DateTime modified;
+            try
+            {
+                var info = new FileInfo(file);
+                size = info.Length;
+                modified = info.LastWriteTimeUtc;
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
             if (!hashAll
                 && known.TryGetValue(relative, out var previous)
-                && previous.Size == info.Length && previous.ModifiedUtc == modified
+                && previous.Size == size && previous.ModifiedUtc == modified
                 && (changedSince is null || modified < changedSince))
             {
                 current[relative] = previous;
                 continue;
             }
 
-            var content = File.ReadAllBytes(file);
+            byte[] content;
+            try
+            {
+                content = ReadShared(file);
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A file held exclusively by a concurrent build or tool: keep its last known hash if any, rather than aborting the scan.
+                if (known.TryGetValue(relative, out var cached))
+                {
+                    current[relative] = cached;
+                }
+
+                continue;
+            }
+
             onRead?.Invoke(relative, content);
-            current[relative] = new TrackedFile(ContentHash.Of(content), info.Length, modified);
+            current[relative] = new TrackedFile(ContentHash.Of(content), size, modified);
         }
 
         known = current;
         Save(current);
         return current;
+    }
+
+    internal static byte[] ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, int.MaxValue) : 0);
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private const int FormatVersion = 1;

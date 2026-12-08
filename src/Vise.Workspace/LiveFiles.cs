@@ -15,22 +15,11 @@ public static class LiveFiles
         WorkingCopyTracker tracker, Func<string, bool> include, ObjectStore objects, AppliedChanges? journal = null)
     {
         var read = new ConcurrentDictionary<string, byte[]>(StringComparer.Ordinal);
-        var scanned = tracker.Scan(onRead: (path, content) =>
-        {
-            if (include(path))
-            {
-                read[path] = content;
-            }
-        });
+        var scanned = tracker.Scan(onRead: (path, content) => read[path] = content, include: include);
         var originals = journal is { Active: true } ? journal.Read().ToDictionary(c => c.Path, StringComparer.Ordinal) : [];
         var files = new List<LiveFile>();
         foreach (var (path, file) in scanned)
         {
-            if (!include(path))
-            {
-                continue;
-            }
-
             if (originals.TryGetValue(path, out var original))
             {
                 if (original.Hash is { } hash)
@@ -42,7 +31,7 @@ public static class LiveFiles
             }
 
             var full = System.IO.Path.Combine(tracker.Root, path);
-            files.Add(new LiveFile(path, file.Hash, () => read.TryRemove(path, out var content) ? content : File.ReadAllBytes(full)));
+            files.Add(new LiveFile(path, file.Hash, () => read.TryRemove(path, out var content) ? content : WorkingCopyTracker.ReadShared(full)));
         }
 
         // A file the other run's changes deleted for now is still the folder's.

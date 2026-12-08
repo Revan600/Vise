@@ -374,6 +374,14 @@ public sealed class GitVcs(string repository) : IVcs
         return Encoding.UTF8.GetString(output.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
     }
 
+    public async Task<IReadOnlySet<string>> IgnoredEntriesAsync(CancellationToken cancellationToken)
+    {
+        using var output = new MemoryStream();
+        await git.RunAcceptingAsync(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], output, [0], cancellationToken);
+        var comparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return Encoding.UTF8.GetString(output.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(comparer);
+    }
+
     // A revision an agent names is never an option: "--output=x" would make git write a file.
     private static string Revision(string revision) =>
         revision.Length > 0 && !revision.StartsWith('-') && !revision.Any(char.IsControl)

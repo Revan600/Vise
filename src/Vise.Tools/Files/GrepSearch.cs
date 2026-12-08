@@ -128,7 +128,15 @@ internal sealed class GrepSearch(IWorkspaceFiles files, SourceText text, GrepOpt
             return null;
         }
 
-        var content = files.Read(path);
+        byte[] content;
+        try
+        {
+            content = files.Read(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
         if (BinaryContent.Is(content))
         {
             return null;
