@@ -71,30 +71,40 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
 
         // Until the area matches the base, no record says it does: a sync cut short is compared from the area's head next time.
         File.Delete(statePath);
+        // Deletions first: where the base turned a folder into a file of its name, the folder is gone before the file comes.
         var (written, deleted) = (0, 0);
+        var kept = new List<string>();
         foreach (var path in candidates.Where(AreaPath.IsInside).Order(StringComparer.Ordinal))
         {
-            var wanted = live(path);
-            var exists = files.Exists(path);
-            if (wanted is null)
+            if (live(path) is not null)
             {
-                if (exists)
-                {
-                    Writable(path);
-                    files.Delete(path);
-                    deleted++;
-                }
+                kept.Add(path);
             }
-            else if (!exists || !files.Read(path).AsSpan().SequenceEqual(wanted))
+            else if (files.Exists(path))
             {
-                if (exists)
-                {
-                    Writable(path);
-                }
+                Writable(path);
+                files.Delete(path);
+                RemoveEmptyFolders(Path.GetDirectoryName(path));
+                deleted++;
+            }
+        }
 
-                files.Write(path, wanted);
-                written++;
+        foreach (var path in kept)
+        {
+            var wanted = live(path)!;
+            var exists = files.Exists(path);
+            if (exists && files.Read(path).AsSpan().SequenceEqual(wanted))
+            {
+                continue;
             }
+
+            if (exists)
+            {
+                Writable(path);
+            }
+
+            files.Write(path, wanted);
+            written++;
         }
 
         Write(new State(revision, areaHead, local));
@@ -116,6 +126,21 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
         else if (paths.Count > 0 && Read() is { } state)
         {
             Write(state with { Local = [.. state.Local.Union(paths, StringComparer.Ordinal)] });
+        }
+    }
+
+    // The folders a deleted file leaves empty, from the deepest up; a folder holding anything else stays.
+    private void RemoveEmptyFolders(string? folder)
+    {
+        for (; !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            var full = Path.Combine(files.Root, folder);
+            if (!Directory.Exists(full) || Directory.EnumerateFileSystemEntries(full).Any())
+            {
+                return;
+            }
+
+            Directory.Delete(full);
         }
     }
 

@@ -153,6 +153,27 @@ public sealed class AreaBaseSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_the_base_turned_into_a_file_and_a_file_turned_into_a_folder_both_follow()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace.Root, "foo"));
+        workspace.Write("foo/bar.txt", "bar");
+        workspace.Commit();
+        await Sync().SyncAsync(Token);
+        File.Delete(Path.Combine(workspace.Root, "foo", "bar.txt"));
+        Directory.Delete(Path.Combine(workspace.Root, "foo"));
+        workspace.Write("foo", "now a file");
+        File.Delete(Path.Combine(workspace.Root, "c.txt"));
+        Directory.CreateDirectory(Path.Combine(workspace.Root, "c.txt"));
+        workspace.Write("c.txt/inner.txt", "now a folder");
+        workspace.Commit();
+
+        var note = await Sync().SyncAsync(Token);
+
+        Assert.Equal(("now a file", "now a folder"), (AreaFile("foo"), AreaFile("c.txt/inner.txt")));
+        Assert.Contains("2 written, 2 deleted", note);
+    }
+
+    [Fact]
     public async Task A_folder_that_is_no_checkout_is_built_as_it_is_and_said_so_once()
     {
         var plain = Directory.CreateDirectory(Path.Combine(state, "plain")).FullName;
