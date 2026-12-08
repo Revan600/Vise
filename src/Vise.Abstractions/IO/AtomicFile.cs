@@ -13,6 +13,27 @@ public static class AtomicFile
 
     public static void WriteText(string path, string text) => Write(path, Utf8.GetBytes(text));
 
+    /// <summary>Reads a file written with <see cref="WriteText"/>, sharing deletion so a concurrent replace does not collide on Windows.</summary>
+    public static string ReadText(string path)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (true)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new StreamReader(stream, Utf8);
+                return reader.ReadToEnd();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                                          && e is not FileNotFoundException and not DirectoryNotFoundException
+                                          && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(Random.Shared.Next(5, 25));
+            }
+        }
+    }
+
     public static void Write(string path, ReadOnlySpan<byte> content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -31,7 +52,13 @@ public static class AtomicFile
         {
             if (File.Exists(temporary))
             {
-                File.Delete(temporary);
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                }
             }
         }
     }

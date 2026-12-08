@@ -65,8 +65,9 @@ public sealed class RunRegistry(string dir)
             using var probe = new FileStream(LockFile(id), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             return false;
         }
-        catch (FileNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or UnauthorizedAccessException)
         {
+            // DeleteOnClose lock in pending-delete state throws UnauthorizedAccessException on Windows while the process exits.
             return false;
         }
         catch (IOException)
@@ -89,9 +90,9 @@ public sealed class RunRegistry(string dir)
             {
                 File.Delete(file);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                // Held by its run again, or gone already.
+                // Held by its run again, pending delete, or gone already.
             }
         }
     }
@@ -106,9 +107,17 @@ public sealed class RunRegistry(string dir)
         string[] lines;
         try
         {
-            lines = File.ReadAllLines(file);
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var list = new List<string>();
+            while (reader.ReadLine() is { } line)
+            {
+                list.Add(line);
+            }
+
+            lines = [.. list];
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
         }

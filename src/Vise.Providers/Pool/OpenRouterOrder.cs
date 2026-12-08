@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Vise.Abstractions.IO;
 using Vise.Config.Providers;
 
 namespace Vise.Providers.Pool;
@@ -192,7 +193,8 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
         try
         {
-            using var reader = new BinaryReader(File.OpenRead(file), Encoding.UTF8);
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new BinaryReader(stream, Encoding.UTF8);
             if (reader.ReadUInt32() != Magic || reader.ReadByte() != Version)
             {
                 return null;
@@ -207,7 +209,7 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
             return (at, order);
         }
-        catch (Exception e) when (e is EndOfStreamException or IOException)
+        catch (Exception e) when (e is EndOfStreamException or FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -215,9 +217,8 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
 
     private void Write(string file, List<(string Tag, long Window)> order)
     {
-        Directory.CreateDirectory(cacheDir);
-        var temp = $"{file}.{Environment.ProcessId}.tmp";
-        using (var writer = new BinaryWriter(File.Create(temp), Encoding.UTF8))
+        using var buffer = new MemoryStream();
+        using (var writer = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true))
         {
             writer.Write(Magic);
             writer.Write(Version);
@@ -230,6 +231,13 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             }
         }
 
-        File.Move(temp, file, overwrite: true);
+        try
+        {
+            AtomicFile.Write(file, buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Another run wrote the same cache file at the same moment; the computed order is still used.
+        }
     }
 }

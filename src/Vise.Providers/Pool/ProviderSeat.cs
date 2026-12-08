@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Vise.Abstractions.IO;
 using Vise.Config.Providers;
 using Vise.Contracts.Host;
 
@@ -49,7 +50,7 @@ public sealed class ProviderSeat : IDisposable
             {
                 stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
@@ -57,7 +58,7 @@ public sealed class ProviderSeat : IDisposable
             var holder = Path.ChangeExtension(path, ".holder");
             try
             {
-                File.WriteAllText(holder, string.Create(CultureInfo.InvariantCulture,
+                AtomicFile.WriteText(holder, string.Create(CultureInfo.InvariantCulture,
                     $"{HostFiles.SeatHeader}\n{Environment.ProcessId}\n{DateTimeOffset.UtcNow:O}\n{provider.Name}\n{run}\n"));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -85,9 +86,17 @@ public sealed class ProviderSeat : IDisposable
             string[] lines;
             try
             {
-                lines = File.ReadAllLines(file);
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var list = new List<string>();
+                while (reader.ReadLine() is { } line)
+                {
+                    list.Add(line);
+                }
+
+                lines = [.. list];
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 continue;
             }

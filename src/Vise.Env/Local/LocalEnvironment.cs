@@ -173,7 +173,7 @@ public sealed class LocalEnvironment(
     {
         try
         {
-            return lastAreaFile is not null && File.Exists(lastAreaFile) ? File.ReadAllText(lastAreaFile).Trim() : "";
+            return lastAreaFile is not null && File.Exists(lastAreaFile) ? AtomicFile.ReadText(lastAreaFile).Trim() : "";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

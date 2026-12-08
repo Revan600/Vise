@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Vise.Abstractions.Conversation;
+using Vise.Abstractions.IO;
 
 namespace Vise.Core.Agent;
 
@@ -173,12 +174,8 @@ public sealed class ConversationLog(string path)
         File.AppendAllText(Path, ToJson(message).ToJsonString() + "\n");
     }
 
-    private void Rewrite(IEnumerable<string> lines)
-    {
-        var temp = Path + ".tmp";
-        File.WriteAllText(temp, string.Concat(lines.Select(l => l + "\n")));
-        File.Move(temp, Path, overwrite: true);
-    }
+    private void Rewrite(IEnumerable<string> lines) =>
+        AtomicFile.WriteText(Path, string.Concat(lines.Select(l => l + "\n")));
 
     private static JsonObject ToJson(ChatMessage message) => new()
     {

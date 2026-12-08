@@ -4,11 +4,14 @@ namespace Vise.Providers.Pool;
 internal static class FileGate
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan AccessPatience = TimeSpan.FromSeconds(2);
 
     public static FileStream Open(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var deadline = DateTime.UtcNow + Patience;
+        var now = DateTime.UtcNow;
+        var deadline = now + Patience;
+        var accessDeadline = now + AccessPatience;
         while (true)
         {
             try
@@ -16,6 +19,10 @@ internal static class FileGate
                 return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
             catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(Random.Shared.Next(5, 30));
+            }
+            catch (UnauthorizedAccessException) when (DateTime.UtcNow < accessDeadline)
             {
                 Thread.Sleep(Random.Shared.Next(5, 30));
             }

@@ -66,7 +66,14 @@ public sealed class IndexStore(string directory, long limitBytes)
             var index = IndexFormat.Read(stream);
             if (index is not null)
             {
-                File.SetLastAccessTimeUtc(path, DateTime.UtcNow);
+                try
+                {
+                    File.SetLastAccessTimeUtc(path, DateTime.UtcNow);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Another run may have pruned or locked the file after we read it: keep the loaded index.
+                }
             }
 
             return index;
@@ -161,9 +168,22 @@ public sealed class IndexStore(string directory, long limitBytes)
 
     private void Prune(string keep)
     {
-        var stored = Directory.EnumerateFiles(directory, "*" + Extension).Select(f => new FileInfo(f)).OrderBy(f => f.LastAccessTimeUtc).ToList();
+        var stored = new List<(FileInfo File, long Length, DateTime LastAccess)>();
+        foreach (var path in Directory.EnumerateFiles(directory, "*" + Extension))
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                stored.Add((info, info.Length, info.LastAccessTimeUtc));
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        stored.Sort((a, b) => a.LastAccess.CompareTo(b.LastAccess));
         var total = stored.Sum(f => f.Length);
-        foreach (var file in stored)
+        foreach (var (file, length, _) in stored)
         {
             if (total <= limitBytes)
             {
@@ -175,7 +195,7 @@ public sealed class IndexStore(string directory, long limitBytes)
                 try
                 {
                     file.Delete();
-                    total -= file.Length;
+                    total -= length;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {

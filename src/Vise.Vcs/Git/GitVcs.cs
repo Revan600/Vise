@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Formats.Tar;
 using System.Text;
+using Vise.Abstractions.IO;
 using Vise.Abstractions.Vcs;
 
 namespace Vise.Vcs.Git;
@@ -234,19 +235,30 @@ public sealed class GitVcs(string repository) : IVcs
         }
     }
 
-    public async Task IgnoreAsync(string directory, IReadOnlyList<string> patterns, CancellationToken cancellationToken)
+    public Task IgnoreAsync(string directory, IReadOnlyList<string> patterns, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var file = Path.Combine(directory, ".gitignore");
-        var text = File.Exists(file) ? await File.ReadAllTextAsync(file, cancellationToken) : "";
+        string text;
+        try
+        {
+            text = AtomicFile.ReadText(file);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            text = "";
+        }
+
         var present = text.Split('\n').Select(l => l.TrimEnd('\r')).ToHashSet(StringComparer.Ordinal);
         var missing = patterns.Where(p => !present.Contains(p)).ToList();
         if (missing.Count > 0)
         {
-            Directory.CreateDirectory(directory);
             // A last line without its line end would run into the first new pattern.
             var lead = text.Length > 0 && !text.EndsWith('\n') ? "\n" : "";
-            await File.AppendAllTextAsync(file, lead + string.Concat(missing.Select(m => m + "\n")), cancellationToken);
+            AtomicFile.WriteText(file, text + lead + string.Concat(missing.Select(m => m + "\n")));
         }
+
+        return Task.CompletedTask;
     }
 
     public async Task<IReadOnlyList<BlameLine>> BlameAsync(string revision, string path, byte[] content, int startLine, int endLine, CancellationToken cancellationToken)

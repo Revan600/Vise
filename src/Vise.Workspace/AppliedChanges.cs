@@ -19,15 +19,28 @@ public sealed class AppliedChanges(string journalPath, ObjectStore objects)
 
     public IReadOnlyList<AppliedChange> Read()
     {
-        try
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (true)
         {
-            return File.Exists(JournalPath)
-                ? JsonSerializer.Deserialize(File.ReadAllText(JournalPath), AppliedChangesJsonContext.Default.ListAppliedChange) ?? []
-                : [];
-        }
-        catch (FileNotFoundException)
-        {
-            return [];
+            try
+            {
+                if (!File.Exists(JournalPath))
+                {
+                    return [];
+                }
+
+                // Delete sharing: the build holding the folder may clear or replace the journal while a reader checks it.
+                using var stream = new FileStream(JournalPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                return JsonSerializer.Deserialize(stream, AppliedChangesJsonContext.Default.ListAppliedChange) ?? [];
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return [];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(Random.Shared.Next(5, 25));
+            }
         }
     }
 
@@ -36,7 +49,30 @@ public sealed class AppliedChanges(string journalPath, ObjectStore objects)
         AtomicFile.WriteText(JournalPath, JsonSerializer.Serialize(changes.ToList(), AppliedChangesJsonContext.Default.ListAppliedChange));
     }
 
-    public void Clear() => File.Delete(JournalPath);
+    public void Clear()
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (true)
+        {
+            try
+            {
+                if (File.Exists(JournalPath))
+                {
+                    File.Delete(JournalPath);
+                }
+
+                return;
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(Random.Shared.Next(5, 25));
+            }
+        }
+    }
 
     /// <summary>The original state of a path while changes are applied: found and its content, or null when the journal does not name it.</summary>
     public (bool Exists, byte[]? Content)? Original(string path)

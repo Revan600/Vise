@@ -15,7 +15,18 @@ public sealed class BaseFailures(string cacheDirectory, string baseKey, Func<Can
         var path = Path.Combine(cacheDirectory, Workspace.ContentHash.Of(System.Text.Encoding.UTF8.GetBytes(baseKey)) + ".json");
         if (File.Exists(path))
         {
-            return JsonSerializer.Deserialize(await File.ReadAllTextAsync(path, cancellationToken), BaseFailuresJsonContext.Default.ListString)?.ToHashSet(StringComparer.Ordinal);
+            try
+            {
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
+                if (await JsonSerializer.DeserializeAsync(stream, BaseFailuresJsonContext.Default.ListString, cancellationToken) is { } cached)
+                {
+                    return cached.ToHashSet(StringComparer.Ordinal);
+                }
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException or IOException or UnauthorizedAccessException)
+            {
+                // Another run may be replacing the cache file right now; fall through to compute cleanly.
+            }
         }
 
         var run = await runOnBase(cancellationToken);
@@ -28,7 +39,15 @@ public sealed class BaseFailures(string cacheDirectory, string baseKey, Func<Can
         var failing = run.Outcomes.Failed.Select(f => f.Name).Distinct().Order(StringComparer.Ordinal).ToList();
         Directory.CreateDirectory(cacheDirectory);
         cancellationToken.ThrowIfCancellationRequested();
-        AtomicFile.WriteText(path, JsonSerializer.Serialize(failing, BaseFailuresJsonContext.Default.ListString));
+        try
+        {
+            AtomicFile.WriteText(path, JsonSerializer.Serialize(failing, BaseFailuresJsonContext.Default.ListString));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Cache write contention with another run on the same base is harmless.
+        }
+
         return failing.ToHashSet(StringComparer.Ordinal);
     }
 }

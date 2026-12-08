@@ -270,4 +270,19 @@ public sealed class OpenRouterOrderTests : IDisposable
         Assert.Same(plain, await Order().ApplyAsync(plain, Token));
         Assert.Empty(handler.Urls);
     }
+
+    [Fact]
+    public async Task Parallel_refreshes_sharing_one_cache_file_do_not_collide()
+    {
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(async () =>
+        {
+            var settings = Provider(Profile(10));
+            settings.Routing!["autoOrder"]!.AsObject().Remove("refreshHours");
+            using var localHandler = new Handler();
+            using var http = new HttpClient(localHandler);
+            return await new OpenRouterOrder(http, dir, clock, _ => { }).ApplyAsync(settings, Token);
+        })));
+
+        Assert.All(results, ordered => Assert.Equal(["cheap-cache/fp8", "no-cache"], OrderOf(ordered)));
+    }
 }

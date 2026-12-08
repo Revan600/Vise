@@ -43,7 +43,7 @@ public static class KnownProjects
                     HostJsonContext.Default.ProjectsFile));
                 return;
             }
-            catch (IOException) when (DateTime.UtcNow < deadline)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(Random.Shared.Next(10, 50));
             }
@@ -58,7 +58,14 @@ public static class KnownProjects
 
     public static IReadOnlyList<string> Read(string home)
     {
-        return ReadFile(Path.Combine(home, HostFiles.Projects)) ?? [];
+        try
+        {
+            return ReadFile(Path.Combine(home, HostFiles.Projects)) ?? [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     // Null for a file of a newer version; a missing or damaged one reads as empty and is written anew.
