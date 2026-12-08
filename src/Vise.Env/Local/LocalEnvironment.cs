@@ -82,7 +82,9 @@ public sealed class LocalEnvironment(
             {
                 if (before is not null)
                 {
-                    await RemoveCreatedAsync(slot, written, before, changes, started);
+                    written = await RemoveCreatedAsync(slot, written, before, changes, started);
+                    // A file the build changed stays so in the area: the next sync puts it back for whoever builds there.
+                    slot.Base?.Touched(written?.Kept);
                 }
 
                 area.Revert();
@@ -177,7 +179,8 @@ public sealed class LocalEnvironment(
         }
     }
 
-    private sealed record Written(Dictionary<string, byte[]?> Files, List<string> Created);
+    // Kept: what the build changed that stays changed in the area (null: unknown, the ignore rules failed).
+    private sealed record Written(Dictionary<string, byte[]?> Files, List<string> Created, List<string>? Kept);
 
     // The folders the run made for the files it made, from the deepest up, while they are empty.
     private static void RemoveEmptyFolders(string root, string? folder, DateTime started)
@@ -222,7 +225,7 @@ public sealed class LocalEnvironment(
             // Without the ignore rules a cache would pass for a source and a kept cache for litter: take and remove nothing.
             notify($"the build wrote {candidates.Count} file(s), and the version control could not say which it ignores ({e.Message}); "
                 + "none is taken into the work or removed from the build area");
-            return new Written([], []);
+            return new Written([], [], null);
         }
 
         var left = candidates.Where(p => ignored.Contains(p) || slot.Sources.Excluded?.Invoke(p) == true).ToHashSet(StringComparer.Ordinal);
@@ -249,11 +252,11 @@ public sealed class LocalEnvironment(
                 + "the folder keeps the build's version");
         }
 
-        return new Written(files, created);
+        return new Written(files, created, [.. candidates.Where(p => !ignored.Contains(p) && !created.Contains(p))]);
     }
 
     // After a failed or stopped run nothing was taken: the files it made are found now, so the area is left as it was.
-    private async Task RemoveCreatedAsync(
+    private async Task<Written?> RemoveCreatedAsync(
         LocalArea slot, Written? written, IReadOnlyDictionary<string, TrackedFile> before, IReadOnlyDictionary<string, byte[]?> changes, DateTime started)
     {
         try
@@ -275,5 +278,7 @@ public sealed class LocalEnvironment(
         {
             notify($"files the build made in {slot.Area.Root} could not all be removed: {e.Message}");
         }
+
+        return written;
     }
 }

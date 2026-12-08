@@ -134,6 +134,25 @@ public sealed class AreaBaseSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_tracked_file_a_build_rewrote_is_put_back_before_the_next_build()
+    {
+        var python = LocalPython.Require(Assert.Skip);
+        var objects = new ObjectStore(Path.Combine(state, "objects"));
+        var build = new BuildArea(new LocalAreaFiles(area), new FileLock(Path.Combine(state, "lock")), new AppliedChanges(Path.Combine(state, "journal.json"), objects), objects);
+        var sources = new SourceWatch(new WorkingCopyTracker(area, WorkspacePaths.DefaultHidden, Path.Combine(state, "sources.bin")), new GitVcs(area).IgnoredAsync);
+        var environment = new LocalEnvironment("local", [new LocalArea(build, sources, Sync())], new CommandRunner(TimeProvider.System), Path.Combine(state, "logs"), _ => { });
+        Task<EnvironmentRun> Run(string code) => environment.RunAsync(new Dictionary<string, byte[]?>(),
+            [new CommandSpec($"{python} -c \"{code}\"", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1))], Path.Combine(state, "results"), Token);
+
+        var rewrote = await Run("open('a.txt','w').write('built')");
+        Assert.Equal("built", AreaFile("a.txt"));
+        await Run("pass");
+
+        Assert.Contains("a.txt", rewrote.Written.Keys);
+        Assert.Equal("a1", AreaFile("a.txt"));
+    }
+
+    [Fact]
     public async Task A_folder_that_is_no_checkout_is_built_as_it_is_and_said_so_once()
     {
         var plain = Directory.CreateDirectory(Path.Combine(state, "plain")).FullName;

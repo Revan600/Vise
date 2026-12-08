@@ -102,6 +102,22 @@ public sealed class AreaBaseSync(IAreaFiles files, IVcs workspace, Func<IVcs?> a
             : null;
     }
 
+    /// <summary>
+    /// Files a build changed in the area and left so (null: it could not tell which): the next sync compares them with the
+    /// base too; when unknown, it starts over from the area's head.
+    /// </summary>
+    public void Touched(IReadOnlyCollection<string>? paths)
+    {
+        if (paths is null)
+        {
+            File.Delete(statePath);
+        }
+        else if (paths.Count > 0 && Read() is { } state)
+        {
+            Write(state with { Local = [.. state.Local.Union(paths, StringComparer.Ordinal)] });
+        }
+    }
+
     private void Writable(string path)
     {
         if (files.IsReadOnly(path))
