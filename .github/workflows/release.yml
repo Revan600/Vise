@@ -4,12 +4,23 @@ on:
   push:
     tags:
       - "v*"
+      - "cli-v*"
+      - "dashboard-v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.1.0)"
+        description: "Release version (e.g. 0.1.4)"
         required: true
         type: string
+      target:
+        description: "Packages to release"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - cli
+          - dashboard
       dry_run:
         description: "Stage and pack without publishing to npm or creating a GitHub Release"
         required: false
@@ -26,6 +37,9 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      target: ${{ steps.ver.outputs.target }}
+      release_cli: ${{ steps.ver.outputs.release_cli }}
+      release_dashboard: ${{ steps.ver.outputs.release_dashboard }}
       dry_run: ${{ steps.ver.outputs.dry_run }}
     steps:
       - id: ver
@@ -33,18 +47,47 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             V="${{ inputs.version }}"
             V="${V#v}"
-            echo "version=$V" >> "$GITHUB_OUTPUT"
-            echo "tag=v$V" >> "$GITHUB_OUTPUT"
-            echo "dry_run=${{ inputs.dry_run }}" >> "$GITHUB_OUTPUT"
+            TARGET="${{ inputs.target }}"
+            case "$TARGET" in
+              cli) TAG="cli-v$V" ;;
+              dashboard) TAG="dashboard-v$V" ;;
+              *) TAG="v$V" ;;
+            esac
+            DRY="${{ inputs.dry_run }}"
           else
             TAG="${GITHUB_REF_NAME}"
-            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            case "$TAG" in
+              cli-v*)
+                TARGET="cli"
+                V="${TAG#cli-v}"
+                ;;
+              dashboard-v*)
+                TARGET="dashboard"
+                V="${TAG#dashboard-v}"
+                ;;
+              *)
+                TARGET="all"
+                V="${TAG#v}"
+                ;;
+            esac
+            DRY="false"
           fi
+
+          CLI="false"
+          DASH="false"
+          if [ "$TARGET" = "all" ] || [ "$TARGET" = "cli" ]; then CLI="true"; fi
+          if [ "$TARGET" = "all" ] || [ "$TARGET" = "dashboard" ]; then DASH="true"; fi
+
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "release_cli=$CLI" >> "$GITHUB_OUTPUT"
+          echo "release_dashboard=$DASH" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
 
   build:
     needs: meta
+    if: needs.meta.outputs.release_cli == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -88,6 +131,8 @@ jobs:
           if-no-files-found: error
 
   dashboard:
+    needs: meta
+    if: needs.meta.outputs.release_dashboard == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,9 +153,20 @@ jobs:
           name: dashboard-dist
           path: dashboard/dist
           if-no-files-found: error
+      - name: Upload static
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-static
+          path: dashboard/static
+          if-no-files-found: error
 
   publish:
     needs: [meta, build, dashboard]
+    if: >-
+      ${{ !cancelled()
+      && needs.meta.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.dashboard.result == 'success' || needs.dashboard.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -122,13 +178,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts/release
-      - name: Copy dashboard dist
+      - name: Copy dashboard build
+        if: needs.meta.outputs.release_dashboard == 'true'
         run: |
-          rm -rf dashboard/dist
+          rm -rf dashboard/dist dashboard/static
           cp -r artifacts/release/dashboard-dist dashboard/dist
+          cp -r artifacts/release/dashboard-static dashboard/static
       - name: Stage npm packages
-        run: node npm/stage.mjs "${{ needs.meta.outputs.version }}" artifacts/release artifacts/npm
+        run: node npm/stage.mjs --only "${{ needs.meta.outputs.target }}" "${{ needs.meta.outputs.version }}" artifacts/release artifacts/npm
       - name: Smoke test staged vise-cli wrapper
+        if: needs.meta.outputs.release_cli == 'true'
         run: |
           mkdir -p /tmp/vise-smoke/node_modules/@revan600
           cp -r artifacts/npm/vise-linux-x64 /tmp/vise-smoke/node_modules/@revan600/vise-linux-x64
@@ -139,19 +198,23 @@ jobs:
         if: needs.meta.outputs.dry_run == 'true'
         run: |
           for pkg in vise-win32-x64 vise-linux-x64 vise-darwin-arm64 vise-cli vise-dashboard; do
-            echo "=== $pkg ==="
-            npm pack --dry-run "artifacts/npm/$pkg"
+            if [ -d "artifacts/npm/$pkg" ]; then
+              echo "=== $pkg ==="
+              npm pack --dry-run "artifacts/npm/$pkg"
+            fi
           done
       - name: Publish to npm (OIDC Trusted Publishing)
         if: needs.meta.outputs.dry_run != 'true'
         run: |
           npm --version
           for pkg in vise-win32-x64 vise-linux-x64 vise-darwin-arm64 vise-cli vise-dashboard; do
-            echo "=== Publishing $pkg ==="
-            npm publish "artifacts/npm/$pkg" --access public --provenance
+            if [ -d "artifacts/npm/$pkg" ]; then
+              echo "=== Publishing $pkg ==="
+              npm publish "artifacts/npm/$pkg" --access public --provenance
+            fi
           done
-      - name: Create GitHub Release
-        if: needs.meta.outputs.dry_run != 'true'
+      - name: Create GitHub Release (with CLI binaries)
+        if: needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.release_cli == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -161,5 +224,13 @@ jobs:
           cp artifacts/release/vise-darwin-arm64/vise artifacts/gh-release/vise-osx-arm64
           gh release create "${{ needs.meta.outputs.tag }}" \
             artifacts/gh-release/* \
+            --title "${{ needs.meta.outputs.tag }}" \
+            --generate-notes
+      - name: Create GitHub Release (dashboard only)
+        if: needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.release_cli != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ needs.meta.outputs.tag }}" \
             --title "${{ needs.meta.outputs.tag }}" \
             --generate-notes
