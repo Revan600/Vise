@@ -94,13 +94,32 @@ public class WorkspacePathsTests
     [InlineData("docs/brief.md.")]
     [InlineData("docs/brief.md ")]
     [InlineData("docs/a\u0001.md")]
+    [InlineData("src/Foo.cpp<unknown")]
+    [InlineData("src/Foo>Bar.cpp")]
+    [InlineData("src/Foo|Bar.cpp")]
+    [InlineData("src/Foo*.cpp")]
+    [InlineData("src/Foo?.cpp")]
+    [InlineData("src/\"Foo\".cpp")]
     public void Paths_outside_the_workspace_are_refused(string path) =>
         Assert.Throws<ToolInputException>(() => Paths.Normalize(path));
 
     [Theory]
     [InlineData(".vise/sessions/x.jsonl")]
     [InlineData(".git/config")]
+    [InlineData(".git")]
     [InlineData("src/bin/out.dll")]
     public void Hidden_folders_are_refused(string path) =>
         Assert.Throws<ToolInputException>(() => Paths.Normalize(path));
+
+    [Fact]
+    public void A_git_worktree_file_is_not_listed_by_the_directory_walker()
+    {
+        using var workspace = new Vise.TestSupport.TempWorkspace()
+            .With(".git", "gitdir: ../main/.git/worktrees/cmp\n")
+            .With("src/a.cs", "class A {}");
+
+        var files = new DirectoryFiles(workspace.Root, Paths);
+
+        Assert.Equal(["src/a.cs"], files.Files(""));
+    }
 }

@@ -28,13 +28,14 @@ public static class DirectoryWalker
                     continue;
                 }
 
+                // Skip hidden names whether directory or file (a git worktree's .git is a file).
+                if (skippedFolders.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 if (entry is DirectoryInfo)
                 {
-                    if (skippedFolders.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
                     if (skipPath is not null && skipPath(Path.GetRelativePath(directory, entry.FullName).Replace('\\', '/') + "/"))
                     {
                         continue;

@@ -1,3 +1,4 @@
+using System.Buffers;
 using Vise.Abstractions.Tools;
 
 namespace Vise.Workspace;
@@ -6,6 +7,7 @@ namespace Vise.Workspace;
 public sealed class WorkspacePaths(IReadOnlyCollection<string> hiddenDirectories)
 {
     public static readonly IReadOnlyCollection<string> DefaultHidden = [".git", ".vise", ".svn", "bin", "obj", "node_modules"];
+    private static readonly SearchValues<char> InvalidSegmentChars = SearchValues.Create("<>\"|?*");
 
     public IReadOnlyCollection<string> Hidden { get; } = hiddenDirectories;
 
@@ -35,10 +37,10 @@ public sealed class WorkspacePaths(IReadOnlyCollection<string> hiddenDirectories
                 throw new ToolInputException($"'{path}' is not a workspace-relative path");
             }
 
-            // Windows drops a trailing dot or space (".vise." is ".vise"), and a control character names no file anyone meant.
-            if (part.EndsWith('.') || part.EndsWith(' ') || part.Any(char.IsControl))
+            // Windows drops a trailing dot or space (".vise." is ".vise"), and control or wildcard chars name no file anyone meant.
+            if (part.EndsWith('.') || part.EndsWith(' ') || part.Any(char.IsControl) || part.AsSpan().IndexOfAny(InvalidSegmentChars) >= 0)
             {
-                throw new ToolInputException($"'{path}': a part of a path may not end with a dot or a space, or hold control characters");
+                throw new ToolInputException($"'{path}': a part of a path may not end with a dot or a space, or hold control or invalid filename characters");
             }
 
             parts.Add(part);
