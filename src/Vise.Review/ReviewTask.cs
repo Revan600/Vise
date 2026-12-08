@@ -9,8 +9,10 @@ public static class ReviewTask
     public const int MaxDiffChars = 60_000;
 
     /// <param name="notes">What the pack left out: said once, not numbered, nothing to answer.</param>
+    /// <param name="outOfScope">Optional slice boundaries extracted from the brief (never the task or author intent).</param>
     public static string Build(
-        string diff, IReadOnlyList<string> changedTests, IReadOnlyList<string> pack, IReadOnlyList<ReviewFinding> open, IReadOnlyList<string>? notes = null)
+        string diff, IReadOnlyList<string> changedTests, IReadOnlyList<string> pack, IReadOnlyList<ReviewFinding> open,
+        IReadOnlyList<string>? notes = null, string? outOfScope = null)
     {
         var text = new StringBuilder("# The work\n\n");
         // A fence longer than any run of backticks in the diff: a changed Markdown file cannot close it early.
@@ -21,6 +23,17 @@ public static class ReviewTask
 
         text.Append("\n# Existing tests the work changed\n\n");
         text.Append(changedTests.Count == 0 ? "None.\n" : string.Concat(changedTests.Select(t => $"- {t}\n")));
+
+        if (!string.IsNullOrWhiteSpace(outOfScope))
+        {
+            text.Append("\n# Out of scope for this slice\n\n")
+                .Append("The brief explicitly excludes these items from this slice (or protects them with do-not-touch). "
+                    + "Do not raise a finding (class c or d included) asking to implement or extend them on untouched paths "
+                    + "that behave as on the base; record such a path as minor in SCENARIOS if you trace it. "
+                    + "Still report any defect or regression the diff itself introduces.\n\n")
+                .Append(outOfScope.TrimEnd())
+                .Append('\n');
+        }
 
         if (pack.Count > 0)
         {

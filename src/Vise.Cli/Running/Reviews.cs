@@ -18,7 +18,7 @@ internal static class Reviews
     /// <summary>The gate, or null when no reviewer provider is set: then the work ends unreviewed.</summary>
     public static ReviewGate? Create(
         ProjectConfig config, string zone, string sessionDir, string? provider, ToolContext tools, IWorkChanges work, ProjectPrompts prompts,
-        IReadOnlyList<string> hidden, RunControl? control, int? rounds = null)
+        IReadOnlyList<string> hidden, RunControl? control, int? rounds = null, string? outOfScope = null)
     {
         if ((provider ?? config.Review.Provider) is not { Length: > 0 } reviewerProvider)
         {
@@ -32,7 +32,7 @@ internal static class Reviews
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
         var pack = config.Review.Pack ? new FactPack(tools.Code, testFiles, assertion, (path, line, ct) => OriginAsync(tools, work, path, line, ct)) : null;
         // Lines are counted where the reviewer reads: a hidden brief has none.
-        return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(seen.Files, path), rounds ?? config.Review.Rounds);
+        return new ReviewGate(reviewer, work, pack, testFiles, path => LineCount(seen.Files, path), rounds ?? config.Review.Rounds, outOfScope);
     }
 
     // The commit that brought a base line, as "abc1234567 2026-11-30 subject"; null when the history cannot say.

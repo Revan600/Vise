@@ -44,7 +44,7 @@ to validate everything before a run.
 | `tests.baseCheck` | `true` | Before the first step, run the tests the brief names on the base, so failures that were there before are known. |
 | `tests.assertionPattern`, `skipPattern`, `oppositePairs` | | What an assertion, a turned-off test and an inverted expectation look like. With the `test-changes` gate, a write that inverts an expectation says so in its answer at once; the gate then needs only the explanation. |
 | `gates` | `red-tests`, `full-run`, `test-changes`, `do-not-touch`, `review` | What a done report must pass, in order. |
-| `review.provider` | | The reviewer's provider; none means the work ends unreviewed. `rounds` (3): rounds before it ends blocked. `pack` (`true`): facts the harness collects for the reviewer. |
+| `review.provider` | | The reviewer's provider; none means the work ends unreviewed. `rounds` (3): rounds before it ends blocked. `pack` (`true`): facts the harness collects for the reviewer. The reviewer stays blind to the brief and report, except any `Out of scope` / `Do not touch` boundaries extracted from the brief. |
 | `trees` | `{}` | Read-only reference trees overlaid into the workspace: mount path (relative to the workspace root, e.g. `third_party/blink`) to external folder (`~` and relative folders allowed). The agent and reviewer read them as workspace paths without changing them; workspace-wide `grep` and `files` leave them out until a path in or above the mount is given. |
 | `code.fallbackEncodings` | `[]` | Encodings tried after UTF-8, such as `gb18030`. `cacheLimitMegabytes` (1024) caps the code index cache. |
 | `prompts.includeRoots` | `[]` | Folders `@file.md` includes in briefs may read from; `maxDepth` (8), `maxChars` (400000). |

@@ -101,7 +101,10 @@ internal static class ImplementRun
         var assertions = config.Gates.Contains(TestChangesGate.GateName) && config.Tests is { } testConfig ? new AssertionChanges(session, testConfig) : null;
         var tools = ToolSets.Implement(context, session, tests is null ? null : new RunTestsTool(tests, session, testRuns, classes.Refusal), assertions);
         var prompts = new ProjectPrompts(project, config, runner);
-        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control);
+        var brief = request.Brief is null ? null : prompts.Brief(request.Brief);
+        var originalBrief = history.Count > 0 ? history[0].Content.OfType<TextBlock>().FirstOrDefault()?.Text : null;
+        var outOfScope = BriefScope.Extract(originalBrief, brief);
+        var review = Reviews.Create(config, request.Zone, sessionDir, request.ReviewProvider, context, session, prompts, info.Briefs, control, outOfScope: outOfScope);
 
         if (tests is null)
         {
@@ -119,8 +122,7 @@ internal static class ImplementRun
             File.Move(conversation.Path, Path.Combine(sessionDir, $"conversation-{DateTime.Now:yyyyMMdd-HHmmss}.jsonl"));
         }
 
-        var brief = request.Brief is null ? null : prompts.Brief(request.Brief);
-        var doNotTouchBrief = brief ?? history[0].Content.OfType<TextBlock>().FirstOrDefault()?.Text ?? "";
+        var doNotTouchBrief = brief ?? originalBrief ?? "";
         var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
             new DoNotTouchGate(doNotTouchBrief, session, code), testRuns, assertions);
         var task = !request.Continuing ? brief!

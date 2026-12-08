@@ -272,4 +272,20 @@ public sealed class ReviewGateTests
 
         Assert.True(verdict.Passed, string.Join("; ", gate.Lines));
     }
+
+    [Fact]
+    public async Task Out_of_scope_boundaries_are_forwarded_to_the_reviewer_task()
+    {
+        const string firstRoundGreen = "REVIEW: green\n\nSCENARIOS:\nS1: an order of 11 | base: discount | work: discount | right (shop/discount.py:7)\n";
+        var reviewer = new ScriptedReviewer(OpenedAll, firstRoundGreen);
+        var gate = new ReviewGate(reviewer, new FakeWorkChanges { DiffText = Diff }, null, [new Regex("^tests/")],
+            p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null, 3, outOfScope: "- Legacy checkout path");
+
+        var verdict = await gate.CheckAsync("STATUS: done", Token);
+
+        Assert.True(verdict.Passed);
+        var task = Assert.Single(reviewer.Tasks);
+        Assert.Contains("# Out of scope for this slice", task, StringComparison.Ordinal);
+        Assert.Contains("- Legacy checkout path", task, StringComparison.Ordinal);
+    }
 }

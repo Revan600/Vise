@@ -21,7 +21,8 @@ public enum ReviewState
 /// each from the code alone. Findings still open after the last round end the run blocked.
 /// </summary>
 /// <param name="pack">The pack of facts the reviewer must answer item by item; null gives none.</param>
-public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds)
+public sealed class ReviewGate(
+    IReviewer reviewer, IWorkChanges work, FactPack? pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds, string? outOfScope = null)
     : IDoneGate
 {
     private readonly List<ReviewFinding> open = [];
@@ -64,7 +65,7 @@ public sealed class ReviewGate(IReviewer reviewer, IWorkChanges work, FactPack? 
         // A binary file has no lines to read: the reviewer cannot open it, and is not asked to.
         var mustOpen = files.Where(f => !f.Deleted && !f.Binary).Select(f => f.Path).ToList();
 
-        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open, built.Notes), (text, opened) =>
+        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open, built.Notes, outOfScope), (text, opened) =>
         {
             var problems = ReviewAnswer.Parse(text, mustRule, fileLines, facts.Count).Problems.ToList();
             problems.AddRange(mustOpen.Where(p => !opened.Contains(p)).Select(p => $"you never opened {p}, which the work changes: read it before you judge it"));
