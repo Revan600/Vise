@@ -83,8 +83,10 @@ vise review --zone fix-total --provider reviewer-model   # optional standalone o
 vise publish --zone fix-total --branch fix-total
 ```
 
-A run prints `VISE STATUS: ok|blocked|fail|unreviewed`, its steps, tokens, cost, and report path. Its event journal
-(`.vise/sessions/<zone>/<stamp>.jsonl`) and full conversation transcript (`<stamp>.transcript.jsonl`) stay next to it.
+A run prints `VISE STATUS: ok|blocked|fail|unreported|unreviewed|stalled|stopped`, its steps, tokens, cost, and report
+path; `unreported` means the agent's last answer was not the report (implement) or the document (research) its mode
+asks for. Its event journal (`.vise/sessions/<zone>/<stamp>.jsonl`) and full conversation transcript
+(`<stamp>.transcript.jsonl`) stay next to it.
 
 ## How it works
 
