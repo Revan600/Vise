@@ -158,6 +158,30 @@ public sealed class OpenRouterOrderTests : IDisposable
         Assert.Equal("cheap-cache", bySlug.Routing!["ignore"]![0]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task An_ignored_upstream_matches_provider_name_and_is_stripped_from_the_fallback_order()
+    {
+        handler.Body = """
+            {"data":{"endpoints":[
+              {"tag":"slow-host/us/flex","provider_name":"Slow Host","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
+              {"tag":"good-one/fp8","provider_name":"Good One","quantization":"fp8","supported_parameters":["tools","reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002"}}
+            ]}}
+            """;
+        var byDisplayName = Provider(Profile(10));
+        byDisplayName.Routing!["ignore"] = new JsonArray("Slow Host");
+
+        var ordered = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "display-name"), clock, notes.Add).ApplyAsync(byDisplayName, Token);
+        Assert.Equal(["good-one/fp8"], OrderOf(ordered));
+
+        handler.Down = true;
+        var offline = Provider(Profile(10));
+        offline.Routing!["order"] = new JsonArray("slow-host/fp8", "good-one/fp8");
+        offline.Routing["ignore"] = new JsonArray("slow-host");
+
+        var fallback = await new OpenRouterOrder(new HttpClient(handler), Path.Combine(dir, "offline-ignore"), clock, notes.Add).ApplyAsync(offline, Token);
+        Assert.Equal(["good-one/fp8"], OrderOf(fallback));
+    }
+
     [Theory]
     [InlineData(null, new[] { "plain", "thinker" })]
     [InlineData("high", new[] { "thinker" })]

@@ -90,6 +90,25 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         {
             routing["order"] = new JsonArray([.. order.Select(t => (JsonNode)t.Tag)]);
         }
+        else if (routing["order"] is JsonArray written)
+        {
+            var ignored = IgnoredSet(routing);
+            if (ignored.Count > 0)
+            {
+                var kept = written.Select(t => t?.ToString())
+                    .Where(t => !string.IsNullOrEmpty(t) && !IsIgnored(ignored, t!, null))
+                    .Select(t => (JsonNode)t!)
+                    .ToArray();
+                if (kept.Length > 0)
+                {
+                    routing["order"] = new JsonArray(kept);
+                }
+                else
+                {
+                    routing.Remove("order");
+                }
+            }
+        }
 
         // Each upstream's window: a run held on one of them has its window, not the smallest of the order.
         var windows = order?.Where(t => t.Window > 0).ToDictionary(t => t.Tag, t => t.Window, StringComparer.OrdinalIgnoreCase);
@@ -117,16 +136,17 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
         var quantizations = (routing["quantizations"] as JsonArray)?.Select(q => q!.GetValue<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var maxInput = Number(routing["max_price"]?["prompt"]) ?? double.MaxValue;
         var maxOutput = Number(routing["max_price"]?["completion"]) ?? double.MaxValue;
-        // OpenRouter's own blacklist: an upstream by its slug ("tenstorrent") or one variant of it ("tenstorrent/fp8").
-        var ignored = (routing["ignore"] as JsonArray)?.Select(i => i?.ToString() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+        // OpenRouter's own blacklist: an upstream by its slug ("tenstorrent"), display name ("Slow Host"), or variant ("tenstorrent/fp8").
+        var ignored = IgnoredSet(routing);
 
         var ranked = new List<Ranked>();
         foreach (var endpoint in endpoints.OfType<JsonObject>())
         {
             var tag = endpoint["tag"]?.ToString();
+            var providerName = endpoint["provider_name"]?.ToString();
             var supported = (endpoint["supported_parameters"] as JsonArray)?.Select(p => p?.ToString()).ToHashSet() ?? [];
             // OpenRouter marks an upstream that is down or failing below zero (-5 with no uptime in the last 30 minutes).
-            if (string.IsNullOrEmpty(tag) || Number(endpoint["status"]) < 0 || ignored.Contains(tag) || ignored.Contains(tag.Split('/')[0])
+            if (string.IsNullOrEmpty(tag) || Number(endpoint["status"]) < 0 || IsIgnored(ignored, tag, providerName)
                 || (quantizations is not null && !quantizations.Contains(endpoint["quantization"]?.ToString() ?? "unknown"))
                 || !supported.Contains("tools") || (ThinkingStyles.Of(settings) != ThinkingStyle.None && !supported.Contains("reasoning")))
             {
@@ -176,6 +196,47 @@ public sealed class OpenRouterOrder(HttpClient http, string cacheDir, TimeProvid
             _ => price,
         };
     }
+
+    private static HashSet<string> IgnoredSet(JsonObject routing)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (routing["ignore"] is not JsonArray entries)
+        {
+            return set;
+        }
+
+        foreach (var entry in entries)
+        {
+            var text = entry?.ToString().Trim();
+            if (string.IsNullOrEmpty(text))
+            {
+                continue;
+            }
+
+            set.Add(text);
+            set.Add(Slug(text));
+        }
+
+        return set;
+    }
+
+    private static bool IsIgnored(HashSet<string> ignored, string tag, string? providerName)
+    {
+        if (ignored.Count == 0)
+        {
+            return false;
+        }
+
+        var prefix = tag.Split('/')[0];
+        if (ignored.Contains(tag) || ignored.Contains(prefix) || ignored.Contains(Slug(prefix)))
+        {
+            return true;
+        }
+
+        return providerName is { Length: > 0 } && (ignored.Contains(providerName) || ignored.Contains(Slug(providerName)));
+    }
+
+    private static string Slug(string name) => name.Trim().ToLowerInvariant().Replace(' ', '-');
 
     // A number written either way (10 or 10.0), as JSON from a file or built in code.
     private static double? Number(JsonNode? node) =>
