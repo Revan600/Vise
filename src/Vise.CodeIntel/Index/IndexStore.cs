@@ -103,6 +103,10 @@ public sealed class IndexStore(string directory, long limitBytes)
 
             Replace(temporary, path);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Shared speed cache: if another run or scanner keeps the cache entry locked, keep using the built index in memory.
+        }
         finally
         {
             if (File.Exists(temporary))

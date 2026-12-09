@@ -163,6 +163,42 @@ public sealed class IndexTests : IDisposable
             ["shop.py:2 True", "shop.py:3 True", "use.py:3 True", "shop.py:5 False", "use.py:4 False"],
             refs.Select(r => $"{r.Path}:{r.Line} {r.Exact}"));
     }
+
+    [Fact]
+    public void A_file_locked_or_vanished_during_build_does_not_abort_indexing()
+    {
+        var (first, _) = Store().GetOrBuild(Sources(Tree), builder, Token);
+        var updated = new List<SourceFile>
+        {
+            new("a.py", "changed-hash-locked", () => throw new IOException("locked by concurrent build")),
+            new("new_vanished.py", "vanished-hash", () => throw new UnauthorizedAccessException("denied")),
+            Sources(Tree[1])[0],
+        };
+
+        var (second, stats) = Store().GetOrBuild(updated, builder, Token);
+
+        Assert.Equal("built", stats.Source);
+        Assert.Single(second.Named("alpha"));
+        Assert.Single(second.Named("run"));
+        Assert.Null(second.File("new_vanished.py"));
+        Assert.Equal(first.File("a.py")!.Hash, second.File("a.py")!.Hash);
+    }
+
+    [Fact]
+    public void A_locked_cache_target_still_returns_the_built_index()
+    {
+        var store = Path.Combine(cache, "locked-target");
+        Directory.CreateDirectory(store);
+        var sources = Sources(Tree);
+        var target = Path.Combine(store, IndexStore.KeyOf(sources, builder.Catalog) + ".idx");
+        using var held = new FileStream(target, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+
+        var (index, stats) = new IndexStore(store, long.MaxValue).GetOrBuild(sources, builder, Token);
+
+        Assert.Equal("built", stats.Source);
+        Assert.Single(index.Named("alpha"));
+        Assert.Single(index.Named("run"));
+    }
 }
 
 /// <summary>

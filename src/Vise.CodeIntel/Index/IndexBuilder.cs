@@ -33,7 +33,24 @@ public sealed class IndexBuilder(LanguageCatalog catalog, SourceText decoder)
                 return;
             }
 
-            files[i] = Parse(source.Path, source.Hash, source.Read(), language);
+            byte[] content;
+            try
+            {
+                content = source.Read();
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+            {
+                // A file deleted or locked exclusively between scanning and parsing: keep the previous index entry if any.
+                if (previous?.File(source.Path) is { } fallback && fallback.LanguageHash == language.Hash)
+                {
+                    files[i] = fallback;
+                    Interlocked.Increment(ref reused);
+                }
+
+                return;
+            }
+
+            files[i] = Parse(source.Path, source.Hash, content, language);
         });
 
         var indexed = files.Where(f => f is not null).Select(f => f!).ToList();

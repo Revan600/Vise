@@ -15,7 +15,7 @@ public static class DirectoryWalker
             {
                 entries = new DirectoryInfo(current).GetFileSystemInfos();
             }
-            catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException or UnauthorizedAccessException)
+            catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException or IOException or UnauthorizedAccessException)
             {
                 continue;
             }
@@ -23,7 +23,17 @@ public static class DirectoryWalker
             foreach (var entry in entries)
             {
                 // A link may lead out of the tree or back into it; cloud placeholders are reparse points without a target.
-                if (IsLink(entry))
+                bool link;
+                try
+                {
+                    link = IsLink(entry);
+                }
+                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                if (link)
                 {
                     continue;
                 }
