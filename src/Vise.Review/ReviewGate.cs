@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Vise.Abstractions.Agent;
+using Vise.Abstractions.Tools;
 using Vise.Abstractions.Work;
 
 namespace Vise.Review;
@@ -15,18 +16,33 @@ public enum ReviewState
     Unusable,
 }
 
+/// <summary>Preloaded code context built before a review round starts.</summary>
+public sealed record ReviewPreloadResult(
+    string Text, IReadOnlyList<ShownLines> Lines, IReadOnlyList<string> OpenedFiles, string? Note = null)
+{
+    public static ReviewPreloadResult Empty { get; } = new("", [], []);
+}
+
 /// <summary>
 /// The blind review as a gate before "done" is accepted. The reviewer sees the diff, the existing tests it changed and a
 /// pack of facts, never the task or the author's report. Confirmed findings go back to the author; the next round rules on
 /// each from the code alone. Findings still open after the last round end the run blocked.
 /// </summary>
 /// <param name="pack">The pack of facts the reviewer must answer item by item; null gives none.</param>
+/// <param name="continueSession">Keep the reviewer's conversation across rounds of one session, sending only the delta diff.</param>
+/// <param name="diffBetween">Builds a unified diff between two snapshots of pending changes (required for delta follow-ups).</param>
+/// <param name="preload">Optional preloader that injects full changed definitions and pack-cited lines into the round's task.</param>
 public sealed class ReviewGate(
-    IReviewer reviewer, IWorkChanges work, FactPack? pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds, string? outOfScope = null)
+    IReviewer reviewer, IWorkChanges work, FactPack? pack, IReadOnlyList<Regex> testFiles, Func<string, int?> fileLines, int rounds,
+    string? outOfScope = null, bool continueSession = false,
+    Func<IReadOnlyDictionary<string, byte[]?>, IReadOnlyDictionary<string, byte[]?>, string>? diffBetween = null,
+    Func<IReadOnlyList<FileDiff>, IReadOnlyList<string>, CancellationToken, Task<ReviewPreloadResult>>? preload = null)
     : IDoneGate
 {
     private readonly List<ReviewFinding> open = [];
     private readonly List<string> lines = [];
+    private readonly HashSet<string> seenPack = new(StringComparer.Ordinal);
+    private Dictionary<string, byte[]?>? previousPending;
     private int round;
 
     public string Name => "review";
@@ -58,28 +74,70 @@ public sealed class ReviewGate(
         var diff = work.Diff();
         var files = UnifiedDiffReader.Read(diff);
         var built = pack is null ? Pack.Empty : await pack.BuildAsync(files, cancellationToken);
-        var facts = built.Items;
-        Facts = facts.Count;
-        var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
-        var mustRule = open.Select(f => f.Id).ToList();
-        // A binary file has no lines to read: the reviewer cannot open it, and is not asked to.
-        var mustOpen = files.Where(f => !f.Deleted && !f.Binary).Select(f => f.Path).ToList();
+        var currentPending = continueSession && diffBetween is not null ? ClonePending(work.PendingChanges()) : null;
+        var followUp = continueSession && round > 1 && previousPending is not null && diffBetween is not null && currentPending is not null;
 
-        var reply = await reviewer.ReviewAsync(ReviewTask.Build(diff, changedTests, facts, open, built.Notes, outOfScope), (text, opened) =>
+        string task;
+        IReadOnlyList<string> roundFacts;
+        List<string> mustOpen;
+        IReadOnlyList<FileDiff> preloadFiles;
+        if (followUp)
         {
-            var problems = ReviewAnswer.Parse(text, mustRule, fileLines, facts.Count).Problems.ToList();
+            var deltaDiff = diffBetween!(previousPending!, currentPending!);
+            var deltaFiles = UnifiedDiffReader.Read(deltaDiff);
+            roundFacts = built.Items.Where(item => !seenPack.Contains(item)).ToList();
+            var changedTestsInDelta = deltaFiles.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
+            mustOpen = deltaFiles.Where(f => !f.Deleted && !f.Binary).Select(f => f.Path).ToList();
+            preloadFiles = deltaFiles;
+            task = ReviewTask.BuildFollowUp(round, deltaDiff, changedTestsInDelta, roundFacts, open, built.Notes);
+        }
+        else
+        {
+            roundFacts = built.Items;
+            var changedTests = files.Where(f => !f.Added && testFiles.Any(g => g.IsMatch(f.Path))).Select(f => f.Path).ToList();
+            // A binary file has no lines to read: the reviewer cannot open it, and is not asked to.
+            mustOpen = files.Where(f => !f.Deleted && !f.Binary).Select(f => f.Path).ToList();
+            preloadFiles = files;
+            task = ReviewTask.Build(diff, changedTests, roundFacts, open, built.Notes, outOfScope);
+        }
+
+        Facts = roundFacts.Count;
+
+        var pre = followUp && preload is not null
+            ? await preload(preloadFiles, roundFacts, cancellationToken)
+            : ReviewPreloadResult.Empty;
+        if (pre.Text.Length > 0)
+        {
+            task += "\n\n" + pre.Text;
+        }
+
+        var mustRule = open.Select(f => f.Id).ToList();
+        var options = new ReviewRunOptions(Continue: followUp, Shown: pre.Lines, OpenedFiles: pre.OpenedFiles, PreloadNote: pre.Note);
+        var reply = await reviewer.ReviewAsync(task, (text, opened) =>
+        {
+            var problems = ReviewAnswer.Parse(text, mustRule, fileLines, roundFacts.Count).Problems.ToList();
             problems.AddRange(mustOpen.Where(p => !opened.Contains(p)).Select(p => $"you never opened {p}, which the work changes: read it before you judge it"));
             return problems;
-        }, cancellationToken);
+        }, options, cancellationToken);
         CostUsd += reply.CostUsd;
 
-        var parsed = ReviewAnswer.Parse(reply.Text, mustRule, fileLines, facts.Count);
+        var parsed = ReviewAnswer.Parse(reply.Text, mustRule, fileLines, roundFacts.Count);
         if (reply.Unresolved.Count > 0 || parsed.Verdict.Length == 0)
         {
             // No usable review is no green light: the run ends blocked, findings still open from earlier rounds named.
             State = ReviewState.Unusable;
             lines.AddRange(reply.Unresolved.Take(5).Select(p => "REVIEW PROBLEM: " + p));
             return GateVerdict.Stop(string.Concat(Lines.Select(l => l + "\n")));
+        }
+
+        if (currentPending is not null)
+        {
+            previousPending = currentPending;
+        }
+
+        foreach (var item in built.Items)
+        {
+            seenPack.Add(item);
         }
 
         var stillOpen = open.Where(f => parsed.Rulings.Any(r => r.Id == f.Id && r.Decision == "OPEN")).ToList();
@@ -107,5 +165,16 @@ public sealed class ReviewGate(
         }
 
         return GateVerdict.Refuse(text.ToString());
+    }
+
+    private static Dictionary<string, byte[]?> ClonePending(IReadOnlyDictionary<string, byte[]?> pending)
+    {
+        var copy = new Dictionary<string, byte[]?>(pending.Count, StringComparer.Ordinal);
+        foreach (var (path, bytes) in pending)
+        {
+            copy[path] = bytes is null ? null : (byte[])bytes.Clone();
+        }
+
+        return copy;
     }
 }

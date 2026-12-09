@@ -98,6 +98,12 @@ public sealed record ReviewConfig
 
     /// <summary>Give the reviewer the pack of facts (removed conditions, twins, untouched users, changed expectations) to answer item by item.</summary>
     public bool Pack { get; set; } = true;
+
+    /// <summary>Keep the reviewer's conversation across rounds of one session, sending only the delta between rounds.</summary>
+    public bool ContinueSession { get; set; } = true;
+
+    /// <summary>Budget for preloading changed definitions of the round 2+ delta diff when continuing a session (0 disables).</summary>
+    public int DeltaPreloadChars { get; set; } = 20_000;
 }
 
 /// <summary>How prompt Markdown is assembled (<c>@path</c> includes).</summary>

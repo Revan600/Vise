@@ -363,6 +363,12 @@ public static class ConfigValidator
 
     private static void ValidateReview(ProjectConfig config, ProviderCatalog? providers, ApiKeyResolver? keys, List<ValidationIssue> issues)
     {
+        if (config.Review.DeltaPreloadChars < 0)
+        {
+            issues.Add(new ValidationIssue(Error, "invalid_review_preload", "review.deltaPreloadChars",
+                $"review.deltaPreloadChars ({config.Review.DeltaPreloadChars}) must be 0 or greater."));
+        }
+
         if (config.Review.Provider is not { Length: > 0 } name || providers is null)
         {
             return;

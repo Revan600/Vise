@@ -288,4 +288,138 @@ public sealed class ReviewGateTests
         Assert.Contains("# Out of scope for this slice", task, StringComparison.Ordinal);
         Assert.Contains("- Legacy checkout path", task, StringComparison.Ordinal);
     }
+
+    private sealed class CapturingReviewer(IReadOnlySet<string> opened, params string[] replies) : IReviewer
+    {
+        public List<(string Task, ReviewRunOptions Options)> Calls { get; } = [];
+
+        public Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, CancellationToken cancellationToken) =>
+            ReviewAsync(task, check, new ReviewRunOptions(), cancellationToken);
+
+        public Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, ReviewRunOptions options, CancellationToken cancellationToken)
+        {
+            Calls.Add((task, options));
+            var reply = replies[Calls.Count - 1];
+            var allOpened = new HashSet<string>(opened, StringComparer.Ordinal);
+            if (options.OpenedFiles is not null)
+            {
+                allOpened.UnionWith(options.OpenedFiles);
+            }
+
+            return Task.FromResult(new ReviewReply(reply, check(reply, allOpened), 0.01, 2));
+        }
+    }
+
+    [Fact]
+    public async Task Continue_session_sends_delta_diff_new_pack_items_and_delta_must_open_on_round_two()
+    {
+        var work = new FakeWorkChanges { DiffText = Diff };
+        work.Change("shop/discount.py", "def bulk_discount(quantity):\n    return BULK_RATE if quantity > BULK_QUANTITY else 0.0\n",
+            "def bulk_discount(quantity):\n    return BULK_RATE if quantity >= BULK_QUANTITY else 0.0\n");
+
+        const string round2Green = """
+            REVIEW: green
+            RULING 1: FIXED - shop/order.py:4 now calls bulk_discount
+            SCENARIOS:
+            S1: an order of 10 | base: full | work: discount | right (shop/order.py:4)
+            """;
+        var reviewer = new CapturingReviewer(OpenedAll, Finding, round2Green);
+        var builder = new IndexBuilder(LanguageCatalog.BuiltIn(), SourceText.Utf8Only);
+        var code = new CodeIndex(() => TreeIndex.Empty, () => new Dictionary<string, byte[]?>(), _ => null, builder);
+        var facts = new FactPack(code, [new Regex("^tests/")], new Regex("assert"));
+        var preloaded = new List<IReadOnlyList<string>>();
+
+        const string deltaDiff = """
+            diff --git a/shop/order.py b/shop/order.py
+            --- a/shop/order.py
+            +++ b/shop/order.py
+            @@ -4,1 +4,1 @@
+            -    return full_price(q)
+            +    return bulk_discount(q)
+            """;
+
+        var gate = new ReviewGate(
+            reviewer, work, facts, [new Regex("^tests/")],
+            p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null,
+            rounds: 3,
+            continueSession: true,
+            diffBetween: (_, _) => deltaDiff,
+            preload: (files, _, _) =>
+            {
+                var paths = files.Select(f => f.Path).ToList();
+                preloaded.Add(paths);
+                return Task.FromResult(new ReviewPreloadResult($"PRELOADED:{string.Join(',', paths)}", [], paths, $"preloaded {paths.Count}"));
+            });
+
+        var first = await gate.CheckAsync("STATUS: done", Token);
+        Assert.False(first.Passed);
+        Assert.False(reviewer.Calls[0].Options.Continue);
+        Assert.Empty(preloaded);
+        Assert.DoesNotContain("PRELOADED:", reviewer.Calls[0].Task, StringComparison.Ordinal);
+
+        // Round 2: author edits only shop/order.py; shop/discount.py stays unchanged from round 1.
+        work.Change("shop/order.py", "def total(q):\n    return full_price(q)\n", "def total(q):\n    return bulk_discount(q)\n");
+        work.DiffText = Diff + "\n" + deltaDiff;
+
+        var second = await gate.CheckAsync("STATUS: done", Token);
+        Assert.True(second.Passed, string.Join(" | ", gate.Lines));
+        Assert.Equal(ReviewState.Green, gate.State);
+        Assert.True(reviewer.Calls[1].Options.Continue);
+        Assert.Equal(["shop/order.py"], Assert.Single(preloaded));
+        Assert.Contains("PRELOADED:shop/order.py", reviewer.Calls[1].Task, StringComparison.Ordinal);
+        Assert.Contains("# Round 2: delta since your previous review", reviewer.Calls[1].Task, StringComparison.Ordinal);
+        Assert.Contains("+    return bulk_discount(q)", reviewer.Calls[1].Task, StringComparison.Ordinal);
+        Assert.DoesNotContain("BULK_RATE", reviewer.Calls[1].Task, StringComparison.Ordinal);
+        Assert.Contains("None (no PACK section required).", reviewer.Calls[1].Task, StringComparison.Ordinal);
+        Assert.Equal(0, gate.Facts);
+    }
+
+    [Fact]
+    public async Task Continue_session_handles_empty_delta_cleanly()
+    {
+        var work = new FakeWorkChanges { DiffText = Diff };
+        work.Change("shop/discount.py", "a", "b");
+
+        const string round2Green = """
+            REVIEW: green
+            RULING 1: WITHDRAWN - shop/discount.py:7 already covers the case
+            SCENARIOS:
+            S1: an order of 10 | base: full | work: discount | right (shop/discount.py:7)
+            """;
+        var reviewer = new CapturingReviewer(OpenedAll, Finding, round2Green);
+        var gate = new ReviewGate(
+            reviewer, work, null, [new Regex("^tests/")],
+            p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null,
+            rounds: 3,
+            continueSession: true,
+            diffBetween: (_, _) => "");
+
+        var first = await gate.CheckAsync("STATUS: done", Token);
+        Assert.False(first.Passed);
+
+        var second = await gate.CheckAsync("STATUS: done", Token);
+        Assert.True(second.Passed, string.Join(" | ", gate.Lines));
+        Assert.Contains("The author made no file changes since your previous review.", reviewer.Calls[1].Task, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReadTracker_seed_marks_preloaded_files_as_opened_in_normalized_form()
+    {
+        var tracker = new ReadTracker(new Tools(new Echo("read")));
+
+        tracker.Seed([@".\shop\discount.py", "./shop/order.py"]);
+
+        Assert.Equal(["shop/discount.py", "shop/order.py"], tracker.Opened.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void BuildFollowUp_keeps_nested_fences_and_notes_empty_pack()
+    {
+        const string delta = "diff --git a/README.md b/README.md\n+```bash\n+make\n+```\n";
+        var task = ReviewTask.BuildFollowUp(2, delta, ["tests/test_a.py"], [], []);
+
+        Assert.Contains("````diff\n" + delta.TrimEnd() + "\n````\n", task, StringComparison.Ordinal);
+        Assert.Contains("# Existing tests changed in this delta\n\n- tests/test_a.py\n", task, StringComparison.Ordinal);
+        Assert.Contains("None (no PACK section required).", task, StringComparison.Ordinal);
+    }
 }

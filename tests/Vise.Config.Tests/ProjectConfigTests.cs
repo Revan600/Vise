@@ -111,4 +111,15 @@ public class ProjectConfigTests
         Assert.Equal("local", ProjectConfigLoader.Load(alone.Root).Environment);
         Assert.Contains("local.json", Assert.Throws<ConfigException>(() => ProjectConfigLoader.Load(broken.Root)).Message);
     }
+
+    [Fact]
+    public void Negative_review_delta_preload_budget_is_a_validation_error()
+    {
+        using var workspace = new TempWorkspace().With(".vise/vise.json",
+            """{ "tests": { "command": "test" }, "review": { "deltaPreloadChars": -1 } }""");
+
+        var (_, issues) = Vise.Config.Validation.ConfigValidator.ValidateProject(new Vise.Config.Paths.ProjectPaths(workspace.Root));
+
+        Assert.Contains(issues, i => i.Code == "invalid_review_preload" && i.Severity == Vise.Config.Validation.ConfigValidator.Error);
+    }
 }

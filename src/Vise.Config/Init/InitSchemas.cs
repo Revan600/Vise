@@ -78,6 +78,8 @@ public static class InitSchemas
                 ["provider"] = Prop("string", "Reviewer provider name from ~/.vise/providers.json."),
                 ["rounds"] = Prop("integer", "Maximum review rounds before blocking.", 3),
                 ["pack"] = Prop("boolean", "Collect structural fact pack for the reviewer.", true),
+                ["continueSession"] = Prop("boolean", "Continue the reviewer's conversation across rounds, showing only the delta.", true),
+                ["deltaPreloadChars"] = Prop("integer", "Budget for preloading changed definitions of the round 2+ delta diff when continuing a session (0 disables).", 20_000),
             }),
             ["code"] = Obj("Code index settings.", [], new JsonObject
             {

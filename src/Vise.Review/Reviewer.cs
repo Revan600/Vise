@@ -9,10 +9,24 @@ public delegate IReadOnlyList<string> ReviewCheck(string reply, IReadOnlySet<str
 /// <param name="Unresolved">Problems the reviewer still had when its retries ran out; empty for a usable review.</param>
 public sealed record ReviewReply(string Text, IReadOnlyList<string> Unresolved, double CostUsd, int Steps);
 
+/// <summary>Per-round options for <see cref="IReviewer"/>: conversation continuation and preloaded lines.</summary>
+/// <param name="Continue">Continue the previous round's blind review conversation instead of starting fresh.</param>
+/// <param name="Shown">Numbered lines already shown in the task prompt (avoids redundant re-reads).</param>
+/// <param name="OpenedFiles">Workspace paths whose actual code lines were already shown in the task prompt.</param>
+/// <param name="PreloadNote">Optional diagnostic note recorded in the reviewer's journal.</param>
+public sealed record ReviewRunOptions(
+    bool Continue = false,
+    IReadOnlyList<ShownLines>? Shown = null,
+    IReadOnlyList<string>? OpenedFiles = null,
+    string? PreloadNote = null);
+
 /// <summary>Runs one review conversation: a model with read-only tools, its replies checked and sent back until taken.</summary>
 public interface IReviewer
 {
     Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, CancellationToken cancellationToken);
+
+    Task<ReviewReply> ReviewAsync(string task, ReviewCheck check, ReviewRunOptions options, CancellationToken cancellationToken) =>
+        ReviewAsync(task, check, cancellationToken);
 }
 
 /// <summary>
@@ -38,6 +52,18 @@ public sealed class ReadTracker(IToolSet inner) : IToolSet
     public IReadOnlyList<ToolSchema> Schemas => inner.Schemas;
 
     public ITool? Find(string name) => inner.Find(name) is { } tool ? new Noting(tool, this) : null;
+
+    /// <summary>Marks files whose numbered lines were already shown in the reviewer's prompt as opened.</summary>
+    public void Seed(IEnumerable<string> paths)
+    {
+        lock (gate)
+        {
+            foreach (var path in paths)
+            {
+                opened.Add(Plain(path));
+            }
+        }
+    }
 
     private void Note(IReadOnlyList<string> shown)
     {

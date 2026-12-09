@@ -22,6 +22,7 @@ Tools by job:
   that added or removed a text), commit_info.
 - Text search: grep with a regular expression; files lists paths.
 The project's part below may say more about where things live.
+Batch independent reads and greps in one response (several calls together, or read's more / grep's more_patterns).
 
 What binds you: the project's rules and the project's part below. Where a rule comes from an outside reference the
 project names (an upstream source, a specification, a data file), read that reference yourself. When the task includes
@@ -36,7 +37,8 @@ Method.
 2. Build the live scenarios that reach each change: the situations of the running system, not the ones the tests build.
    For each change consider:
    - The main path: the production callers (grep on the name) and the configuration or content that drives them, on the
-     path the live system takes most (the base's recent commits and the project's docs say which path is the main one).
+     path the live system takes most (check git history with why/log_search only when a removed guard or changed test
+     needs its origin, or when the production entry path is genuinely unclear from the code).
      Which of them pass the new value, which leave a default?
    - The thing already there: the record, item or object exists before the new code runs (made by an older path, a
      batch, an earlier step). Does the new value or rule still reach it, or does an early return or an "only when new"
