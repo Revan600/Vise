@@ -17,6 +17,11 @@ internal static class Gates
     /// <param name="doNotTouch">The check of what the brief says not to touch, or null without a brief.</param>
     public static IReadOnlyList<IDoneGate> Create(
         ProjectPaths project, ProjectConfig config, TestRunner? runner, IWorkChanges work, string baseKey, Review.ReviewGate? review = null,
+        Review.DoNotTouchGate? doNotTouch = null, TestRunMemory? testRuns = null, AssertionChanges? assertions = null) =>
+        Create(project, config, runner, work, _ => Task.FromResult(baseKey), review, doNotTouch, testRuns, assertions);
+
+    public static IReadOnlyList<IDoneGate> Create(
+        ProjectPaths project, ProjectConfig config, TestRunner? runner, IWorkChanges work, Func<CancellationToken, Task<string>> baseKey, Review.ReviewGate? review = null,
         Review.DoNotTouchGate? doNotTouch = null, TestRunMemory? testRuns = null, AssertionChanges? assertions = null)
     {
         var gates = new List<IDoneGate>();

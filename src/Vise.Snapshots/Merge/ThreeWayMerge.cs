@@ -14,7 +14,7 @@ public sealed record MergeResult(string Text, IReadOnlyList<MergeConflict> Confl
 /// <summary>Line-based three-way merge (diff3): a change on one side is taken; equal changes on both sides are taken once.</summary>
 public static class ThreeWayMerge
 {
-    public static MergeResult Merge(string baseText, string ours, string theirs)
+    public static MergeResult Merge(string baseText, string ours, string theirs, string oursLabel = "ours", string theirsLabel = "theirs")
     {
         var b = TextLines.Parse(baseText);
         var o = TextLines.Parse(ours);
@@ -68,13 +68,13 @@ public static class ThreeWayMerge
             else
             {
                 conflicts.Add(new MergeConflict(start, baseRegion, ourRegion, theirRegion));
-                output.Add("<<<<<<< ours");
+                output.Add("<<<<<<< " + oursLabel);
                 output.AddRange(ourRegion);
                 output.Add("||||||| base");
                 output.AddRange(baseRegion);
                 output.Add("=======");
                 output.AddRange(theirRegion);
-                output.Add(">>>>>>> theirs");
+                output.Add(">>>>>>> " + theirsLabel);
             }
 
             position = end;

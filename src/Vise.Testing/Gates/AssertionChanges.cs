@@ -26,8 +26,8 @@ public sealed partial class AssertionChanges(IWorkChanges work, TestConfig tests
 
     private readonly HashSet<string> told = new(StringComparer.Ordinal);
 
-    // The last comparison of each test file, kept while its content stays the same: a write call compares only what it changed.
-    private readonly Dictionary<string, (byte[]? Content, Change Change)> compared = new(StringComparer.Ordinal);
+    // The last comparison of each test file, kept while both base and working content stay the same.
+    private readonly Dictionary<string, (byte[] Before, byte[]? Content, Change Change)> compared = new(StringComparer.Ordinal);
 
     /// <param name="Path">The test file.</param>
     /// <param name="Lost">Assertions of the base the work no longer has.</param>
@@ -63,13 +63,13 @@ public sealed partial class AssertionChanges(IWorkChanges work, TestConfig tests
 
     private Change Of(string path, byte[] before, byte[]? content)
     {
-        if (compared.TryGetValue(path, out var last) && Same(last.Content, content))
+        if (compared.TryGetValue(path, out var last) && Same(last.Before, before) && Same(last.Content, content))
         {
             return last.Change;
         }
 
         var change = Compare(path, Lines(before), content is null ? [] : Lines(content));
-        compared[path] = (content, change);
+        compared[path] = (before, content, change);
         return change;
     }
 

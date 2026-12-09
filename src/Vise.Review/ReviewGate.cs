@@ -43,6 +43,7 @@ public sealed class ReviewGate(
     private readonly List<string> lines = [];
     private readonly HashSet<string> seenPack = new(StringComparer.Ordinal);
     private Dictionary<string, byte[]?>? previousPending;
+    private Dictionary<string, byte[]?>? previousBase;
     private int round;
 
     public string Name => "review";
@@ -75,7 +76,11 @@ public sealed class ReviewGate(
         var files = UnifiedDiffReader.Read(diff);
         var built = pack is null ? Pack.Empty : await pack.BuildAsync(files, cancellationToken);
         var currentPending = continueSession && diffBetween is not null ? ClonePending(work.PendingChanges()) : null;
-        var followUp = continueSession && round > 1 && previousPending is not null && diffBetween is not null && currentPending is not null;
+        var currentBase = currentPending is null ? null : CaptureBase(work, currentPending.Keys);
+        // If the overlay rebased onto a newer workspace version between rounds, start a fresh review against the
+        // clean rebased diff so changes from other merged zones never appear in the delta.
+        var baseMoved = previousBase is not null && currentBase is not null && BaseChanged(work, previousBase, currentBase);
+        var followUp = continueSession && round > 1 && previousPending is not null && diffBetween is not null && currentPending is not null && !baseMoved;
 
         string task;
         IReadOnlyList<string> roundFacts;
@@ -133,6 +138,7 @@ public sealed class ReviewGate(
         if (currentPending is not null)
         {
             previousPending = currentPending;
+            previousBase = currentBase;
         }
 
         foreach (var item in built.Items)
@@ -176,5 +182,32 @@ public sealed class ReviewGate(
         }
 
         return copy;
+    }
+
+    private static Dictionary<string, byte[]?> CaptureBase(IWorkChanges work, IEnumerable<string> paths)
+    {
+        var copy = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            var bytes = work.BaseContent(path);
+            copy[path] = bytes is null ? null : (byte[])bytes.Clone();
+        }
+
+        return copy;
+    }
+
+    private static bool BaseChanged(IWorkChanges work, Dictionary<string, byte[]?> before, Dictionary<string, byte[]?> after)
+    {
+        foreach (var path in before.Keys.Union(after.Keys, StringComparer.Ordinal))
+        {
+            var b = before.TryGetValue(path, out var prev) ? prev : work.BaseContent(path);
+            var a = after.TryGetValue(path, out var curr) ? curr : work.BaseContent(path);
+            if (!(b is null && a is null || (b is not null && a is not null && b.AsSpan().SequenceEqual(a))))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

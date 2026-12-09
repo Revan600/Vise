@@ -28,6 +28,11 @@ internal static class PublishCommand
         var sessionDir = project.SessionDir(zone);
         var info = SessionFile.Load(sessionDir);
         var overlay = WorkSessions.Overlay(project, sessionDir, Environments.ReaderJournal(project, ProjectConfigLoader.Load(project.ViseDir)));
+        if (overlay.Conflicts.Count > 0)
+        {
+            throw new ConfigException($"session '{zone}' has unresolved merge conflicts in: {string.Join(", ", overlay.Conflicts)}");
+        }
+
         var commits = new SnapshotPublisher(WorkSessions.Snapshots(sessionDir), WorkSessions.Objects(project), overlay.BaseHashes).Commits();
         if (commits.Count == 0)
         {

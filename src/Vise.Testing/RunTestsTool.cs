@@ -48,9 +48,25 @@ public sealed class RunTestsTool(TestRunner runner, IWorkChanges work, TestRunMe
             return ToolOutcome.Error($"RESULT: not run - the project's runner runs whole test classes: {string.Join("; ", refused)}\n");
         }
 
-        var changes = work.PendingChanges();
-        var run = await runner.RunAsync(changes, names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
-        var text = TestRunText.Format(run) + TestRunText.Adopted(run, work);
+        var merged = await work.MergeOntoLatestBaseAsync(cancellationToken);
+        if (merged.Conflicts.Count > 0)
+        {
+            var note = merged.Rebased.Count > 0
+                ? $"Cleanly rebased onto updated workspace: {string.Join(", ", merged.Rebased)}.\n"
+                : "";
+            return ToolOutcome.Error(
+                $"RESULT: not run - merge conflict(s) with updated workspace.\n{note}"
+                + $"The workspace changed these files since you edited them, and your changes conflict: {string.Join(", ", merged.Conflicts)}. "
+                + "Their base has been moved to the workspace's current version; for text conflicts, git-style markers "
+                + "(<<<<<<< your changes / ======= / >>>>>>> workspace) were written into the files. "
+                + "Read them (or call read with from: \"workspace\" for the workspace's version), resolve every conflict, and run tests again.\n");
+        }
+
+        var run = await runner.RunAsync(merged.Changes, names.Count > 0 ? names : runner.DefaultSelection, build: true, cancellationToken);
+        var prefix = merged.Rebased.Count > 0
+            ? $"[rebased onto updated workspace: {string.Join(", ", merged.Rebased)} — re-read them before editing further]\n"
+            : "";
+        var text = prefix + TestRunText.Format(run) + TestRunText.Adopted(run, work);
         // Kept against the work as it is now, with what the build wrote; a run refused before it started is no evidence.
         if (run.Command is not null)
         {

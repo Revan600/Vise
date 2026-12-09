@@ -193,4 +193,27 @@ public sealed class RunTestsToolTests : IDisposable
 
         Assert.Equal("test ", Assert.Single(environment.Commands));
     }
+
+    [Fact]
+    public async Task Run_tests_refuses_before_building_when_rebase_onto_workspace_conflicts_and_notes_clean_rebase()
+    {
+        var environment = new RecordingEnvironment(temp);
+        var runner = Runner(environment, []);
+        var work = new FakeWorkChanges();
+        work.Conflicts.Add("src/a.cs");
+        work.Rebased.Add("src/b.cs");
+        var tool = new RunTestsTool(runner, work);
+
+        var conflict = await tool.InvokeAsync([], Token);
+        Assert.True(conflict.IsError);
+        Assert.Contains("src/a.cs", conflict.Content);
+        Assert.Contains("src/b.cs", conflict.Content);
+        Assert.Empty(environment.Commands);
+
+        work.Conflicts.Clear();
+        var clean = await tool.InvokeAsync([], Token);
+        Assert.False(clean.IsError);
+        Assert.Contains("[rebased onto updated workspace: src/b.cs", clean.Content);
+        Assert.Single(environment.Commands);
+    }
 }

@@ -28,6 +28,12 @@ internal sealed record ToolContext(IWorkspaceFiles Files, CodeIndex Code, Source
 
     /// <summary>Workspace-relative mount paths of the read-only reference trees.</summary>
     public IReadOnlyCollection<string> Trees { get; init; } = [];
+
+    /// <summary>The live workspace underneath an overlay (for <c>read</c> with <c>from: "workspace"</c>); null when not in an overlay or blind.</summary>
+    public IWorkspaceFiles? LiveFiles { get; init; }
+
+    /// <summary>Returns the session's current base revision (may advance as the overlay rebases onto a moved workspace).</summary>
+    public Func<string>? CurrentRevision { get; init; }
 }
 
 /// <summary>The built-in tools, grouped by what a mode needs.</summary>
@@ -89,7 +95,7 @@ internal static class ToolSets
     private static ITool[] Reading(ToolContext c) =>
     [
         // What is at a place (lines, a definition, a section, an outline) and where things are (text, names, writes): read and grep do all of it.
-        new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files, c.Trees),
+        new ReadTool(c.Files, c.Text, c.Code, c.Settings.Read, c.LiveFiles), new GrepTool(c.Files, c.Text, c.Code, c.Settings.Grep), new FilesTool(c.Files, c.Trees),
         new WhyTool(c.Files, c.Vcs, c.Revision), new LogSearchTool(c.Vcs, c.Revision), new CommitInfoTool(c.Files, c.Vcs, c.Revision, WorkSessions.Diffs),
     ];
 

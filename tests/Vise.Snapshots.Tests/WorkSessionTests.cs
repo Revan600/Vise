@@ -106,7 +106,81 @@ public sealed class WorkSessionTests : IDisposable
         var merged = session.MergeOntoLatestBase();
 
         Assert.Equal(["clashes.txt"], merged.Conflicts);
+        Assert.Equal(["merges.txt"], merged.Rebased);
         Assert.Equal("A\nb\nc\nd\nE\n", Encoding.UTF8.GetString(merged.Changes["merges.txt"]!));
+        Assert.Equal("A\nb\nc\nd\nE\n", Encoding.UTF8.GetString(session.Files.Read("merges.txt")));
+        Assert.Empty(session.Files.BaseDrift());
+        Assert.Contains("<<<<<<< your changes\nours\n||||||| base\nx\n=======\ntheirs\n>>>>>>> workspace\n",
+            Encoding.UTF8.GetString(session.Files.Read("clashes.txt")));
+        Assert.DoesNotContain("+E", session.Diff("merges.txt"));
+        Assert.Contains("+A", session.Diff("merges.txt"));
+    }
+
+    [Fact]
+    public void Resolving_a_conflict_clears_it_permanently_and_further_workspace_moves_do_not_duplicate_earlier_changes()
+    {
+        Live("switch.txt", "case 1:\n  break;\n");
+        var session = Create();
+        session.Files.Write("switch.txt", Bytes("case 1:\n  break;\ncase 2:\n  break;\n"));
+
+        // Main adds case 3 in the same spot -> conflict once.
+        Live("switch.txt", "case 1:\n  break;\ncase 3:\n  break;\n");
+        var first = session.MergeOntoLatestBase();
+        Assert.Equal(["switch.txt"], first.Conflicts);
+        Assert.Throws<InvalidOperationException>(() => session.Snapshot("cannot snapshot conflict"));
+
+        // Unresolved merge still reports conflict and does not stack nested markers if main moves again.
+        var still = session.MergeOntoLatestBase();
+        Assert.Equal(["switch.txt"], still.Conflicts);
+
+        // Agent resolves the conflict keeping both case 3 (workspace) and case 2 (ours).
+        session.Files.Write("switch.txt", Bytes("case 1:\n  break;\ncase 3:\n  break;\ncase 2:\n  break;\n"));
+        Assert.Empty(session.Files.Conflicts);
+
+        // Next merge has no conflict (no infinite loop) and diff shows ONLY case 2.
+        var afterResolve = session.MergeOntoLatestBase();
+        Assert.Empty(afterResolve.Conflicts);
+        Assert.DoesNotContain("+case 3:", session.Diff("switch.txt"));
+        Assert.Contains("+case 2:", session.Diff("switch.txt"));
+
+        // Main moves again at the top of the file -> merges cleanly WITHOUT duplicating case 3!
+        Live("switch.txt", "// header\ncase 1:\n  break;\ncase 3:\n  break;\n");
+        var secondMove = session.MergeOntoLatestBase();
+        Assert.Empty(secondMove.Conflicts);
+        Assert.Equal(["switch.txt"], secondMove.Rebased);
+        var finalText = Encoding.UTF8.GetString(session.Files.Read("switch.txt"));
+        Assert.Equal("// header\ncase 1:\n  break;\ncase 3:\n  break;\ncase 2:\n  break;\n", finalText);
+    }
+
+    [Fact]
+    public void Publishing_after_a_rebase_omits_stale_pre_rebase_snapshots()
+    {
+        Live("a.txt", "1\n2\n3\n4\n5\n");
+        var objects = new ObjectStore(Path.Combine(root, "objects"));
+        var snapshots = new SnapshotStore(Path.Combine(root, "snapshots"), TimeProvider.System);
+        var overlay = new OverlayFiles(LiveRoot, new WorkspacePaths(WorkspacePaths.DefaultHidden), Path.Combine(root, "overlay"), objects);
+        var session = new WorkSession(overlay, objects, snapshots, [new TextDiffHandler(), new BinaryDiffHandler()]);
+        session.EnsureBase();
+
+        session.Files.Write("a.txt", Bytes("ONE\n2\n3\n4\n5\n"));
+        session.Snapshot("Change top");
+
+        // Workspace moves on the bottom line; rebase persists a clean epoch-1 snapshot carrying "Change top".
+        Live("a.txt", "1\n2\n3\n4\nFIVE\n");
+        var merged = session.MergeOntoLatestBase();
+        Assert.Empty(merged.Conflicts);
+        Assert.Equal(["a.txt"], merged.Rebased);
+
+        // Follow-up edit after rebase.
+        session.Files.Write("a.txt", Bytes("ONE\nTWO\n3\n4\nFIVE\n"));
+        session.Snapshot("Change second line");
+
+        var commits = new SnapshotPublisher(snapshots, objects, overlay.BaseHashes).Commits();
+        Assert.Equal(2, commits.Count);
+        Assert.Equal("Change top", commits[0].Message);
+        Assert.Equal("ONE\n2\n3\n4\nFIVE\n", Encoding.UTF8.GetString(commits[0].Changes["a.txt"]!));
+        Assert.Equal("Change second line", commits[1].Message);
+        Assert.Equal("ONE\nTWO\n3\n4\nFIVE\n", Encoding.UTF8.GetString(commits[1].Changes["a.txt"]!));
     }
 
     [Fact]

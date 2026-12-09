@@ -92,9 +92,56 @@ internal static class ImplementRun
 
         SessionFile.Save(sessionDir, info);
 
+        var currentInfo = info;
+        session.AfterMergeAsync = async (merged, ct) =>
+        {
+            if (merged.Rebased.Count > 0)
+            {
+                runner.Record(new RunNote(DateTimeOffset.UtcNow, $"rebased {merged.Rebased.Count} file(s) onto latest workspace: {string.Join(", ", merged.Rebased)}"));
+            }
+
+            if (merged.Conflicts.Count > 0)
+            {
+                runner.Warn($"merge conflict(s) with updated workspace: {string.Join(", ", merged.Conflicts)}");
+                return;
+            }
+
+            if (session.Files.BaseDrift().Count == 0 && currentInfo.BaseReference.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+            {
+                var head = await vcs.ResolveAsync("HEAD", ct);
+                if (head.Length > 0 && head != currentInfo.BaseRevision && session.Files.BaseDrift().Count == 0)
+                {
+                    currentInfo = currentInfo with { BaseRevision = head };
+                    SessionFile.Save(sessionDir, currentInfo);
+                    runner.Record(new RunNote(DateTimeOffset.UtcNow, $"advanced session base to {head[..Math.Min(10, head.Length)]}"));
+                }
+            }
+        };
+
+        var startupNote = "";
+        if (request.Continuing)
+        {
+            var startupMerge = await session.MergeOntoLatestBaseAsync(token);
+            if (startupMerge.Conflicts.Count > 0)
+            {
+                startupNote = "\n\n# Workspace conflicts\n\n"
+                    + (startupMerge.Rebased.Count > 0 ? $"Cleanly rebased onto updated workspace: {string.Join(", ", startupMerge.Rebased)}.\n" : "")
+                    + $"The workspace moved while this session was paused, and these files conflict: {string.Join(", ", startupMerge.Conflicts)}. "
+                    + "Their base has been moved to the workspace's current version; for text conflicts, git-style markers "
+                    + "(<<<<<<< your changes / ======= / >>>>>>> workspace) were written into the files. "
+                    + "Read them (or call read with from: \"workspace\") and resolve every conflict before building.";
+            }
+            else if (startupMerge.Rebased.Count > 0)
+            {
+                startupNote = "\n\n# Workspace updates\n\n"
+                    + $"These files were cleanly rebased onto the updated workspace before this run started: {string.Join(", ", startupMerge.Rebased)}. "
+                    + "Re-read them before making further edits.";
+            }
+        }
+
         var environment = Environments.Create(project, config, vcs, sessionDir, runner.Warn);
         var tests = config.Tests is null ? null : new TestRunner(config, environment, Path.Combine(sessionDir, "test-results"));
-        var context = opened.Tools;
+        var context = opened.Tools with { Revision = currentInfo.BaseRevision, CurrentRevision = () => currentInfo.BaseRevision };
         var code = opened.Code;
         var testRuns = new TestRunMemory();
         var classes = new TestClassNames(code, [.. (config.Tests?.Files ?? []).Select(Glob.ToRegex)]);
@@ -123,12 +170,20 @@ internal static class ImplementRun
         }
 
         var doNotTouchBrief = brief ?? originalBrief ?? "";
-        var gates = Gates.Create(project, config, tests, session, $"{revision}|{string.Join(',', localChanges)}", review,
-            new DoNotTouchGate(doNotTouchBrief, session, code), testRuns, assertions);
-        var task = !request.Continuing ? brief!
+        var gates = Gates.Create(project, config, tests, session,
+            async ct =>
+            {
+                var head = currentInfo.BaseReference.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+                    ? await vcs.ResolveAsync("HEAD", ct)
+                    : currentInfo.BaseRevision;
+                var local = await vcs.LocalChangesAsync(ct);
+                return $"{head}|{string.Join(',', local)}";
+            },
+            review, new DoNotTouchGate(doNotTouchBrief, session, code), testRuns, assertions);
+        var task = (!request.Continuing ? brief!
             : brief is null ? Resume()
             : history.Count > 0 ? Rework(brief)
-            : GoOn(brief, session.Files.Changes().Keys);
+            : GoOn(brief, session.Files.Changes().Keys)) + startupNote;
         AgentResult result;
         IReadOnlyList<ShownLines> shown = [];
         try

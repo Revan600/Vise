@@ -18,10 +18,11 @@ internal sealed record SessionContext(WorkSession Session, CodeIndex Code, ToolC
         session.EnsureBase();
         var text = new SourceText(config.Code.FallbackEncodings);
         var files = ReferenceTrees.Mount(session.Files, project, config);
+        var liveFiles = ReferenceTrees.Mount(session.Files.LiveFiles, project, config);
         var code = CodeIndexes.Create(project, config, text,
             () => session.Files.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : session.Files.Read(c.Key), StringComparer.Ordinal),
             path => TryRead(files, path), readerJournal, runner, cancellationToken, vcs);
-        return new SessionContext(session, code, ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn));
+        return new SessionContext(session, code, ToolsOf(project, config, files, code, text, vcs, revision, runner.Warn) with { LiveFiles = liveFiles });
     }
 
     internal static byte[]? TryRead(Abstractions.Work.IWorkspaceFiles files, string path)
@@ -30,7 +31,7 @@ internal sealed record SessionContext(WorkSession Session, CodeIndex Code, ToolC
         {
             return files.Read(path);
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
         {
             return null;
         }

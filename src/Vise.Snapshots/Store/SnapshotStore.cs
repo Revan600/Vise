@@ -14,10 +14,10 @@ public sealed class SnapshotStore(string directory, TimeProvider time)
 
     public IReadOnlyList<Snapshot> All() => [.. Ids().Select(Load)];
 
-    public Snapshot Add(string message, SortedDictionary<string, string?> changes)
+    public Snapshot Add(string message, SortedDictionary<string, string?> changes, int baseEpoch = 0)
     {
         var parent = Latest;
-        var snapshot = new Snapshot(parent is null ? 0 : parent.Id + 1, parent?.Id, message, time.GetUtcNow(), changes);
+        var snapshot = new Snapshot(parent is null ? 0 : parent.Id + 1, parent?.Id, message, time.GetUtcNow(), changes, baseEpoch);
         AtomicFile.WriteText(PathOf(snapshot.Id), JsonSerializer.Serialize(snapshot, SnapshotJsonContext.Default.Snapshot));
         return snapshot;
     }

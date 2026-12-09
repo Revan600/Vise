@@ -8,11 +8,17 @@ namespace Vise.Testing.Gates;
 /// Tests that already fail on the base, run once per base and kept: a failure the work did not cause is not sent back to
 /// the agent. The key names the base (its revision and its local changes), so a new base is measured anew.
 /// </summary>
-public sealed class BaseFailures(string cacheDirectory, string baseKey, Func<CancellationToken, Task<TestRun>> runOnBase)
+public sealed class BaseFailures(string cacheDirectory, Func<CancellationToken, Task<string>> baseKey, Func<CancellationToken, Task<TestRun>> runOnBase)
 {
+    public BaseFailures(string cacheDirectory, string baseKey, Func<CancellationToken, Task<TestRun>> runOnBase)
+        : this(cacheDirectory, _ => Task.FromResult(baseKey), runOnBase)
+    {
+    }
+
     public async Task<IReadOnlySet<string>?> GetAsync(CancellationToken cancellationToken)
     {
-        var path = Path.Combine(cacheDirectory, Workspace.ContentHash.Of(System.Text.Encoding.UTF8.GetBytes(baseKey)) + ".json");
+        var key = await baseKey(cancellationToken);
+        var path = Path.Combine(cacheDirectory, Workspace.ContentHash.Of(System.Text.Encoding.UTF8.GetBytes(key)) + ".json");
         if (File.Exists(path))
         {
             try

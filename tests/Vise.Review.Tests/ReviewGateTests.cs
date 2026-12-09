@@ -422,4 +422,36 @@ public sealed class ReviewGateTests
         Assert.Contains("# Existing tests changed in this delta\n\n- tests/test_a.py\n", task, StringComparison.Ordinal);
         Assert.Contains("None (no PACK section required).", task, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Continue_session_starts_fresh_round_when_recorded_base_moves_between_rounds()
+    {
+        var work = new FakeWorkChanges { DiffText = Diff };
+        work.Change("shop/discount.py", "base-v1\n", "work-v1\n");
+
+        const string round2Green = """
+            REVIEW: green
+            RULING 1: FIXED - shop/discount.py:7 fixed after rebase
+            SCENARIOS:
+            S1: an order of 10 | base: full | work: discount | right (shop/discount.py:7)
+            """;
+        var reviewer = new CapturingReviewer(OpenedAll, Finding, round2Green);
+        var gate = new ReviewGate(
+            reviewer, work, null, [new Regex("^tests/")],
+            p => p.StartsWith("shop/", StringComparison.Ordinal) ? 20 : null,
+            rounds: 3,
+            continueSession: true,
+            diffBetween: (_, _) => throw new InvalidOperationException("should not diff across a moved base"));
+
+        var first = await gate.CheckAsync("STATUS: done", Token);
+        Assert.False(first.Passed);
+
+        // Simulate overlay rebasing onto a newer workspace version between round 1 and round 2.
+        work.Change("shop/discount.py", "base-v2\n", "work-v2\n");
+        var second = await gate.CheckAsync("STATUS: done", Token);
+
+        Assert.True(second.Passed, string.Join(" | ", gate.Lines));
+        Assert.False(reviewer.Calls[1].Options.Continue);
+        Assert.Contains("# The work", reviewer.Calls[1].Task, StringComparison.Ordinal);
+    }
 }

@@ -29,8 +29,10 @@ internal static class Reviews
 
         var maxRounds = rounds ?? config.Review.Rounds;
         var continueSession = config.Review.ContinueSession && maxRounds > 1;
-        // The reviewer is blind to the task: briefs that live in the workspace are out of its sight.
-        var seen = hidden.Count == 0 ? tools : tools with { Files = new HiddenFiles(tools.Files, hidden.ToHashSet(StringComparer.Ordinal)) };
+        // The reviewer is blind to the task: briefs that live in the workspace are out of its sight,
+        // and the reviewer sees only the overlay/base, never live post-base workspace moves via from: "workspace".
+        var seen = (hidden.Count == 0 ? tools : tools with { Files = new HiddenFiles(tools.Files, hidden.ToHashSet(StringComparer.Ordinal)) })
+            with { LiveFiles = null };
         var reviewer = new AgentReviewer(zone, reviewerProvider, sessionDir, prompts.Review(), ToolSets.Review(seen, work), control, config, continueSession);
         var testFiles = (config.Tests?.Files ?? []).Select(Glob.ToRegex).ToList();
         var assertion = new Regex(config.Tests?.AssertionPattern ?? new TestConfig { Command = "" }.AssertionPattern, RegexOptions.CultureInvariant);
@@ -106,7 +108,8 @@ internal static class Reviews
 
         try
         {
-            var blame = await tools.Vcs.BlameAsync(tools.Revision, path, content, line, line, cancellationToken);
+            var currentRev = tools.CurrentRevision?.Invoke() ?? tools.Revision;
+            var blame = await tools.Vcs.BlameAsync(currentRev, path, content, line, line, cancellationToken);
             return blame is [{ Revision: { } revision } first, ..]
                 ? $"{revision[..Math.Min(10, revision.Length)]} {first.Date} {first.Summary}"
                 : null;

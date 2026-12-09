@@ -135,4 +135,19 @@ public sealed class OverlayFilesTests : IDisposable
         Assert.Equal(["Pricing.cs"], overlay.Files(""));
         Assert.False(overlay.FileExists("pricing.cs"));
     }
+
+    [Fact]
+    public void Restore_clears_drift_and_reads_the_moved_workspace_version()
+    {
+        Live("a.txt", "v1");
+        var overlay = Overlay();
+        overlay.Write("a.txt", Bytes("mine"));
+        Live("a.txt", "v2");
+
+        Assert.True(overlay.Restore("a.txt"));
+
+        Assert.Equal("v2", Text(overlay, "a.txt"));
+        Assert.Empty(overlay.BaseDrift());
+        Assert.Equal(1, overlay.BaseEpoch);
+    }
 }

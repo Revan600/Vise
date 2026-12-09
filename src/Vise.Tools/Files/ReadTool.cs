@@ -13,7 +13,7 @@ namespace Vise.Tools.Files;
 /// Reads files with line numbers, several in one call; a large file read whole answers with its outline. Parts are added
 /// while the answer stays within one result; the ones left out are named, never cut midway.
 /// </summary>
-public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, CodeIndex? code = null, ReadOptions? options = null) : ITool
+public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, CodeIndex? code = null, ReadOptions? options = null, IWorkspaceFiles? workspace = null) : ITool
 {
     public const int MaxLines = 400;
     public const int MaxTargets = 8;
@@ -21,7 +21,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     public const string Name = "read";
 
     /// <summary>What one target of a read may give: the top-level call and each item of <c>more</c>.</summary>
-    public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section", "outline", "depth"];
+    public static readonly IReadOnlyList<string> TargetKeys = ["path", "start_line", "end_line", "symbol", "section", "outline", "depth", "from"];
     private const int MaxOutlineEntries = 300;
     private const int YamlOutlineDepth = 2;
     private const int MaxValueChars = 80;
@@ -47,6 +47,9 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
         + "the name; without a path, wherever the code defines it), section the part of a Markdown file under one heading, and outline true what a file holds: definitions with "
         + "signatures (a line range keeps those that reach into it), Markdown headings with section sizes, YAML keys with short values "
         + $"down to depth (default {YamlOutlineDepth})."
+        + (workspace is not null
+            ? " Give from \"workspace\" to read the live workspace underneath your working copy (useful when another change landed on the workspace)."
+            : "")
         + $" Several independent reads go in ONE call: list the further files and ranges in more (up to {MaxTargets} in all).",
         (JsonObject)JsonNode.Parse("""
             {"type":"object","properties":{
@@ -57,8 +60,9 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
               "section":{"type":"string","description":"A Markdown heading of the file, without the # marks: the text under it."},
               "outline":{"type":"boolean","description":"The file's outline instead of its text, whatever its size."},
               "depth":{"type":"integer","description":"For a YAML outline: how deep its keys go."},
+              "from":{"type":"string","enum":["work","workspace"],"description":"Read your working copy (default) or the live workspace underneath it."},
               "more":{"type":"array","description":"Further reads in the same call, each {path, start_line, end_line} or {path, symbol} or {path, section} or {path, outline}.","items":{"type":"object","properties":{
-                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"},"outline":{"type":"boolean"},"depth":{"type":"integer"}}}}}}
+                "path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"symbol":{"type":"string"},"section":{"type":"string"},"outline":{"type":"boolean"},"depth":{"type":"integer"},"from":{"type":"string","enum":["work","workspace"]}}}}}}
             """)!);
 
     public ToolAccess Access => ToolAccess.Read;
@@ -140,7 +144,36 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     {
         onlyLines = false;
         said = null;
+        var from = ToolInput.String(target, "from");
+        var fromWorkspace = false;
+        if (from is { Length: > 0 })
+        {
+            if (string.Equals(from, "workspace", StringComparison.OrdinalIgnoreCase))
+            {
+                if (workspace is null)
+                {
+                    output.Append("from: \"workspace\" is only available inside an overlay session; omit from\n");
+                    return false;
+                }
+
+                fromWorkspace = true;
+            }
+            else if (!string.Equals(from, "work", StringComparison.OrdinalIgnoreCase))
+            {
+                output.Append($"unknown from '{from}'; expected 'work' or 'workspace'\n");
+                return false;
+            }
+        }
+
+        var source = fromWorkspace ? workspace! : files;
+        var targetShown = fromWorkspace ? [] : shown;
         var symbol = ToolInput.String(target, "symbol") is { Length: > 0 } s ? s.Trim() : null;
+        if (fromWorkspace && symbol is not null)
+        {
+            output.Append("symbol lookup reads your working copy; give path with start_line/end_line (or omit symbol) to read from the workspace\n");
+            return false;
+        }
+
         if (ToolInput.String(target, "path") is not { Length: > 0 } given)
         {
             if (symbol is null)
@@ -154,7 +187,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return found;
         }
 
-        var asked = files.Normalize(given);
+        var asked = source.Normalize(given);
         var section = ToolInput.String(target, "section") is { Length: > 0 } h ? h.TrimStart('#', ' ').Trim() : null;
         var outlined = ToolInput.Bool(target, "outline");
         var ranged = target["start_line"] is not null || target["end_line"] is not null;
@@ -165,19 +198,19 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return false;
         }
 
-        if (files.DirectoryExists(asked) && !files.FileExists(asked))
+        if (source.DirectoryExists(asked) && !source.FileExists(asked))
         {
             output.Append($"{(asked.Length == 0 ? "the root" : asked)} is a folder; files lists what is in it\n");
             return false;
         }
 
         var path = asked;
-        if (!files.FileExists(path))
+        if (!source.FileExists(path))
         {
             // A wrong folder with one file of that name in the workspace: read that file and say so.
-            if (SameNameInstead(path) is not { } other)
+            if (fromWorkspace || SameNameInstead(path) is not { } other)
             {
-                output.Append($"no file {path}\n");
+                output.Append(fromWorkspace ? $"no file {path} in the workspace\n" : $"no file {path}\n");
                 return false;
             }
 
@@ -185,7 +218,7 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             path = other;
         }
 
-        var content = files.Read(path);
+        var content = source.Read(path);
         if (BinaryContent.Is(content))
         {
             output.Append($"{path} is binary\n");
@@ -194,27 +227,27 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
 
         var decoded = text.DecodeText(content);
         var lines = TextFiles.Lines(decoded.Text);
-        output.Append($"{path} ({lines.Length} lines, {content.Length} bytes{(decoded.IsUtf8 ? "" : $", {decoded.EncodingName}; edits keep it so")})\n");
+        output.Append($"{path}{(fromWorkspace ? " [workspace]" : "")} ({lines.Length} lines, {content.Length} bytes{(decoded.IsUtf8 ? "" : $", {decoded.EncodingName}; edits keep it so")})\n");
         if (symbol is not null)
         {
-            var found = Symbol(path, symbol, lines, output, shown, out var whole);
-            onlyLines = found && whole && path == asked;
+            var found = Symbol(path, symbol, lines, output, targetShown, out var whole);
+            onlyLines = found && whole && path == asked && !fromWorkspace;
             return found;
         }
 
         if (section is not null)
         {
-            var found = Section(path, section, decoded.Text, lines, output, shown, out var whole);
-            onlyLines = found && whole && path == asked;
+            var found = Section(path, section, decoded.Text, lines, output, targetShown, out var whole);
+            onlyLines = found && whole && path == asked && !fromWorkspace;
             return found;
         }
 
         if (outlined || (!ranged && outlineOver > 0 && decoded.Text.Length > outlineOver))
         {
             var depth = Math.Max(1, ToolInput.Int(target, "depth") ?? YamlOutlineDepth);
-            var (from, to) = outlined && ranged ? (ToolInput.Int(target, "start_line") ?? 1, ToolInput.Int(target, "end_line") ?? int.MaxValue) : (1, int.MaxValue);
-            var (outline, how, values) = Outline(path, decoded.Text, lines, from, to, depth);
-            said = values ? path : null;
+            var (fromLine, toLine) = outlined && ranged ? (ToolInput.Int(target, "start_line") ?? 1, ToolInput.Int(target, "end_line") ?? int.MaxValue) : (1, int.MaxValue);
+            var (outline, how, values) = Outline(path, decoded.Text, lines, fromLine, toLine, depth, useCode: !fromWorkspace);
+            said = values && !fromWorkspace ? path : null;
             output.Append(outlined
                 ? $"[its outline with line numbers; {how}]\n"
                 : $"[too big to read whole: its outline with line numbers follows; {how}, at most {MaxLines} lines a file]\n");
@@ -245,21 +278,21 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
             return false;
         }
 
-        var end = Write(path, lines, start, askedEnd, output, shown);
+        var end = Write(path, lines, start, askedEnd, output, targetShown);
         if (end < askedEnd)
         {
             output.Append($"[stopped at line {end}; read on with start_line {end + 1}]\n");
         }
 
         // A read that stops inside a function, where the range ends or at the line limit, leaves its rest unread: say where it ends.
-        var cut = end < lines.Length ? Continuing(path, end) : null;
+        var cut = !fromWorkspace && end < lines.Length ? Continuing(path, end) : null;
         if (cut is not null)
         {
             var last = Math.Min(cut.EndLine, lines.Length);
             output.Append($"[{cut.Kind} {cut.Qualified} continues to line {last} ({last - end} more lines); read on with start_line {end + 1}, end_line {last}]\n");
         }
 
-        onlyLines = path == asked && end == askedEnd && cut is null;
+        onlyLines = !fromWorkspace && path == asked && end == askedEnd && cut is null;
         return true;
     }
 
@@ -502,10 +535,10 @@ public sealed class ReadTool(IWorkspaceFiles files, SourceText? decoder = null, 
     /// <param name="from">For code: only definitions that reach into lines <paramref name="from"/> to <paramref name="to"/>.</param>
     /// <param name="depth">For YAML: how deep its keys go.</param>
     /// <returns>The outline, how to read what it names, and whether it gives the file's values too (a YAML outline).</returns>
-    private (List<string> Entries, string How, bool Values) Outline(string path, string content, string[] lines, int from, int to, int depth)
+    private (List<string> Entries, string How, bool Values) Outline(string path, string content, string[] lines, int from, int to, int depth, bool useCode = true)
     {
         const string ByLines = "read the lines you need with start_line and end_line";
-        if (code?.File(path) is { Definitions.Count: > 0 } file)
+        if (useCode && code?.File(path) is { Definitions.Count: > 0 } file)
         {
             // An outline stands in for a file over the size it is shown for: it is no longer than that.
             return (Outlines.Code(file.Definitions, outlineLine, from, to, budgetChars: outlineOver),

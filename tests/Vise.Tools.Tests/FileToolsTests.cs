@@ -180,4 +180,28 @@ public class FileToolsTests
         Assert.True(outcome.IsError);
         Assert.Contains("took too long", outcome.Content);
     }
+
+    [Fact]
+    public async Task Read_from_workspace_returns_live_file_underneath_overlay_without_marking_working_copy_shown()
+    {
+        using var workspace = new TempWorkspace().With("a.txt", "live-v1\n");
+        var objects = new ObjectStore(Path.Combine(workspace.Root, ".vise", "objects"));
+        var overlay = new OverlayFiles(workspace.Root, new WorkspacePaths(WorkspacePaths.DefaultHidden),
+            Path.Combine(workspace.Root, ".vise", "overlay"), objects);
+        overlay.Write("a.txt", System.Text.Encoding.UTF8.GetBytes("overlay-edit\n"));
+        File.WriteAllText(Path.Combine(workspace.Root, "a.txt"), "live-v2\n");
+
+        var tool = new ReadTool(overlay, workspace: overlay.LiveFiles);
+        var workReply = await tool.InvokeAsync(new JsonObject { ["path"] = "a.txt" }, TestContext.Current.CancellationToken);
+        var liveReply = await tool.InvokeAsync(new JsonObject { ["path"] = "a.txt", ["from"] = "workspace" }, TestContext.Current.CancellationToken);
+
+        Assert.False(workReply.IsError);
+        Assert.Contains("overlay-edit", workReply.Content);
+        Assert.Contains("a.txt", workReply.Shown);
+        Assert.False(liveReply.IsError);
+        Assert.Contains("a.txt [workspace]", liveReply.Content);
+        Assert.Contains("live-v2", liveReply.Content);
+        Assert.Empty(liveReply.Shown);
+        Assert.Empty(liveReply.Lines);
+    }
 }

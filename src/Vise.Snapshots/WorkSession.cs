@@ -19,12 +19,15 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
     /// <summary>Where the work's diff is written at every snapshot, for readers outside the run; null writes none.</summary>
     public string? DiffFile { get; init; }
 
+    /// <summary>Optional hook invoked after <see cref="MergeOntoLatestBaseAsync"/> to log notes or advance session base metadata.</summary>
+    public Func<MergedWork, CancellationToken, Task>? AfterMergeAsync { get; set; }
+
     /// <summary>Opens the session at its base the first time.</summary>
     public void EnsureBase()
     {
         if (snapshots.Latest is null)
         {
-            snapshots.Add(BaseMessage, new SortedDictionary<string, string?>(StringComparer.Ordinal));
+            snapshots.Add(BaseMessage, new SortedDictionary<string, string?>(StringComparer.Ordinal), overlay.BaseEpoch);
         }
     }
 
@@ -48,7 +51,9 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
     }
 
     public SnapshotSummary Snapshot(string message) =>
-        SnapshotIfChanged(message) ?? throw new InvalidOperationException("nothing changed since the last snapshot");
+        overlay.Conflicts.Count > 0
+            ? throw new InvalidOperationException($"cannot snapshot while merge conflicts remain in: {string.Join(", ", overlay.Conflicts)}")
+            : SnapshotIfChanged(message) ?? throw new InvalidOperationException("nothing changed since the last snapshot");
 
     public IReadOnlyDictionary<string, byte[]?> PendingChanges() =>
         overlay.Changes().ToDictionary(c => c.Key, c => c.Value is null ? null : objects.Get(c.Value), StringComparer.Ordinal);
@@ -59,21 +64,63 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
 
     public MergedWork MergeOntoLatestBase()
     {
-        var changes = new Dictionary<string, byte[]?>(PendingChanges(), StringComparer.Ordinal);
-        var conflicts = new List<string>();
-        foreach (var path in overlay.BaseDrift().Where(changes.ContainsKey))
+        var changes = PendingChanges();
+        var rebased = new List<string>();
+        var conflicts = new SortedSet<string>(overlay.Conflicts, StringComparer.Ordinal);
+        foreach (var path in overlay.BaseDrift())
         {
-            var merged = FileMerge.Merge(BaseContent(path), changes[path], overlay.LiveContent(path));
+            // Never stack nested conflict markers on a file that still has an unresolved conflict.
+            if (conflicts.Contains(path))
+            {
+                continue;
+            }
+
+            if (!changes.ContainsKey(path))
+            {
+                overlay.SyncUnchangedBase(path);
+                continue;
+            }
+
+            var live = overlay.LiveContent(path);
+            var liveHash = live is null ? null : objects.Put(live);
+            var merged = FileMerge.Merge(BaseContent(path), changes[path], live, oursLabel: "your changes", theirsLabel: "workspace");
             if (merged.Conflict)
             {
+                overlay.Rebase(path, liveHash, merged.HasMarkers ? merged.Content : changes[path], conflict: true);
                 conflicts.Add(path);
                 continue;
             }
 
-            changes[path] = merged.Content;
+            overlay.Rebase(path, liveHash, merged.Content, conflict: false);
+            rebased.Add(path);
         }
 
-        return new MergedWork(changes, conflicts);
+        // Once all conflicts are clear and the recorded base has moved past the last snapshot, record a clean
+        // snapshot at the new base epoch so publish never replays stale pre-rebase blobs.
+        var snapshotted = false;
+        if (conflicts.Count == 0 && snapshots.Latest is { Id: > 0 } latest && latest.BaseEpoch < overlay.BaseEpoch)
+        {
+            snapshots.Add(latest.Message, overlay.Changes(), overlay.BaseEpoch);
+            snapshotted = true;
+        }
+
+        if ((rebased.Count > 0 || conflicts.Count > 0 || snapshotted) && DiffFile is { } file)
+        {
+            AtomicFile.WriteText(file, Diff());
+        }
+
+        return new MergedWork(PendingChanges(), [.. conflicts], rebased);
+    }
+
+    public async Task<MergedWork> MergeOntoLatestBaseAsync(CancellationToken cancellationToken)
+    {
+        var result = MergeOntoLatestBase();
+        if (AfterMergeAsync is not null)
+        {
+            await AfterMergeAsync(result, cancellationToken);
+        }
+
+        return result;
     }
 
     /// <summary>Records the work when it changed since the last snapshot; null when it did not.</summary>
@@ -122,18 +169,24 @@ public sealed class WorkSession(OverlayFiles overlay, ObjectStore objects, Snaps
 
     public SnapshotSummary? SnapshotIfChanged(string message)
     {
-        var previous = (snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot")).Changes;
+        if (overlay.Conflicts.Count > 0)
+        {
+            return null;
+        }
+
+        var latest = snapshots.Latest ?? throw new InvalidOperationException("the session has no base snapshot");
+        var previous = latest.Changes;
         var current = overlay.Changes();
         var changed = previous.Keys.Union(current.Keys, StringComparer.Ordinal)
             .Where(p => previous.GetValueOrDefault(p) != current.GetValueOrDefault(p) || previous.ContainsKey(p) != current.ContainsKey(p))
             .Order(StringComparer.Ordinal)
             .ToList();
-        if (changed.Count == 0)
+        if (changed.Count == 0 && (latest.BaseEpoch == overlay.BaseEpoch || latest.Id == 0))
         {
             return null;
         }
 
-        var summary = new SnapshotSummary(snapshots.Add(message, current).Id, message, changed);
+        var summary = new SnapshotSummary(snapshots.Add(message, current, overlay.BaseEpoch).Id, message, changed);
         if (DiffFile is { } file)
         {
             AtomicFile.WriteText(file, Diff());

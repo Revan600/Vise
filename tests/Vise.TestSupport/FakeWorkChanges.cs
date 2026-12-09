@@ -12,6 +12,8 @@ public sealed class FakeWorkChanges : IWorkChanges
 
     public List<string> Conflicts { get; } = [];
 
+    public List<string> Rebased { get; } = [];
+
     public string DiffText { get; set; } = "";
 
     public FakeWorkChanges Change(string path, string? baseText, string? newText)
@@ -30,7 +32,7 @@ public sealed class FakeWorkChanges : IWorkChanges
 
     public byte[]? BaseContent(string path) => Base.GetValueOrDefault(path);
 
-    public MergedWork MergeOntoLatestBase() => new(Pending, Conflicts);
+    public MergedWork MergeOntoLatestBase() => new(Pending, Conflicts, Rebased);
 
     public bool Restore(string path) => Pending.Remove(path);
 
