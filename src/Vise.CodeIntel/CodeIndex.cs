@@ -71,9 +71,9 @@ public sealed class CodeIndex(
         var names = new HashSet<string>(baseTree.Value.Names, StringComparer.Ordinal);
         foreach (var (path, content) in changes())
         {
-            if (content is not null && File(path) is { } file)
+            if (content is not null && builder.Catalog.ForFile(path) is { } language)
             {
-                names.UnionWith(file.Definitions.Select(d => d.Name));
+                names.UnionWith(Parsed(path, content, language).Definitions.Select(d => d.Name));
             }
         }
 
@@ -166,8 +166,9 @@ public sealed class CodeIndex(
 
         foreach (var (path, content) in changed)
         {
-            if (content is not null && File(path) is { } file)
+            if (content is not null && builder.Catalog.ForFile(path) is { } language)
             {
+                var file = Parsed(path, content, language);
                 found.AddRange(file.Definitions.Where(d => d.Name == name).Select(d => new DefinitionAt(file, d)));
             }
         }
@@ -175,6 +176,54 @@ public sealed class CodeIndex(
         return [.. found
             .Where(a => (kind is null || a.Definition.Kind == kind) && (qualifier.Length == 0 || EndsWithQualified(a.Definition.Qualified, query)))
             .OrderBy(a => a.File.Path, StringComparer.Ordinal).ThenBy(a => a.Definition.Line)];
+    }
+
+    /// <summary>
+    /// Captures the current overlay changes once for fast repeated name lookups (used by <see cref="CodeMap"/> so it does
+    /// not re-read overlay files on every identifier).
+    /// </summary>
+    internal Func<string, IReadOnlyList<DefinitionAt>> SnapshotFind()
+    {
+        var baseFiles = baseTree.Value;
+        var changed = changes();
+        var changedByName = new Dictionary<string, List<DefinitionAt>>(StringComparer.Ordinal);
+        foreach (var (path, content) in changed)
+        {
+            if (content is null || builder.Catalog.ForFile(path) is not { } language)
+            {
+                continue;
+            }
+
+            var file = Parsed(path, content, language);
+            foreach (var def in file.Definitions)
+            {
+                if (!changedByName.TryGetValue(def.Name, out var list))
+                {
+                    changedByName[def.Name] = list = [];
+                }
+
+                list.Add(new DefinitionAt(file, def));
+            }
+        }
+
+        return name =>
+        {
+            var found = new List<DefinitionAt>();
+            foreach (var at in baseFiles.Named(name))
+            {
+                if (!changed.ContainsKey(at.File.Path))
+                {
+                    found.Add(at);
+                }
+            }
+
+            if (changedByName.TryGetValue(name, out var added))
+            {
+                found.AddRange(added);
+            }
+
+            return found;
+        };
     }
 
     /// <summary>
